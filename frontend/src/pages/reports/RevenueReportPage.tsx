@@ -35,9 +35,12 @@ export function RevenueReportPage() {
               <option value="year">Año</option>
             </select>
           </div>
-          <DateRangeFilters dateFrom={dateFrom} dateTo={dateTo} onFrom={setDateFrom} onTo={setDateTo} />
+          
         </div>
-        <ExportButtons reportType="revenue" params={params} />
+        <div className="glass-card p-4 hidden sm:flex flex-wrap items-end justify-between gap-3">
+          <DateRangeFilters dateFrom={dateFrom} dateTo={dateTo} onFrom={setDateFrom} onTo={setDateTo} />
+          <ExportButtons reportType="revenue" params={params} />
+        </div>
       </div>
 
       {isLoading || !data ? (

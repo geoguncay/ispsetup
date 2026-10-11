@@ -29,7 +29,7 @@ import { RadioMapPage } from '@/pages/maps/RadioMapPage'
 import { FiberMapPage } from '@/pages/maps/FiberMapPage'
 import { InventoryPage } from '@/pages/inventory/InventoryPage'
 import { ProvidersPage } from '@/pages/inventory/ProvidersPage'
-import { SettingsPage } from '@/pages/SettingsPage'
+import { SettingsPage } from '@/pages/settings/SettingsPage'
 
 
 

@@ -13,7 +13,7 @@ export function OverdueReportPage() {
   return (
     <div className="space-y-4">
       <ReportHeader title="Reporte de Mora" description="" icon={AlertTriangle} />
-      <div className="flex justify-end"><ExportButtons reportType="overdue" params={{}} /></div>
+      <div className="hidden sm:flex justify-end"><ExportButtons reportType="overdue" params={{}} /></div>
 
       {isLoading || !data ? (
         <div className="glass-card p-12 flex justify-center"><Loader2 className="w-6 h-6 animate-spin text-muted-foreground" /></div>

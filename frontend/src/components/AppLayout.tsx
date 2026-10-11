@@ -51,15 +51,7 @@ const navItems: NavItem[] = [
       { to: '/clients', icon: Users, label: 'Clientes' },
     ]
   },
-  {
-    label: 'Servicios',
-    icon: Zap,
-    roles: ['admin', 'technician'],
-    items: [
-      { to: '/plans', icon: Zap, label: 'Planes' },
-      { to: '/custom-services', icon: Sliders, label: 'Personalizado' },
-    ]
-  },
+
   {
     label: 'Facturación',
     icon: Receipt,
@@ -88,6 +80,15 @@ const navItems: NavItem[] = [
     items: [
       { to: '/maps/radio', icon: Radio, label: 'Radio' },
       { to: '/maps/fiber', icon: Cable, label: 'Fibra' },
+    ]
+  },
+  {
+    label: 'Servicios',
+    icon: Zap,
+    roles: ['admin', 'technician'],
+    items: [
+      { to: '/plans', icon: Zap, label: 'Planes' },
+      { to: '/custom-services', icon: Sliders, label: 'Personalizado' },
     ]
   },
   {

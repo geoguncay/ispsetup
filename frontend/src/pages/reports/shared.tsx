@@ -126,8 +126,8 @@ export function DateRangeFilters({
 export function KpiCard({ label, value, icon: Icon, accent }: { label: string; value: string; icon: typeof Receipt; accent?: string }) {
   return (
     <div className="glass-card p-4">
-      <div className="flex items-center gap-2 text-[10px] uppercase tracking-wider text-muted-foreground">
-        <Icon className="w-3.5 h-3.5" /> {label}
+      <div className="flex items-center gap-2 text-[8px] sm:text-[10px] uppercase tracking-wider text-muted-foreground">
+        <Icon className="hidden sm:block w-3.5 h-3.5" /> {label}
       </div>
       <div className={`text-xl font-bold mt-1 ${accent ?? 'text-foreground'}`}>{value}</div>
     </div>

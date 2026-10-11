@@ -26,7 +26,7 @@ export function ActivityFeed({ items, loading, error }: Props) {
       ) : !items || items.length === 0 ? (
         <p className="text-sm text-muted-foreground py-6 text-center">Sin actividad registrada todavía</p>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-3 max-h-[180px] overflow-y-auto">
           {items.map((item) => (
             <div key={`${item.kind}-${item.id}`} className="flex items-start gap-3">
               <div className={cn('w-2 h-2 rounded-full mt-1.5 flex-shrink-0', DOT[item.kind])} />

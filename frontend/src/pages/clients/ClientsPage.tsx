@@ -316,7 +316,7 @@ export function ClientsPage() {
       ) : (
         <div className="space-y-4">
             <>
-              <div className="glass-card overflow-hidden">
+              <div className="glass-card overflow-hidden overflow-x-auto">
                 <table className="data-table">
                   <thead>
                     <tr>

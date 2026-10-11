@@ -23,7 +23,7 @@ export function ConsumptionReportPage() {
     <div className="space-y-4">
       <ReportHeader title="Reporte de Consumo" description="" icon={Activity} />
       
-      <div className="glass-card p-4 flex flex-wrap items-end justify-between gap-3">
+      <div className="glass-card p-4 hidden sm:flex flex-wrap items-end justify-between gap-3">
         <DateRangeFilters dateFrom={dateFrom} dateTo={dateTo} onFrom={setDateFrom} onTo={setDateTo} />
         <ExportButtons reportType="consumption" params={params} />
       </div>

@@ -21,7 +21,7 @@ export function ClientsReportPage() {
   return (
     <div className="space-y-4">
       <ReportHeader title="Reporte de Clientes" description="" icon={Users} />
-      <div className="glass-card p-4 flex flex-wrap items-end justify-between gap-3">
+      <div className="glass-card p-4 hidden sm:flex flex-wrap items-end justify-between gap-3">
         <DateRangeFilters dateFrom={dateFrom} dateTo={dateTo} onFrom={setDateFrom} onTo={setDateTo} />
         <ExportButtons reportType="clients" params={params} />
       </div>
@@ -46,7 +46,7 @@ export function ClientsReportPage() {
                 <Legend />
                 <Area type="monotone" dataKey="new_clients" name="Nuevos" stroke="#10b981" fill="#10b98133" />
                 <Area type="monotone" dataKey="suspended_events" name="Suspensiones" stroke="#f59e0b" fill="#f59e0b33" />
-                <Area type="monotone" dataKey="churned_clients" name="Bajas (planes cancelados)" stroke="#ef4444" fill="#ef444433" />
+                <Area type="monotone" dataKey="churned_clients" name="Bajas" stroke="#ef4444" fill="#ef444433" />
               </AreaChart>
             </ResponsiveContainer>
           </div>

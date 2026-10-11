@@ -353,7 +353,7 @@ export function TrafficReportPage() {
                 <div className="flex items-center gap-3">
                   <h2 className="text-base font-semibold text-foreground flex items-center gap-2">
                     <Activity className="w-4 h-4 text-cyan-400" />
-                    Ancho de Banda Total (Clientes Activos)
+                    Ancho de Banda Total 
                   </h2>
                   {timeframe === 'live' && wsStatus === 'connected' && (
                     <div className="flex items-center gap-1.5 text-xs text-emerald-400 bg-emerald-500/10 px-2.5 py-0.5 rounded-full border border-emerald-500/20 font-medium animate-fade-in">
@@ -474,19 +474,20 @@ export function TrafficReportPage() {
               </div>
 
               {/* Table of active clients */}
-              <div className="flex-1 overflow-y-auto min-h-0">
+              <div className="flex-1">
                 {filteredClients.length === 0 ? (
                   <div className="h-full flex flex-col items-center justify-center text-muted-foreground text-xs py-12 space-y-1.5">
                     <Search className="w-6 h-6 text-muted-foreground/50" />
                     <span>No se encontraron clientes activos con telemetría</span>
                   </div>
                 ) : (
-                  <table className="data-table">
+                  <div className="overflow-x-auto h-full">
+                    <table className="data-table">
                     <thead className="sticky top-0 bg-card/95 backdrop-blur-md z-10">
                       <tr>
                         <th className="text-left">Cliente</th>
-                        <th className="!text-right">Descarga (RX)</th>
-                        <th className="!text-right">Subida (TX)</th>
+                        <th className="!text-right">Descarga</th>
+                        <th className="!text-right">Subida</th>
                         <th className="hidden sm:table-cell !text-right">Vol. Descarga</th>
                         <th className="hidden sm:table-cell !text-right">Vol. Subida</th>
                         <th className="hidden sm:table-cell !text-right">Vol. Total</th>
@@ -531,7 +532,7 @@ export function TrafficReportPage() {
                             <td className="hidden sm:table-cell !text-right font-mono text-muted-foreground text-xs">
                               {formatBytes(totalBytes)}
                             </td>
-                            <td>
+                            {/* <td>
                               <button
                                 onClick={() => navigate(`/clients/${client.client_id}`)}
                                 className="group-hover:opacity-100 p-1 rounded hover:bg-secondary/50 text-muted-foreground hover:text-foreground transition-all"
@@ -539,12 +540,13 @@ export function TrafficReportPage() {
                               >
                                 <ExternalLink className="w-4 h-4" />
                               </button>
-                            </td>
+                            </td> */}
                           </tr>
                         )
                       })}
                     </tbody>
                   </table>
+                  </div>
                 )}
               </div>
             </div>
