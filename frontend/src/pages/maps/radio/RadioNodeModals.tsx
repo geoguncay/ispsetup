@@ -153,7 +153,7 @@ export function ApFormModal({ pos, initial, initialConnect = '', onSave, onDelet
 
   return (
     <ModalShell
-      title={initial ? 'Editar PtMP' : 'Agregar PtMP'} icon={Radio} onClose={base.onClose} onDelete={onDelete} saving={base.saving} error={base.error}
+      title={initial ? 'Editar AP' : 'Agregar AP'} icon={Radio} onClose={base.onClose} onDelete={onDelete} saving={base.saving} error={base.error}
       onSubmit={() => name.trim() && onSave({ name: name.trim(), ip: ip.trim() || null, frequency_mhz: parseFreq(freq), channel_width_mhz: parseFreq(width), rotation_deg: rotation, connect_to: parseRef(connect) })}
     >
       <Field label="Nombre del AP *">

@@ -14,7 +14,7 @@ interface Props {
 const TOOLS: { mode: RadioMode; label: string; icon: typeof Eye }[] = [
   { mode: 'view', label: 'Ver', icon: Eye },
   { mode: 'edit', label: 'Editar', icon: Pencil },
-  { mode: 'add-ap', label: 'PtMP', icon: Radio },
+  { mode: 'add-ap', label: 'AP', icon: Radio },
   { mode: 'ptp', label: 'PtP', icon: ArrowLeftRight },
 ]
 

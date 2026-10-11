@@ -36,8 +36,8 @@ export interface FinanceSummary {
 export interface NetworkSummary {
   access_points: number
   stations: number
+  radio_clients: number
   ptp_links: number
-  ptmp_links: number
 }
 
 export interface MapPoint {

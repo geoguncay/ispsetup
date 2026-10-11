@@ -156,11 +156,13 @@ def get_network_summary(db: Session) -> NetworkSummary:
         db.query(MapAccessPoint.role, func.count(MapAccessPoint.id)).group_by(MapAccessPoint.role).all()
     )
     kinds = dict(db.query(MapLink.kind, func.count(MapLink.id)).group_by(MapLink.kind).all())
+    radio_clients = int(db.query(func.count(Client.id)).filter(Client.medium == "radio").scalar() or 0)
     return NetworkSummary(
         access_points=int(roles.get("ap", 0)),
-        stations=int(roles.get("station", 0)),
+        # Los clientes con medio "radio" cuentan automáticamente como estaciones.
+        stations=int(roles.get("station", 0)) + radio_clients,
+        radio_clients=radio_clients,
         ptp_links=int(kinds.get("ptp", 0)),
-        ptmp_links=int(kinds.get("ap", 0)),
     )
 
 

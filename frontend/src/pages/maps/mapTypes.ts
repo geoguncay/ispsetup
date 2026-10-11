@@ -38,7 +38,7 @@ export interface MapAccessPoint {
   ip?: string | null
   frequency_mhz?: number | null
   channel_width_mhz?: number | null
-  /** Orientación del icono en grados desde el norte (solo PtMP). */
+  /** Orientación del icono en grados desde el norte (solo AP suelto). */
   rotation_deg?: number
 }
 

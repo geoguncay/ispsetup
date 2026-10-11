@@ -25,13 +25,13 @@ import { bearingDeg } from '@/pages/maps/radio/geo'
 import { useMoveLocation } from '@/hooks/useMoveLocation'
 
 type Pos = { lat: number; lng: number }
-/** Elemento abierto en el modal de edición: un PtMP (un AP) o un PtP (AP + estación). */
-type EditTarget = { kind: 'ptmp'; apId: string } | { kind: 'ptp'; apId: string; stationId: string }
+/** Elemento abierto en el modal de edición: un AP suelto o un PtP (AP + estación). */
+type EditTarget = { kind: 'ap'; apId: string } | { kind: 'ptp'; apId: string; stationId: string }
 
 const HINTS: Record<RadioMode, string> = {
   view: 'Haz clic en un elemento para ver su información.',
-  edit: 'Clic en un PtP o PtMP para editarlo o eliminarlo. Clic en un enlace para seleccionarlo: arrastra sus extremos rojos a otro nodo para moverlo. Arrastra routers, clientes y APs para cambiar su ubicación.',
-  'add-ap': 'Haz clic en el mapa para ubicar el AP del enlace PtMP.',
+  edit: 'Clic en un PtP o AP para editarlo o eliminarlo. Clic en un enlace para seleccionarlo: arrastra sus extremos rojos a otro nodo para moverlo. Arrastra routers, clientes y APs para cambiar su ubicación.',
+  'add-ap': 'Haz clic en el mapa para ubicar el AP.',
   ptp: 'Haz clic en el mapa para ubicar el AP del enlace y luego otro clic para ubicar la antena estación.',
 }
 
@@ -40,7 +40,7 @@ export function RadioMapPage() {
   const topo = useRadioTopology()
   const moveLocation = useMoveLocation()
   const mapFocus = useMapFocus()
-  const [visible, setVisible] = useState<Record<string, boolean>>({ routers: true, radios: true, clients: true })
+  const [visible, setVisible] = useState<Record<string, boolean>>({ routers: true, aps: true, ptp: true, clients: true })
   const [mode, setMode] = useState<RadioMode>('view')
   const [apPos, setApPos] = useState<Pos | null>(null)      // AP nuevo (modal de AP o 1.er clic del PtP)
   const [stationPos, setStationPos] = useState<Pos | null>(null)
@@ -54,7 +54,7 @@ export function RadioMapPage() {
     [topo.accessPoints, livePos],
   )
 
-  /** Un radio de PtP mira hacia su pareja (y gira si cualquiera se mueve); un PtMP usa su orientación guardada. */
+  /** Un radio de PtP mira hacia su pareja (y gira si cualquiera se mueve); un AP usa su orientación guardada. */
   const rotationOf = (ap: MapAccessPoint): number => {
     const link = topo.links.find(l => l.kind === 'ptp' && l.source_type === 'ap' && l.target_type === 'ap' && (l.source_id === ap.id || l.target_id === ap.id))
     if (link) {
@@ -65,14 +65,21 @@ export function RadioMapPage() {
   }
 
   const shownRouters = visible.routers ? map.visibleRouters : []
-  const shownRadios = visible.radios ? radios : []
+  /** Capa de un radio: PtP si está en un enlace PtP; AP en otro caso. */
+  const layerOf = (ap: MapAccessPoint): 'ptp' | 'aps' => {
+    if (topo.links.some(l => l.kind === 'ptp' && ((l.source_type === 'ap' && l.source_id === ap.id) || (l.target_type === 'ap' && l.target_id === ap.id)))) return 'ptp'
+    return 'aps'
+  }
+  const shownRadios = radios.filter(a => visible[layerOf(a)])
+  const layerCounts = { aps: 0, ptp: 0 }
+  topo.accessPoints.forEach(a => { layerCounts[layerOf(a)] += 1 })
   const shownClients = visible.clients ? map.clients : []
 
   const searchItems = useMemo<SearchItem[]>(() => [
     ...map.clients.map(c => ({ key: `client:${c.id}`, label: c.full_name, detail: [c.cedula, c.static_ip?.ip].filter(Boolean).join(' · '), kindLabel: 'Cliente', layer: 'clients' })),
     ...map.visibleRouters.map(r => ({ key: `router:${r.id}`, label: r.name, detail: '', kindLabel: 'Router', layer: 'routers' })),
-    ...topo.accessPoints.map(a => ({ key: `ap:${a.id}`, label: a.name, detail: a.ip ?? '', kindLabel: a.role === 'station' ? 'Antena estación' : 'AP', layer: 'radios' })),
-  ], [map.clients, map.visibleRouters, topo.accessPoints])
+    ...topo.accessPoints.map(a => ({ key: `ap:${a.id}`, label: a.name, detail: a.ip ?? '', kindLabel: a.role === 'station' ? 'Antena estación' : 'AP', layer: layerOf(a) })),
+  ], [map.clients, map.visibleRouters, topo.accessPoints, topo.links])
 
   const handleSearchSelect = (item: SearchItem) => {
     setVisible(v => ({ ...v, [item.layer]: true })) // si su capa estaba oculta, se muestra
@@ -125,7 +132,7 @@ export function RadioMapPage() {
 
   const editAp = (ap: MapAccessPoint) => {
     const link = topo.links.find(l => l.kind === 'ptp' && ((l.source_type === 'ap' && l.source_id === ap.id) || (l.target_type === 'ap' && l.target_id === ap.id)))
-    setEditTarget((link && ptpTarget(link)) || { kind: 'ptmp', apId: ap.id })
+    setEditTarget((link && ptpTarget(link)) || { kind: 'ap', apId: ap.id })
   }
 
   const editAp1 = editTarget && topo.accessPoints.find(a => a.id === editTarget.apId)
@@ -169,7 +176,7 @@ export function RadioMapPage() {
 
   const handleDeleteEdit = async () => {
     if (!editAp1) return
-    const what = editTarget?.kind === 'ptp' ? `el enlace PtP "${editAp1.name}"` : `el PtMP "${editAp1.name}"`
+    const what = editTarget?.kind === 'ptp' ? `el enlace PtP "${editAp1.name}"` : `el AP "${editAp1.name}"`
     if (!window.confirm(`¿Eliminar ${what} y sus enlaces?`)) return
     try {
       await topo.deleteAp.mutateAsync(editAp1.id)
@@ -252,7 +259,8 @@ export function RadioMapPage() {
             <LayerToggles
               layers={[
                 { id: 'routers', label: 'Routers', count: map.visibleRouters.length },
-                { id: 'radios', label: 'APs y PtP', count: topo.accessPoints.length },
+                { id: 'aps', label: 'APs', count: layerCounts.aps },
+                { id: 'ptp', label: 'PtP', count: layerCounts.ptp },
                 { id: 'clients', label: 'Clientes', count: map.clients.length },
               ]}
               visible={visible}
@@ -266,7 +274,7 @@ export function RadioMapPage() {
             hint={hint}
             onDeleteLink={mode === 'edit' && selectedLinkId ? () => deleteLink(selectedLinkId) : undefined}
           />
-          {mode === 'edit' && editTarget?.kind === 'ptmp' && editAp1 && (
+          {mode === 'edit' && editTarget?.kind === 'ap' && editAp1 && (
             <ApFormModal
               key={editAp1.id}
               pos={{ lat: editAp1.latitude, lng: editAp1.longitude }}

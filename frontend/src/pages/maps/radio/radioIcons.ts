@@ -58,7 +58,7 @@ function radioIcon(color: string): L.DivIcon {
   return icon
 }
 
-/** Punto de acceso (AP): naranja. En un PtMP gira a gusto; en un PtP mira hacia su estación. */
+/** Punto de acceso (AP): naranja. Un AP suelto gira a gusto; en un PtP mira hacia su estación. */
 export const apIcon = radioIcon('#f97316')
 
 /** Antena estación de un PtP: turquesa; mira hacia su AP. */

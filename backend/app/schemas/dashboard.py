@@ -45,9 +45,9 @@ class FinanceSummary(BaseModel):
 
 class NetworkSummary(BaseModel):
     access_points: int
-    stations: int
+    stations: int  # antenas estación del mapa + clientes con medio "radio"
+    radio_clients: int  # parte de `stations` que son clientes con medio "radio"
     ptp_links: int
-    ptmp_links: int
 
 
 class MapPoint(BaseModel):

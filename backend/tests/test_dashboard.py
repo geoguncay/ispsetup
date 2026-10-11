@@ -166,7 +166,7 @@ def test_summary_admin_has_finance_and_alerts(client):
     assert (f["pending_invoices"], f["pending_amount"]) == (1, 40.0)
     assert (f["overdue_invoices"], f["overdue_amount"], f["overdue_clients"]) == (1, 25.0, 1)
 
-    assert body["network"] == {"access_points": 1, "stations": 1, "ptp_links": 1, "ptmp_links": 1}
+    assert body["network"] == {"access_points": 1, "stations": 2, "radio_clients": 1, "ptp_links": 1}
 
     alerts = {a["code"]: a for a in body["alerts"]}
     assert alerts["routers_down"]["severity"] == "critical" and alerts["routers_down"]["count"] == 1
