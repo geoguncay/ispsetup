@@ -2,7 +2,7 @@
 Schemas Pydantic v2 para ClientPayment (Pagos)
 """
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 from pydantic import BaseModel, Field, model_validator
 
@@ -56,3 +56,15 @@ class PaymentResponse(BaseModel):
                 "user_name": user.name if user else None
             }
         return data
+
+
+class PaymentListResponse(BaseModel):
+    period: str
+    date_from: date
+    date_to: date
+    total_collected: float
+    count: int
+    breakdown: dict[str, float]
+    page: int
+    page_size: int
+    transactions: list[PaymentResponse]

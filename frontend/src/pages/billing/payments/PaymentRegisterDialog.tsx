@@ -90,7 +90,7 @@ export function PaymentRegisterDialog({
       queryClient.invalidateQueries({ queryKey: ['invoices'] })
       queryClient.invalidateQueries({ queryKey: ['client-invoices'] })
       queryClient.invalidateQueries({ queryKey: ['client-payments'] })
-      queryClient.invalidateQueries({ queryKey: ['today-cash'] })
+      queryClient.invalidateQueries({ queryKey: ['payments'] })
       queryClient.invalidateQueries({ queryKey: ['client'] }) // Para actualizar estado activo del cliente
 
       if (onSuccess) onSuccess()

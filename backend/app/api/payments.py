@@ -3,8 +3,9 @@ Endpoints API para ClientPayment (Pagos)
 """
 import uuid
 import logging
-from datetime import datetime, time, timezone
-from fastapi import APIRouter, HTTPException, status, Depends, Response
+from datetime import date, datetime, time, timedelta, timezone
+from typing import Literal
+from fastapi import APIRouter, HTTPException, status, Depends, Response, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -16,7 +17,7 @@ from app.models.client_plan import ClientPlan
 from app.models.suspension_log import SuspensionLog
 from app.models.company import Company
 from app.models.system_settings import SystemSettings
-from app.schemas.payment import PaymentCreate, PaymentResponse
+from app.schemas.payment import PaymentCreate, PaymentResponse, PaymentListResponse
 from app.core.security import decrypt_secret
 from app.services.router.pppoe import sync_pppoe_secret_in_router
 from app.services.router.address_list import unsuspend_ip_in_firewall
@@ -167,6 +168,108 @@ def create_payment(
         ),
     )
     return payment
+
+
+PaymentPeriod = Literal["day", "week", "month", "quarter", "semester", "year", "custom"]
+
+
+def _period_bounds(period: str, ref: date, date_from: date | None, date_to: date | None) -> tuple[date, date]:
+    """Rango [inicio, fin] (ambos inclusivos) del periodo calendario que contiene `ref`.
+
+    Semana lunes-domingo; trimestre y semestre de calendario (T1 = ene-mar, S1 = ene-jun).
+    """
+    if period == "day":
+        return ref, ref
+    if period == "week":
+        start = ref - timedelta(days=ref.weekday())
+        return start, start + timedelta(days=6)
+    if period in ("month", "quarter", "semester", "year"):
+        span = {"month": 1, "quarter": 3, "semester": 6, "year": 12}[period]
+        first_month = ((ref.month - 1) // span) * span + 1
+        start = date(ref.year, first_month, 1)
+        end_month = first_month + span
+        end = date(ref.year + (end_month > 12), (end_month - 1) % 12 + 1, 1) - timedelta(days=1)
+        return start, end
+    # custom
+    if not date_from or not date_to:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="El periodo personalizado requiere date_from y date_to.",
+        )
+    if date_from > date_to:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="La fecha inicial no puede ser posterior a la final.",
+        )
+    return date_from, date_to
+
+
+@router.get("", response_model=PaymentListResponse)
+def list_payments(
+    db: DBSession,
+    _: AdminOrTechnician,
+    period: PaymentPeriod = "day",
+    ref_date: date | None = Query(default=None, alias="date"),
+    date_from: date | None = None,
+    date_to: date | None = None,
+    method: str | None = None,
+    search: str | None = Query(default=None, max_length=100),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=200),
+):
+    """
+    Pagos de un periodo (día, semana, mes, trimestre, semestre, año o rango
+    personalizado) con totales, desglose por método y listado paginado.
+    Los pagos anulados no cuentan como recaudado.
+    """
+    start, end = _period_bounds(period, ref_date or datetime.now().date(), date_from, date_to)
+    start_dt = datetime.combine(start, time.min)
+    end_dt = datetime.combine(end, time.max)
+
+    base = (
+        db.query(ClientPayment)
+        .filter(
+            ClientPayment.payment_date >= start_dt,
+            ClientPayment.payment_date <= end_dt,
+            ClientPayment.status != "cancelled",
+        )
+    )
+    if method:
+        base = base.filter(ClientPayment.method == method)
+    if search:
+        base = base.join(Client, Client.id == ClientPayment.client_id).filter(
+            Client.full_name.ilike(f"%{search.strip()}%")
+        )
+
+    totals = base.with_entities(
+        func.coalesce(func.sum(ClientPayment.amount), 0), func.count(ClientPayment.id)
+    ).one()
+
+    breakdown: dict[str, float] = {"cash": 0.0, "transfer": 0.0, "card": 0.0, "deposit": 0.0}
+    for m, amount in base.with_entities(
+        ClientPayment.method, func.sum(ClientPayment.amount)
+    ).group_by(ClientPayment.method).all():
+        key = (m or "").lower()
+        breakdown[key] = breakdown.get(key, 0.0) + float(amount or 0)
+
+    rows = (
+        base.order_by(ClientPayment.payment_date.desc(), ClientPayment.created_at.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+        .all()
+    )
+
+    return {
+        "period": period,
+        "date_from": start,
+        "date_to": end,
+        "total_collected": float(totals[0]),
+        "count": int(totals[1]),
+        "breakdown": breakdown,
+        "page": page,
+        "page_size": page_size,
+        "transactions": [PaymentResponse.model_validate(p) for p in rows],
+    }
 
 
 @router.get("/today")

@@ -917,3 +917,63 @@ def test_create_payment_rejects_future_payment_date(client: TestClient):
         headers=headers,
     )
     assert response.status_code == 400
+
+
+def test_period_bounds():
+    from datetime import date
+    from app.api.payments import _period_bounds
+
+    ref = date(2026, 10, 15)  # jueves
+    assert _period_bounds("day", ref, None, None) == (ref, ref)
+    assert _period_bounds("week", ref, None, None) == (date(2026, 10, 12), date(2026, 10, 18))
+    assert _period_bounds("month", ref, None, None) == (date(2026, 10, 1), date(2026, 10, 31))
+    assert _period_bounds("quarter", ref, None, None) == (date(2026, 10, 1), date(2026, 12, 31))
+    assert _period_bounds("semester", ref, None, None) == (date(2026, 7, 1), date(2026, 12, 31))
+    assert _period_bounds("year", ref, None, None) == (date(2026, 1, 1), date(2026, 12, 31))
+    assert _period_bounds("semester", date(2026, 3, 2), None, None) == (date(2026, 1, 1), date(2026, 6, 30))
+
+
+def test_list_payments_by_period(client: TestClient):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@test.com", "password": "adminpass123"},
+    )
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    db = TestingSessionLocal()
+    router = db.query(Router).first()
+    c = Client(
+        full_name="Cliente Periodos", cedula="1724024999", phone="0999999998",
+        address="Quito", router_id=router.id, access_method="static", active=True,
+    )
+    db.add(c)
+    db.flush()
+    now = datetime.now()
+    db.add_all([
+        ClientPayment(client_id=c.id, amount=10.00, method="cash", status="completed", payment_date=now),
+        ClientPayment(client_id=c.id, amount=5.00, method="transfer", status="completed", payment_date=now),
+        ClientPayment(client_id=c.id, amount=99.00, method="cash", status="cancelled", payment_date=now),
+        ClientPayment(client_id=c.id, amount=7.00, method="cash", status="completed",
+                      payment_date=now - timedelta(days=400)),
+    ])
+    db.commit()
+    db.close()
+
+    r = client.get("/api/payments?period=year", headers=headers)
+    assert r.status_code == 200
+    data = r.json()
+    assert data["total_collected"] == 15.00
+    assert data["count"] == 2
+    assert data["breakdown"]["cash"] == 10.00
+    assert data["breakdown"]["transfer"] == 5.00
+
+    r = client.get("/api/payments?period=year&method=cash&page_size=1", headers=headers)
+    assert r.json()["total_collected"] == 10.00
+    assert len(r.json()["transactions"]) == 1
+
+    r = client.get("/api/payments?period=year&search=periodos", headers=headers)
+    assert r.json()["count"] == 2
+    r = client.get("/api/payments?period=year&search=zzzz", headers=headers)
+    assert r.json()["count"] == 0
+
+    assert client.get("/api/payments?period=custom", headers=headers).status_code == 400
