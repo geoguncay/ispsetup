@@ -64,6 +64,11 @@ celery_app.conf.update(
             "task": "app.workers.lb_traffic.poll_lb_interfaces",
             "schedule": 5.0,  # segundos
         },
+        # Resumen por hora de las interfaces de balanceadores y retención del detalle
+        "rollup-lb-samples-5m": {
+            "task": "app.workers.lb_traffic.rollup_lb_samples",
+            "schedule": 300.0,  # segundos
+        },
         # Generación de facturas: se evalúa cada hora; el día y la hora reales
         # de generación de cada cliente se resuelven en la tarea según
         # Ajustes > Facturación (día fijo o día de corte del cliente).

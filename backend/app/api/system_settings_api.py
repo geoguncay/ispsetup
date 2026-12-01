@@ -27,8 +27,6 @@ from app.schemas.system_settings import (
     LocalizationSettingsRead,
     MaintenanceSettings,
     MaintenanceSettingsRead,
-    MikrotikApiConfig,
-    MikrotikApiConfigRead,
     NmsSettings,
     NmsSettingsRead,
     SecuritySettings,
@@ -40,7 +38,6 @@ from app.schemas.system_settings import (
     SystemSettingsRead,
 )
 from app.services.audit_service import AuditAction, audit_detail, log_event
-from app.services.router.router_pool import router_pool
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
@@ -52,37 +49,6 @@ def _get_or_create(db) -> SystemSettings:
         db.add(cfg)
         db.commit()
         db.refresh(cfg)
-    return cfg
-
-
-@router.get("/router-api", response_model=MikrotikApiConfigRead)
-def get_mikrotik_api_config(db: DBSession, _: AdminOnly) -> SystemSettings:
-    return _get_or_create(db)
-
-
-@router.put("/router-api", response_model=MikrotikApiConfigRead)
-def update_mikrotik_api_config(
-    payload: MikrotikApiConfig,
-    db: DBSession,
-    current_user: AdminOnly,
-) -> SystemSettings:
-    cfg = _get_or_create(db)
-    cfg.mikrotik_timeout = payload.mikrotik_timeout
-    cfg.mikrotik_attempts = payload.mikrotik_attempts
-    cfg.mikrotik_debug = payload.mikrotik_debug
-    cfg.mikrotik_ssl = payload.mikrotik_ssl
-    db.commit()
-    db.refresh(cfg)
-    router_pool.invalidate_config_cache()
-    log_event(
-        db, AuditAction.UPDATE_MIKROTIK_API_SETTINGS,
-        entity_type="SystemSettings", entity_id="router-api", entity_name="API MikroTik",
-        user_id=current_user.id, user_name=current_user.name,
-        detail=audit_detail(
-            "Configuración de la API MikroTik actualizada",
-            fields_changed=sorted(payload.model_fields_set),
-        ),
-    )
     return cfg
 
 

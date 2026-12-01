@@ -24,6 +24,11 @@ class LoadBalancer(Base):
     api_port: Mapped[int] = mapped_column(Integer, nullable=False, default=8728)
     api_username: Mapped[str] = mapped_column(String(120), nullable=False)
     password_enc: Mapped[str] = mapped_column(String(512), nullable=False)  # Fernet cifrado
+    # Opciones de conexión a la API de RouterOS, propias de cada equipo.
+    api_timeout: Mapped[int] = mapped_column(Integer, nullable=False, default=10, server_default="10")
+    api_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    api_ssl: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    api_debug: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     hw_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -58,13 +63,33 @@ class LoadBalancer(Base):
         JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql"), nullable=True
     )
 
+    # Lista de LAN (interfaces de la red de clientes): [{"interface": str, "name": str | None}, ...]
+    # El PCC marca solo el tráfico que entra por estas interfaces (ver script_builder).
+    lan_links: Mapped[list | None] = mapped_column(
+        JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql"), nullable=True
+    )
+
+    # Configuración del asistente "Balancear" que no vive en las columnas anteriores:
+    # {"lan": {...}, "classifier": str, "failover_interval": int, "routes": [...]}
+    network_config: Mapped[dict | None] = mapped_column(
+        JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql"), nullable=True
+    )
+
     # Último script aplicado (por plantilla o personalizado) — ver LoadBalancerScriptRun para el historial.
     last_script_source: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_script_applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_script_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # Snapshot {"algorithm", "wan_links"} de la última plantilla aplicada con éxito: permite saber
+    # si la configuración guardada tiene cambios sin aplicar, aunque se recargue la página.
+    last_applied_config: Mapped[dict | None] = mapped_column(
+        JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql"), nullable=True
+    )
 
     script_runs = relationship(
         "LoadBalancerScriptRun", back_populates="load_balancer", cascade="all, delete-orphan"
+    )
+    port_events = relationship(
+        "LoadBalancerPortEvent", back_populates="load_balancer", cascade="all, delete-orphan"
     )
 
     @property

@@ -17,12 +17,6 @@ class SystemSettings(Base):
         Uuid(native_uuid=False), primary_key=True, default=uuid.uuid4
     )
 
-    # API del router
-    mikrotik_timeout: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
-    mikrotik_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
-    mikrotik_debug: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    mikrotik_ssl: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-
     # Localización
     loc_timezone: Mapped[str] = mapped_column(String(60), nullable=False, default="UTC")
     loc_locale: Mapped[str] = mapped_column(String(10), nullable=False, default="es")
@@ -119,4 +113,4 @@ class SystemSettings(Base):
     )
 
     def __repr__(self) -> str:
-        return f"<SystemSettings timeout={self.mikrotik_timeout} ssl={self.mikrotik_ssl}>"
+        return f"<SystemSettings id={self.id}>"

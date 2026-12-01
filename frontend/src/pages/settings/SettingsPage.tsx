@@ -22,7 +22,7 @@ type StatusMessage = { type: 'success' | 'error'; text: string } | null
 
 const NAV_ITEMS: NavItem[] = [
   { id: 'company', icon: Building, label: 'Datos de la Empresa' },
-  { id: 'router', icon: Router, label: 'Router' },
+  { id: 'router', icon: Router, label: 'Router/Balanceador' },
   { id: 'billing_collections', icon: Receipt, label: 'Facturación' },
   { id: 'security_access', icon: Shield, label: 'Seguridad' },
   { id: 'notifications_alerts', icon: Bell, label: 'Notificaciones' },
@@ -133,7 +133,7 @@ export function SettingsPage() {
           )}
 
           {activeTab === 'router' && (
-            <RouterSettingsTab isAdmin={isAdmin} setStatusMessage={setStatusMessage} />
+            <RouterSettingsTab />
           )}
 
           {activeTab === 'billing_collections' && (

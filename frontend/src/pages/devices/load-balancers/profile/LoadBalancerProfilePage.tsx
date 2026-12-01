@@ -1,31 +1,29 @@
 /**
  * LoadBalancerProfilePage — Ficha del balanceador: conexión y ubicación,
- * configuración de balanceo (PCC/Failover), scripts, puertos y tráfico en
- * vivo, historial de ejecuciones.
+ * balanceo configurado (solo lectura; se cambia con el asistente), topología, estadísticas e historial.
  */
 import React, { useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
-  ArrowLeft, Shuffle, Edit2, Network, Terminal, Activity,
-  RefreshCw, AlertCircle, Wifi, History, Server,
+  ArrowLeft, Shuffle, Settings2, Edit2, RefreshCw, AlertCircle, History, Server, Waypoints, ScrollText, BarChart3,
 } from 'lucide-react'
 import api from '@/services/api'
 import { LoadBalancerFormDialog } from '@/pages/devices/load-balancers/LoadBalancerFormDialog'
-import { WanLinkFormDialog } from '@/pages/devices/load-balancers/WanLinkFormDialog'
 import { RouterStatusBadge } from '@/pages/devices/shared/RouterStatusBadge'
+import { LogsTab } from '@/pages/devices/shared/LogsTab'
 import { useAuthStore } from '@/stores/authStore'
 import type { LoadBalancer, LbInterface, LbProfileTab, ScriptRun } from './types'
-import { useLoadBalancerBalancing } from './useLoadBalancerBalancing'
-import { useLoadBalancerLiveTraffic } from './useLoadBalancerLiveTraffic'
-import { DeleteLoadBalancerDialog } from './DeleteLoadBalancerDialog'
+import { DeactivateDeviceDialog } from '@/pages/devices/shared/DeactivateDeviceDialog'
 import { ScriptRunDetailDialog } from './ScriptRunDetailDialog'
 import { InfoTab } from './tabs/InfoTab'
 import { BalancingTab } from './tabs/BalancingTab'
-import { ScriptTab } from './tabs/ScriptTab'
-import { PortsTab } from './tabs/PortsTab'
-import { TrafficTab } from './tabs/TrafficTab'
+import { LanTab } from './tabs/LanTab'
+import { StatisticsTab } from './tabs/StatisticsTab'
+import { TopologyTab } from './tabs/TopologyTab'
 import { HistoryTab } from './tabs/HistoryTab'
+import { BalanceWizard } from './wizard/BalanceWizard'
+import { hasPendingChanges } from './pendingChanges'
 
 export function LoadBalancerProfilePage() {
   const { id } = useParams<{ id: string }>()
@@ -39,10 +37,9 @@ export function LoadBalancerProfilePage() {
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [selectedRun, setSelectedRun] = useState<ScriptRun | null>(null)
-  const [linkModalOpen, setLinkModalOpen] = useState(false)
-  const [editingLinkIndex, setEditingLinkIndex] = useState<number | null>(null)
+  const [wizardOpen, setWizardOpen] = useState(false)
 
-  const anyModalOpen = editOpen || confirmDeleteOpen || !!selectedRun || linkModalOpen
+  const anyModalOpen = editOpen || confirmDeleteOpen || !!selectedRun || wizardOpen
 
   const { data: lb, isLoading: isLoadingLb, isError: isErrorLb } = useQuery<LoadBalancer>({
     queryKey: ['load-balancer', id],
@@ -53,7 +50,7 @@ export function LoadBalancerProfilePage() {
     refetchInterval: anyModalOpen ? false : 15_000,
   })
 
-  const { data: interfaces = [] } = useQuery<LbInterface[]>({
+  const { data: interfaces = [], dataUpdatedAt: interfacesUpdatedAt } = useQuery<LbInterface[]>({
     queryKey: ['load-balancer-interfaces', id],
     queryFn: async () => {
       const { data } = await api.get(`/load-balancers/${id}/interfaces`)
@@ -61,10 +58,6 @@ export function LoadBalancerProfilePage() {
     },
     refetchInterval: anyModalOpen ? false : 5_000,
   })
-
-  const closeLinkModal = () => { setLinkModalOpen(false); setEditingLinkIndex(null) }
-  const balancing = useLoadBalancerBalancing(id, lb, { editingIndex: editingLinkIndex, close: closeLinkModal })
-  const traffic = useLoadBalancerLiveTraffic(id, activeTab === 'trafico')
 
   // ── Eliminar balanceador ──
   const deleteMutation = useMutation({
@@ -107,17 +100,17 @@ export function LoadBalancerProfilePage() {
     )
   }
 
-  const hasResponded = interfaces.length > 0
-  const activePorts = interfaces.filter((i) => i.running && !i.disabled).length
-
   const tabs: Array<{ id: LbProfileTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'info', label: 'Información', icon: Server },
     { id: 'balanceo', label: 'Balanceo', icon: Shuffle },
-    { id: 'script', label: 'Script', icon: Terminal },
-    { id: 'puertos', label: 'Puertos', icon: Network },
-    { id: 'trafico', label: 'Tráfico en vivo', icon: Activity },
+    { id: 'topologia', label: 'Topología', icon: Waypoints },
+    { id: 'estadisticas', label: 'Estadísticas', icon: BarChart3 },
+    ...(lb.api_debug ? [{ id: 'logs' as const, label: 'Logs ROS', icon: ScrollText }] : []),
     { id: 'historial', label: 'Historial', icon: History },
   ]
+
+  // Si se quita el Debug estando en Logs ROS, se vuelve a Información.
+  const visibleTab = tabs.some((tab) => tab.id === activeTab) ? activeTab : 'info'
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -134,11 +127,6 @@ export function LoadBalancerProfilePage() {
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-xl font-bold text-foreground">{lb.name}</h1>
               <RouterStatusBadge status={lb.status ?? 'unknown'} size="sm" />
-              {hasResponded && (
-                <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-full bg-secondary/60 text-muted-foreground border border-border/40 flex items-center gap-1">
-                  <Wifi className="w-3 h-3" /> {activePorts}/{interfaces.length} puertos activos
-                </span>
-              )}
             </div>
             {lb.hw_model && <p className="text-xs text-muted-foreground mt-0.5">{lb.hw_model}</p>}
           </div>
@@ -146,10 +134,15 @@ export function LoadBalancerProfilePage() {
 
         {isAdmin && (
           <div className="flex items-center gap-2">
+            <button onClick={() => setWizardOpen(true)} className="btn-primary">
+              <Settings2 className="w-4 h-4" />
+              Ajustes
+            </button>
             <button onClick={() => setEditOpen(true)} className="btn-primary">
               <Edit2 className="w-4 h-4" />
               Editar
             </button>
+
           </div>
         )}
       </div>
@@ -158,7 +151,7 @@ export function LoadBalancerProfilePage() {
       <div className="flex gap-1 overflow-x-auto border-b border-border" role="tablist" aria-label="Secciones del balanceador">
         {tabs.map((tab) => {
           const Icon = tab.icon
-          const isActive = activeTab === tab.id
+          const isActive = visibleTab === tab.id
           return (
             <button
               key={tab.id}
@@ -178,39 +171,41 @@ export function LoadBalancerProfilePage() {
         })}
       </div>
 
-      {activeTab === 'info' && <InfoTab lb={lb} isAdmin={isAdmin} onEditLocation={() => setEditOpen(true)} />}
+      {visibleTab === 'info' && <InfoTab lb={lb} isAdmin={isAdmin} onEditLocation={() => setEditOpen(true)} />}
 
-      {activeTab === 'balanceo' && (
-        <BalancingTab
-          isAdmin={isAdmin}
-          algorithm={balancing.algorithm}
-          wanLinks={balancing.wanLinks}
+      {visibleTab === 'balanceo' && (
+        <div className="space-y-5">
+          <BalancingTab
+            algorithm={lb.algorithm || 'pcc'}
+            wanLinks={lb.wan_links ?? []}
+            config={lb.network_config ?? null}
+            interfaces={interfaces}
+            pendingApply={hasPendingChanges(lb)}
+          />
+          <LanTab
+            loadBalancerId={id}
+            lanLinks={lb.lan_links ?? []}
+            config={lb.network_config ?? null}
+            interfaces={interfaces}
+            pollingPaused={anyModalOpen}
+          />
+        </div>
+      )}
+
+      {visibleTab === 'topologia' && <TopologyTab lb={lb} interfaces={interfaces} />}
+
+      {visibleTab === 'estadisticas' && (
+        <StatisticsTab
+          loadBalancerId={id}
           interfaces={interfaces}
-          pendingApply={balancing.pendingApply}
-          applyResult={balancing.applyResult}
-          isApplying={balancing.isApplying}
-          onAlgorithmChange={balancing.handleAlgorithmChange}
-          onAddLink={() => { setEditingLinkIndex(null); setLinkModalOpen(true) }}
-          onEditLink={(index) => { setEditingLinkIndex(index); setLinkModalOpen(true) }}
-          onRemoveLink={balancing.handleRemoveLink}
-          onApply={balancing.handleApplyTemplate}
+          interfacesUpdatedAt={interfacesUpdatedAt}
+          pollingPaused={anyModalOpen}
         />
       )}
 
-      {activeTab === 'script' && <ScriptTab lb={lb} />}
+      {visibleTab === 'logs' && <LogsTab devicePath={`/load-balancers/${id}`} pollingPaused={anyModalOpen} />}
 
-      {activeTab === 'puertos' && <PortsTab interfaces={interfaces} />}
-
-      {activeTab === 'trafico' && (
-        <TrafficTab
-          interfaces={interfaces}
-          selectedChartInterface={traffic.selectedChartInterface}
-          onChartInterfaceChange={traffic.setSelectedChartInterface}
-          liveSeries={traffic.liveSeries}
-        />
-      )}
-
-      {activeTab === 'historial' && (
+      {visibleTab === 'historial' && (
         <HistoryTab loadBalancerId={id} pollingPaused={anyModalOpen} onSelectRun={setSelectedRun} />
       )}
 
@@ -227,19 +222,11 @@ export function LoadBalancerProfilePage() {
         onDelete={() => { setEditOpen(false); setConfirmDeleteOpen(true) }}
       />
 
-      {/* ── Dialog de enlace WAN (agregar/editar) ── */}
-      <WanLinkFormDialog
-        open={linkModalOpen}
-        onClose={closeLinkModal}
-        algorithm={balancing.algorithm}
-        link={editingLinkIndex !== null ? balancing.wanLinks[editingLinkIndex] ?? null : null}
-        availableInterfaces={interfaces.map((i) => i.name)}
-        isSaving={balancing.isSaving}
-        onSave={balancing.handleLinkModalSave}
-      />
+      {wizardOpen && <BalanceWizard lb={lb} onClose={() => setWizardOpen(false)} />}
 
-      <DeleteLoadBalancerDialog
+      <DeactivateDeviceDialog
         open={confirmDeleteOpen}
+        kind="balanceador"
         error={deleteError}
         isPending={deleteMutation.isPending}
         onCancel={() => { setConfirmDeleteOpen(false); setDeleteError(null) }}

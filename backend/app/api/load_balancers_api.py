@@ -7,28 +7,46 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect, status
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from app.core.deps import AdminOnly, CurrentUser, DBSession, get_db
+from app.core.deps import AdminOnly, AdminOrTechnician, CurrentUser, DBSession, get_db
 from app.core.redis import LB_INTERFACES_PREFIX, redis_client
 from app.core.security import decrypt_secret, decode_token, encrypt_secret
+from app.models.audit_log import AuditLog
 from app.models.load_balancer import LoadBalancer
+from app.models.load_balancer_interface_hourly import LoadBalancerInterfaceHourly
+from app.models.load_balancer_interface_sample import LoadBalancerInterfaceSample
+from app.models.load_balancer_port_event import LoadBalancerPortEvent
 from app.models.load_balancer_script_run import LoadBalancerScriptRun
 from app.models.site import Site
 from app.models.user import User
 from app.schemas.load_balancer import (
     LoadBalancerBalancingUpdate,
+    LoadBalancerConfig,
+    LoadBalancerConfigPreview,
     LoadBalancerCreate,
     LoadBalancerInterfaceRead,
+    LoadBalancerLanUpdate,
+    LoadBalancerPortEventRead,
     LoadBalancerRead,
     LoadBalancerScriptApplyResult,
     LoadBalancerScriptRunRead,
+    LoadBalancerStats,
     LoadBalancerStatus,
     LoadBalancerTestPayload,
     LoadBalancerTestResult,
     LoadBalancerUpdate,
 )
 from app.services.audit_service import AuditAction, audit_detail, log_event
+from app.services.load_balancer.cleanup import LoadBalancerCleanupError, cleanup_load_balancer_configuration
+from app.services.load_balancer.config_checks import check_against_device
+from app.services.load_balancer.device_state import read_device_state
+from app.services.load_balancer.network_builder import build_network_plan
+from app.services.load_balancer.wizard_script import build_wizard_script
+from app.services.load_balancer.config_events import diff_balancing_config, diff_lan_config
+from app.services.load_balancer.lan_info import get_lan_details
+from app.services.load_balancer.stats import StatsRangeError, build_stats
 from app.services.load_balancer.health import check_load_balancer_health, get_cached_load_balancer_status
 from app.services.load_balancer.script_builder import (
     ScriptBuilderError,
@@ -38,6 +56,8 @@ from app.services.load_balancer.script_builder import (
 from app.services.load_balancer.script_runner import (
     LoadBalancerScriptError,
     apply_built_script,
+    apply_wizard_config,
+    resolve_dhcp_gateways,
 )
 from app.services.router.router_pool import RouterConnectionError, router_pool
 
@@ -76,13 +96,11 @@ def _enrich_with_status(lb: LoadBalancer, cached: LoadBalancerStatus | None) -> 
 
 
 @router.get("", response_model=list[LoadBalancerRead])
-async def list_load_balancers(db: DBSession, _: CurrentUser) -> list:
-    load_balancers = (
-        db.query(LoadBalancer)
-        .filter(LoadBalancer.active == True)
-        .order_by(LoadBalancer.name)
-        .all()
-    )
+async def list_load_balancers(db: DBSession, _: CurrentUser, include_inactive: bool = False) -> list:
+    query = db.query(LoadBalancer)
+    if not include_inactive:
+        query = query.filter(LoadBalancer.active == True)
+    load_balancers = query.order_by(LoadBalancer.name).all()
     result = []
     for lb in load_balancers:
         cached = await get_cached_load_balancer_status(str(lb.id))
@@ -100,6 +118,10 @@ def create_load_balancer(payload: LoadBalancerCreate, db: DBSession, current_use
         api_port=payload.api_port,
         api_username=payload.api_username,
         password_enc=encrypt_secret(payload.password_api),
+        api_timeout=payload.api_timeout,
+        api_attempts=payload.api_attempts,
+        api_ssl=payload.api_ssl,
+        api_debug=payload.api_debug,
         active=payload.active,
         hw_model=payload.hw_model,
         notes=payload.notes,
@@ -157,6 +179,9 @@ def test_unsaved_load_balancer_connection(
         api_port=payload.api_port,
         api_username=payload.api_username,
         password_enc=encrypt_secret(password),
+        api_timeout=payload.api_timeout,
+        api_attempts=payload.api_attempts,
+        api_ssl=payload.api_ssl,
     )
 
     try:
@@ -252,19 +277,82 @@ def update_load_balancer(
 
 
 @router.delete("/{load_balancer_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_load_balancer(load_balancer_id: uuid.UUID, db: DBSession, current_user: AdminOnly) -> None:
+def delete_load_balancer(
+    load_balancer_id: uuid.UUID,
+    db: DBSession,
+    current_user: AdminOnly,
+    cleanup_routeros: bool = False,
+    delete_historical_data: bool = False,
+    confirmation: str | None = None,
+) -> None:
+    """Sin opciones solo desactiva. Desde Ajustes puede además limpiar el equipo y borrar los datos."""
     lb = db.get(LoadBalancer, load_balancer_id)
     if not lb:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Balanceador no encontrado")
+    if delete_historical_data and confirmation != lb.name:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="La confirmación no coincide con el nombre del balanceador.",
+        )
 
-    lb.active = False
+    cleanup_summary = None
+    if cleanup_routeros:
+        twin = db.query(LoadBalancer).filter(
+            LoadBalancer.id != lb.id, LoadBalancer.ip == lb.ip, LoadBalancer.active == True
+        ).first()
+        if twin:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"El balanceador activo {twin.name} usa el mismo equipo ({lb.ip}): limpiarlo le quitaría su balanceo.",
+            )
+        try:
+            cleanup_summary = cleanup_load_balancer_configuration(lb)
+        except LoadBalancerCleanupError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"No se pudo limpiar la configuración en RouterOS: {exc}",
+            ) from exc
+
+    name = lb.name
+    if delete_historical_data:
+        # Se borran explícitamente: no todas las bases tienen la cascada en estas tablas.
+        for model in (
+            LoadBalancerInterfaceSample, LoadBalancerInterfaceHourly,
+            LoadBalancerPortEvent, LoadBalancerScriptRun,
+        ):
+            db.query(model).filter(model.load_balancer_id == load_balancer_id).delete(synchronize_session=False)
+        db.query(AuditLog).filter(AuditLog.entity_id == str(load_balancer_id)).delete(synchronize_session=False)
+        db.delete(lb)
+    else:
+        lb.active = False
     db.commit()
 
     log_event(
         db, AuditAction.DELETE_LOAD_BALANCER,
-        entity_type="LoadBalancer", entity_id=str(load_balancer_id), entity_name=lb.name,
+        entity_type="LoadBalancer", entity_id=str(load_balancer_id), entity_name=name,
         user_id=current_user.id, user_name=current_user.name,
-        detail=audit_detail("Balanceador de carga eliminado"),
+        detail=audit_detail(
+            "Balanceador de carga eliminado",
+            routeros_configuration="removed" if cleanup_routeros else "preserved",
+            historical_data="removed" if delete_historical_data else "preserved",
+            cleanup_summary=cleanup_summary,
+        ),
+    )
+
+
+@router.post("/{load_balancer_id}/reactivate", status_code=status.HTTP_204_NO_CONTENT)
+def reactivate_load_balancer(load_balancer_id: uuid.UUID, db: DBSession, current_user: AdminOnly) -> None:
+    """Vuelve a activar un balanceador desactivado. No modifica el equipo."""
+    lb = db.get(LoadBalancer, load_balancer_id)
+    if not lb:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Balanceador no encontrado")
+    lb.active = True
+    db.commit()
+    log_event(
+        db, AuditAction.UPDATE_LOAD_BALANCER,
+        entity_type="LoadBalancer", entity_id=str(lb.id), entity_name=lb.name,
+        user_id=current_user.id, user_name=current_user.name,
+        detail=audit_detail("Balanceador de carga reactivado"),
     )
 
 
@@ -323,8 +411,22 @@ def update_load_balancing_config(
     if not lb or not lb.active:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Balanceador no encontrado")
 
+    new_links = [link.model_dump() for link in payload.wan_links]
+    lan_interfaces = {l["interface"] for l in (lb.lan_links or [])}
+    clash = sorted(l["interface"] for l in new_links if l["interface"] in lan_interfaces)
+    if clash:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"La interfaz {', '.join(clash)} ya está definida como LAN; no puede ser también un enlace WAN",
+        )
+    for interface, event_type, detail in diff_balancing_config(lb.algorithm, lb.wan_links, payload.algorithm, new_links):
+        db.add(LoadBalancerPortEvent(
+            load_balancer_id=lb.id, interface_name=interface, event_type=event_type,
+            detail=detail, actor_name=current_user.name,
+        ))
+
     lb.algorithm = payload.algorithm
-    lb.wan_links = [link.model_dump() for link in payload.wan_links]
+    lb.wan_links = new_links
     db.commit()
     db.refresh(lb)
 
@@ -335,6 +437,165 @@ def update_load_balancing_config(
         detail=audit_detail("Configuración de balanceo actualizada", algorithm=lb.algorithm, wan_links=lb.wan_links),
     )
     return lb
+
+
+@router.put("/{load_balancer_id}/lan", response_model=LoadBalancerRead)
+def update_lan_config(
+    load_balancer_id: uuid.UUID, payload: LoadBalancerLanUpdate, db: DBSession, current_user: AdminOnly
+) -> LoadBalancer:
+    """Guarda las interfaces LAN. No toca RouterOS; se usan al aplicar la plantilla (PCC)."""
+    lb = db.get(LoadBalancer, load_balancer_id)
+    if not lb or not lb.active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Balanceador no encontrado")
+
+    new_links = [link.model_dump() for link in payload.lan_links]
+    interfaces = [l["interface"] for l in new_links]
+    if len(interfaces) != len(set(interfaces)):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="No se puede repetir la misma interfaz LAN")
+    wan_interfaces = {l["interface"] for l in (lb.wan_links or [])}
+    clash = sorted(i for i in interfaces if i in wan_interfaces)
+    if clash:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"La interfaz {', '.join(clash)} ya es un enlace WAN; no puede ser también LAN",
+        )
+
+    for interface, event_type, detail in diff_lan_config(lb.lan_links, new_links):
+        db.add(LoadBalancerPortEvent(
+            load_balancer_id=lb.id, interface_name=interface, event_type=event_type,
+            detail=detail, actor_name=current_user.name,
+        ))
+    lb.lan_links = new_links
+    db.commit()
+    db.refresh(lb)
+
+    log_event(
+        db, AuditAction.UPDATE_LOAD_BALANCER,
+        entity_type="LoadBalancer", entity_id=str(lb.id), entity_name=lb.name,
+        user_id=current_user.id, user_name=current_user.name,
+        detail=audit_detail("Configuración de LAN actualizada", lan_links=lb.lan_links),
+    )
+    return lb
+
+
+def _get_active_load_balancer(db: Session, load_balancer_id: uuid.UUID) -> LoadBalancer:
+    lb = db.get(LoadBalancer, load_balancer_id)
+    if not lb or not lb.active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Balanceador no encontrado")
+    return lb
+
+
+def _read_state_or_502(lb: LoadBalancer) -> dict:
+    try:
+        return read_device_state(lb)
+    except Exception as exc:
+        logger.warning("No se pudo leer el estado de %s: %s", lb.name, exc)
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="No se pudo consultar el balanceador")
+
+
+@router.get("/{load_balancer_id}/device-state")
+def get_device_state(load_balancer_id: uuid.UUID, db: DBSession, _: AdminOnly) -> dict:
+    """Estado actual del equipo para precargar el asistente. Solo lectura."""
+    return _read_state_or_502(_get_active_load_balancer(db, load_balancer_id))
+
+
+@router.put("/{load_balancer_id}/config", response_model=LoadBalancerRead)
+def save_wizard_config(
+    load_balancer_id: uuid.UUID, payload: LoadBalancerConfig, db: DBSession, current_user: AdminOnly
+) -> LoadBalancer:
+    """Guarda toda la configuración del asistente. No toca RouterOS."""
+    lb = _get_active_load_balancer(db, load_balancer_id)
+    new_wan = [link.model_dump() for link in payload.wan_links]
+    # Las reglas PCC y la sección LAN del perfil trabajan sobre la interfaz efectiva de cada LAN
+    # (bridge, VLAN o puerto).
+    previous_names = {l["interface"]: l.get("name") for l in (lb.lan_links or [])}
+    new_lan = [
+        {"interface": lan.effective_interface, "name": lan.name or previous_names.get(lan.effective_interface)}
+        for lan in payload.lans
+    ]
+
+    events = diff_balancing_config(lb.algorithm, lb.wan_links, payload.algorithm, new_wan)
+    events += diff_lan_config(lb.lan_links, new_lan)
+    for iface, event_type, detail in events:
+        db.add(LoadBalancerPortEvent(
+            load_balancer_id=lb.id, interface_name=iface, event_type=event_type,
+            detail=detail, actor_name=current_user.name,
+        ))
+
+    lb.algorithm = payload.algorithm
+    lb.wan_links = new_wan
+    lb.lan_links = new_lan
+    lb.network_config = payload.to_network_config()
+    db.commit()
+    db.refresh(lb)
+
+    log_event(
+        db, AuditAction.UPDATE_LOAD_BALANCER,
+        entity_type="LoadBalancer", entity_id=str(lb.id), entity_name=lb.name,
+        user_id=current_user.id, user_name=current_user.name,
+        detail=audit_detail(
+            "Configuración del asistente guardada",
+            algorithm=lb.algorithm, wan_links=lb.wan_links, network_config=lb.network_config,
+        ),
+    )
+    return lb
+
+
+@router.post("/{load_balancer_id}/preview", response_model=LoadBalancerConfigPreview)
+def preview_wizard_config(
+    load_balancer_id: uuid.UUID, payload: LoadBalancerConfig, db: DBSession, _: AdminOnly
+) -> LoadBalancerConfigPreview:
+    """Genera el script de una configuración sin guardarla ni modificar el equipo."""
+    lb = _get_active_load_balancer(db, load_balancer_id)
+    state = _read_state_or_502(lb)
+    if not state["supported"]:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"El asistente solo admite RouterOS 7 (el equipo tiene {state['ros_version'] or 'una versión desconocida'})",
+        )
+    errors, warnings = check_against_device(payload, state)
+
+    gateways = {c["interface"]: c["gateway"] for c in state["dhcp_clients"]}
+    wan_links = []
+    for link in payload.wan_links:
+        data = link.model_dump()
+        if link.mode == "dhcp":
+            data["gateway"] = gateways.get(link.interface)
+            if not data["gateway"]:
+                data["gateway"] = "<gateway-dhcp>"
+                warnings.append(f"{link.interface} aún no tiene gateway DHCP: se completará al aplicar")
+        wan_links.append(WanLinkDC(**data))
+
+    script = ""
+    if not errors:
+        try:
+            plan = build_network_plan(payload, state, "vista-previa")
+            script = build_wizard_script(payload, wan_links, plan).text
+            removed = [f"Se quitará {r.label} (creado antes por ISPSETUP)" for r in plan.removals]
+            warnings.extend(removed)
+        except ScriptBuilderError as exc:
+            errors.append(str(exc))
+
+    return LoadBalancerConfigPreview(
+        ros_version=state["ros_version"], script=script, errors=errors, warnings=warnings,
+    )
+
+
+@router.get("/{load_balancer_id}/lan-details")
+def get_lan_details_endpoint(load_balancer_id: uuid.UUID, db: DBSession, _: CurrentUser) -> list[dict]:
+    """Estado en vivo de cada LAN: IP, servidor DHCP (si existe) y clientes que más consumen."""
+    lb = db.get(LoadBalancer, load_balancer_id)
+    if not lb or not lb.active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Balanceador no encontrado")
+    interfaces = [l["interface"] for l in (lb.lan_links or [])]
+    if not interfaces:
+        return []
+    try:
+        return get_lan_details(lb, interfaces)
+    except Exception as exc:
+        logger.warning("No se pudo consultar el detalle de LAN de %s: %s", lb.name, exc)
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="No se pudo consultar el balanceador")
+
 
 
 def _record_script_run(
@@ -367,6 +628,53 @@ def _record_script_run(
     return run
 
 
+def _apply_wizard(db: Session, lb: LoadBalancer, current_user) -> LoadBalancerScriptApplyResult:
+    try:
+        config = LoadBalancerConfig(algorithm=lb.algorithm, wan_links=lb.wan_links or [], **lb.network_config)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"La configuración guardada no es válida: {exc.errors()[0]['msg']}",
+        )
+    state = _read_state_or_502(lb)
+    if not state["supported"]:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="El asistente solo admite RouterOS 7")
+    errors, _ = check_against_device(config, state)
+    if errors:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=". ".join(errors))
+
+    output = None
+    try:
+        source = apply_wizard_config(lb, config, state).text
+        lb.last_applied_config = {
+            "algorithm": lb.algorithm, "wan_links": lb.wan_links,
+            "lan_links": lb.lan_links or [], "network_config": lb.network_config,
+        }
+    except ScriptBuilderError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+    except LoadBalancerScriptError as exc:
+        source, output = getattr(exc, "source", ""), str(exc)
+
+    success = output is None
+    _record_script_run(
+        db, lb, origin="template", algorithm=lb.algorithm,
+        source=source, success=success, output=output, current_user=current_user,
+    )
+    log_event(
+        db, AuditAction.APPLY_LOAD_BALANCER_SCRIPT,
+        entity_type="LoadBalancer", entity_id=lb.id, entity_name=lb.name,
+        user_id=current_user.id, user_name=current_user.name,
+        detail=audit_detail("Configuración del asistente aplicada" if success else "Configuración del asistente fallida",
+                            algorithm=lb.algorithm, success=success, error=output),
+    )
+    return LoadBalancerScriptApplyResult(
+        success=success,
+        message="Configuración aplicada correctamente" if success else "No se pudo aplicar la configuración",
+        source=source,
+        output=output,
+    )
+
+
 @router.post("/{load_balancer_id}/apply-template", response_model=LoadBalancerScriptApplyResult)
 def apply_balancing_template(
     load_balancer_id: uuid.UUID, db: DBSession, current_user: AdminOnly
@@ -374,10 +682,13 @@ def apply_balancing_template(
     """
     Genera el script RouterOS según el algoritmo y los enlaces WAN ya guardados
     (ver PUT .../balancing) y lo aplica en el balanceador.
+
+    Si la configuración se guardó con el asistente se aplica completa (red y balanceo),
+    con reversión automática.
     """
-    lb = db.get(LoadBalancer, load_balancer_id)
-    if not lb or not lb.active:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Balanceador no encontrado")
+    lb = _get_active_load_balancer(db, load_balancer_id)
+    if lb.network_config:
+        return _apply_wizard(db, lb, current_user)
     if not lb.wan_links or len(lb.wan_links) < 2:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -386,7 +697,10 @@ def apply_balancing_template(
 
     wan_links = [WanLinkDC(**link) for link in lb.wan_links]
     try:
-        built = build_script(lb.algorithm, wan_links)
+        wan_links = resolve_dhcp_gateways(lb, wan_links)
+        built = build_script(lb.algorithm, wan_links, [l["interface"] for l in (lb.lan_links or [])])
+    except LoadBalancerScriptError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     except ScriptBuilderError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
 
@@ -410,6 +724,7 @@ def apply_balancing_template(
             output=str(exc),
         )
 
+    lb.last_applied_config = {"algorithm": lb.algorithm, "wan_links": lb.wan_links, "lan_links": lb.lan_links or []}
     _record_script_run(
         db, lb, origin="template", algorithm=lb.algorithm,
         source=built.text, success=True, output=None, current_user=current_user,
@@ -443,6 +758,24 @@ def list_script_runs(
     )
 
 
+@router.get("/{load_balancer_id}/port-events", response_model=list[LoadBalancerPortEventRead])
+def list_port_events(
+    load_balancer_id: uuid.UUID,
+    db: DBSession,
+    _: CurrentUser,
+    limit: int = Query(100, ge=1, le=500),
+    interface: str | None = None,
+) -> list:
+    """Historial de cambios de estado de puertos (enlace caído/restablecido, deshabilitado/habilitado)."""
+    lb = db.get(LoadBalancer, load_balancer_id)
+    if not lb:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Balanceador no encontrado")
+    query = db.query(LoadBalancerPortEvent).filter(LoadBalancerPortEvent.load_balancer_id == load_balancer_id)
+    if interface:
+        query = query.filter(LoadBalancerPortEvent.interface_name == interface)
+    return query.order_by(LoadBalancerPortEvent.created_at.desc()).limit(limit).all()
+
+
 @router.get("/{load_balancer_id}/interfaces", response_model=list[LoadBalancerInterfaceRead])
 async def get_load_balancer_interfaces(load_balancer_id: uuid.UUID, db: DBSession, _: CurrentUser) -> list:
     """
@@ -458,6 +791,53 @@ async def get_load_balancer_interfaces(load_balancer_id: uuid.UUID, db: DBSessio
     if cached is None:
         return []
     return json.loads(cached)
+
+
+@router.get("/{load_balancer_id}/logs")
+def get_load_balancer_logs(
+    load_balancer_id: uuid.UUID,
+    db: DBSession,
+    _: AdminOrTechnician,
+    limit: int = 100,
+) -> dict:
+    """
+    Últimas entradas del log del sistema RouterOS del balanceador.
+    Solo disponible cuando el balanceador tiene Debug activo en sus credenciales API.
+    """
+    lb = db.get(LoadBalancer, load_balancer_id)
+    if not lb or not lb.active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Balanceador no encontrado")
+    if not lb.api_debug:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="El balanceador no tiene Debug activo")
+
+    try:
+        with router_pool.connect_to(lb) as api_conn:
+            raw = list(api_conn("/log/print"))
+    except RouterConnectionError as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+    return {"logs": raw[-limit:] if len(raw) > limit else raw, "total": len(raw)}
+
+
+@router.get("/{load_balancer_id}/stats", response_model=LoadBalancerStats)
+def get_load_balancer_stats(
+    load_balancer_id: uuid.UUID,
+    db: DBSession,
+    _: CurrentUser,
+    period: str = Query("24h", alias="range", pattern="^(1h|24h|7d|30d|month|custom)$"),
+    start: datetime | None = None,
+    end: datetime | None = None,
+) -> dict:
+    """
+    Tráfico, consumo y disponibilidad de las interfaces configuradas en un periodo.
+    Lee solo la base de datos: funciona aunque el equipo esté sin conexión.
+    """
+    lb = db.get(LoadBalancer, load_balancer_id)
+    if not lb or not lb.active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Balanceador no encontrado")
+    try:
+        return build_stats(db, lb, period, datetime.now(timezone.utc), start, end)
+    except StatsRangeError as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
 
 
 @router.websocket("/ws/{load_balancer_id}")

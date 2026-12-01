@@ -8,7 +8,7 @@ import { RefreshCw, Wifi, Server, Clock, Download, X, Loader2, PlusCircle } from
 import api from '@/services/api'
 import { RouterStatusBadge } from '@/pages/devices/shared/RouterStatusBadge'
 import { RouterFormDialog } from '@/pages/devices/routers/RouterFormDialog'
-import { RouterDeleteDialog, type RouterDeletionOptions } from '@/pages/devices/routers/RouterDeleteDialog'
+import { DeactivateDeviceDialog } from '@/pages/devices/shared/DeactivateDeviceDialog'
 import { useAuthStore } from '@/stores/authStore'
 import { useNavigate } from 'react-router-dom'
 import { formatUptime } from '@/lib/utils'
@@ -40,14 +40,8 @@ async function fetchMikroTiks(): Promise<Router[]> {
   return data
 }
 
-async function deleteRouter({ id, options }: { id: string; options: RouterDeletionOptions }): Promise<void> {
-  await api.delete(`/routers/${id}`, {
-    params: {
-      cleanup_routeros: options.cleanupRouterOs,
-      delete_historical_data: options.deleteHistoricalData,
-      confirmation: options.confirmation,
-    },
-  })
+async function deleteRouter(id: string): Promise<void> {
+  await api.delete(`/routers/${id}`)
 }
 
 export function Router() {
@@ -279,15 +273,13 @@ export function Router() {
         </div>
       )}
 
-      <RouterDeleteDialog
+      <DeactivateDeviceDialog
         open={Boolean(confirmDelete)}
-        routerName={routers.find((router) => router.id === confirmDelete)?.name ?? 'Router'}
-        pending={deleteMutation.isPending}
+        kind="router"
+        isPending={deleteMutation.isPending}
         error={(deleteMutation.error as { response?: { data?: { detail?: string } } } | null)?.response?.data?.detail}
-        onClose={() => setConfirmDelete(null)}
-        onConfirm={(options) => {
-          if (confirmDelete) deleteMutation.mutate({ id: confirmDelete, options })
-        }}
+        onCancel={() => { setConfirmDelete(null); deleteMutation.reset() }}
+        onConfirm={() => { if (confirmDelete) deleteMutation.mutate(confirmDelete) }}
       />
 
       {/* ── Dialog crear/editar ── */}

@@ -12,7 +12,7 @@ import api from '@/services/api'
 import { RouterStatusBadge } from '@/pages/devices/shared/RouterStatusBadge'
 import { RouterFormDialog } from '@/pages/devices/routers/RouterFormDialog'
 import { RouterServicesDialog } from '@/pages/devices/routers/RouterServicesDialog'
-import { RouterDeleteDialog, type RouterDeletionOptions } from '@/pages/devices/routers/RouterDeleteDialog'
+import { DeactivateDeviceDialog } from '@/pages/devices/shared/DeactivateDeviceDialog'
 import { useAuthStore } from '@/stores/authStore'
 import type { Client, RouterProfileTab } from './types'
 import { useRouterLiveTraffic } from './useRouterLiveTraffic'
@@ -24,7 +24,7 @@ import { StatsTab } from './tabs/StatsTab'
 import { ClientsTab } from './tabs/ClientsTab'
 import { QueuesTab } from './tabs/QueuesTab'
 import { PppoeTab } from './tabs/PppoeTab'
-import { LogsTab } from './tabs/LogsTab'
+import { LogsTab } from '@/pages/devices/shared/LogsTab'
 import { HistoryTab } from './tabs/HistoryTab'
 
 export function RouterProfilePage() {
@@ -68,14 +68,8 @@ export function RouterProfilePage() {
 
   // Mutación para eliminar router
   const deleteMutation = useMutation({
-    mutationFn: async (options: RouterDeletionOptions) => {
-      await api.delete(`/routers/${id}`, {
-        params: {
-          cleanup_routeros: options.cleanupRouterOs,
-          delete_historical_data: options.deleteHistoricalData,
-          confirmation: options.confirmation,
-        },
-      })
+    mutationFn: async () => {
+      await api.delete(`/routers/${id}`)
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['routers'] })
@@ -86,16 +80,6 @@ export function RouterProfilePage() {
       alert(msg)
     }
   })
-
-  // Config Routers API (para saber si debug está activo)
-  const { data: mikrotikConfig } = useQuery<{ mikrotik_debug: boolean }>({
-    queryKey: ['router-api-config'],
-    queryFn: async () => {
-      const { data } = await api.get('/settings/router-api')
-      return data
-    },
-  })
-  const debugEnabled = mikrotikConfig?.mikrotik_debug ?? false
 
   if (isLoadingRouter) {
     return (
@@ -125,6 +109,7 @@ export function RouterProfilePage() {
   }
 
   const hasServiceConfig = router.settings_configured === true
+  const debugEnabled = router.api_debug === true
   const usesPpp = router.security_mode === 'ppp_api'
   const usesSimpleQueues = router.speed_control_type === 'simple_queues'
     || router.speed_control_type === 'dhcp_lease_dynamic'
@@ -276,7 +261,7 @@ export function RouterProfilePage() {
           )}
 
           {effectiveActiveTab === 'logs' && debugEnabled && (
-            <LogsTab routerId={id} pollingPaused={anyModalOpen} />
+            <LogsTab devicePath={`/routers/${id}`} pollingPaused={anyModalOpen} />
           )}
 
           {effectiveActiveTab === 'historial' && (
@@ -320,13 +305,12 @@ export function RouterProfilePage() {
         />
       )}
 
-      <RouterDeleteDialog
+      <DeactivateDeviceDialog
         open={confirmDeleteOpen}
-        routerName={router.name}
-        pending={deleteMutation.isPending}
-        error={(deleteMutation.error as { response?: { data?: { detail?: string } } } | null)?.response?.data?.detail}
-        onClose={() => setConfirmDeleteOpen(false)}
-        onConfirm={(options) => deleteMutation.mutate(options)}
+        kind="router"
+        isPending={deleteMutation.isPending}
+        onCancel={() => setConfirmDeleteOpen(false)}
+        onConfirm={() => deleteMutation.mutate()}
       />
 
 

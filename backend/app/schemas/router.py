@@ -66,6 +66,10 @@ class RouterCreate(BaseModel):
     api_port: int = Field(default=8728, ge=1, le=65535)
     api_username: str = Field(min_length=1, max_length=120)
     password_api: str = Field(min_length=1, max_length=255, description="Se cifra con Fernet antes de guardar")
+    api_timeout: int = Field(default=10, ge=1, le=120)
+    api_attempts: int = Field(default=1, ge=1, le=10)
+    api_ssl: bool = False
+    api_debug: bool = False
     hw_model: str | None = Field(default=None, max_length=120)
     notes: str | None = None
     latitude: float | None = None
@@ -101,6 +105,10 @@ class RouterUpdate(BaseModel):
     api_port: int | None = Field(default=None, ge=1, le=65535)
     api_username: str | None = Field(default=None, min_length=1, max_length=120)
     password_api: str | None = Field(default=None, min_length=1, max_length=255)
+    api_timeout: int | None = Field(default=None, ge=1, le=120)
+    api_attempts: int | None = Field(default=None, ge=1, le=10)
+    api_ssl: bool | None = None
+    api_debug: bool | None = None
     hw_model: str | None = None
     notes: str | None = None
     latitude: float | None = None
@@ -145,6 +153,10 @@ class RouterRead(BaseModel):
     ip: str
     api_port: int
     api_username: str
+    api_timeout: int = 10
+    api_attempts: int = 1
+    api_ssl: bool = False
+    api_debug: bool = False
     active: bool
     hw_model: str | None
     notes: str | None
@@ -218,4 +230,7 @@ class RouterTestPayload(BaseModel):
     api_port: int = 8728
     api_username: str
     password_api: str | None = None
+    api_timeout: int = Field(default=10, ge=1, le=120)
+    api_attempts: int = Field(default=1, ge=1, le=10)
+    api_ssl: bool = False
     router_id: uuid.UUID | None = None

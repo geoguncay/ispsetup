@@ -3,19 +3,20 @@ import { Loader2, RefreshCw, ScrollText } from 'lucide-react'
 import api from '@/services/api'
 
 interface LogsTabProps {
-  routerId: string | undefined
+  /** Ruta del equipo en la API: `/routers/{id}` o `/load-balancers/{id}`. */
+  devicePath: string
   pollingPaused: boolean
 }
 
-/** Log del sistema RouterOS (solo disponible con debug activo). */
-export function LogsTab({ routerId: id, pollingPaused }: LogsTabProps) {
+/** Log del sistema RouterOS de un equipo (solo disponible con su Debug activo). */
+export function LogsTab({ devicePath, pollingPaused }: LogsTabProps) {
   const { data: logsData, isFetching: fetchingLogs, refetch: refetchLogs } = useQuery<{
     logs: Array<{ time?: string; topics?: string; message?: string }>
     total: number
   }>({
-    queryKey: ['router-logs', id],
+    queryKey: ['device-logs', devicePath],
     queryFn: async () => {
-      const { data } = await api.get(`/routers/${id}/logs?limit=150`)
+      const { data } = await api.get(`${devicePath}/logs?limit=150`)
       return data
     },
     refetchInterval: pollingPaused ? false : 10000,
@@ -53,7 +54,7 @@ export function LogsTab({ routerId: id, pollingPaused }: LogsTabProps) {
               {fetchingLogs && !logsData ? (
                 <div className="flex items-center justify-center py-12 text-muted-foreground gap-2">
                   <Loader2 className="w-5 h-5 animate-spin" />
-                  <span className="text-sm">Obteniendo logs del router...</span>
+                  <span className="text-sm">Obteniendo logs del equipo...</span>
                 </div>
               ) : logsData && logsData.logs.length > 0 ? (
                 <div className="border border-border/60 rounded-xl overflow-hidden bg-background/20">
@@ -102,7 +103,7 @@ export function LogsTab({ routerId: id, pollingPaused }: LogsTabProps) {
               )}
 
               <p className="text-[11px] text-muted-foreground text-center">
-                Se actualiza automáticamente cada 10 segundos · Debug activo en Ajustes → MikroTik API
+                Se actualiza automáticamente cada 10 segundos · Debug activo en las credenciales API del equipo
               </p>
             </div>
   )

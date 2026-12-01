@@ -4,14 +4,16 @@ import { useTimeFormat } from '@/hooks/useDateFormat'
 
 export interface TrafficDataPoint {
   timestamp: string | Date | number
-  rx_rate: number // download in bps
-  tx_rate: number // upload in bps
+  rx_rate: number | null // download in bps; null = sin datos
+  tx_rate: number | null // upload in bps; null = sin datos
 }
 
 interface TrafficChartProps {
   data: TrafficDataPoint[]
   range: 'live' | '1h' | '24h' | '7d' | '30d'
   height?: number | string
+  /** false cuando los datos se refrescan seguido: la animación volvería a empezar cada vez. */
+  animate?: boolean
 }
 
 export const formatSpeed = (bps: number) => {
@@ -46,7 +48,7 @@ const YAxisTick = ({ x, y, payload }: any) => {
   )
 }
 
-export default function TrafficChart({ data, range, height = 300 }: TrafficChartProps) {
+export default function TrafficChart({ data, range, height = 300, animate = true }: TrafficChartProps) {
   const timeFormat = useTimeFormat()
   const hour12 = timeFormat === '12H'
 
@@ -66,8 +68,16 @@ export default function TrafficChart({ data, range, height = 300 }: TrafficChart
     }
   }
 
+  // Un punto sin vecinos no forma línea: se dibuja como punto para que no desaparezca.
+  const isolatedDot = (key: 'rx_rate' | 'tx_rate', color: string) => ({ cx, cy, index = 0 }: { cx?: number; cy?: number; index?: number }) => {
+    const lonely = data[index]?.[key] != null && data[index - 1]?.[key] == null && data[index + 1]?.[key] == null
+    return lonely
+      ? <circle key={`${key}-${index}`} cx={cx} cy={cy} r={4} fill={color} />
+      : <g key={`${key}-${index}`} />
+  }
+
   const CustomTooltip = ({ active, payload }: any) => {
-    if (active && payload && payload.length) {
+    if (active && payload && payload.length && payload[0].payload.rx_rate != null) {
       const rx = payload.find((p: any) => p.dataKey === 'rx_rate')?.value ?? 0
       const tx = payload.find((p: any) => p.dataKey === 'tx_rate')?.value ?? 0
       const ts = payload[0].payload.timestamp
@@ -177,21 +187,25 @@ export default function TrafficChart({ data, range, height = 300 }: TrafficChart
 
             <Area
               type="monotone"
+              isAnimationActive={animate}
               dataKey="rx_rate"
               stroke="#22d3ee"
               strokeWidth={2}
               fillOpacity={1}
               fill="url(#colorRx)"
+              dot={isolatedDot('rx_rate', '#22d3ee')}
               name="Descarga"
             />
 
             <Area
               type="monotone"
+              isAnimationActive={animate}
               dataKey="tx_rate"
               stroke="#a78bfa"
               strokeWidth={2}
               fillOpacity={1}
               fill="url(#colorTx)"
+              dot={isolatedDot('tx_rate', '#a78bfa')}
               name="Subida"
             />
           </AreaChart>

@@ -122,6 +122,14 @@ def run_migrations(bind_engine) -> None:
             END $$;
             """))
 
+            conn.execute(text("ALTER TABLE load_balancers ADD COLUMN IF NOT EXISTS last_applied_config JSONB;"))
+            conn.execute(text("ALTER TABLE load_balancers ADD COLUMN IF NOT EXISTS lan_links JSONB;"))
+            # Resto de la configuración del asistente "Balancear" (LAN, DHCP, DNS, rutas...).
+            conn.execute(text("ALTER TABLE load_balancers ADD COLUMN IF NOT EXISTS network_config JSONB;"))
+            # Historial de puertos: detalle del cambio y quién lo hizo (tabla creada por create_all).
+            conn.execute(text("ALTER TABLE load_balancer_port_events ADD COLUMN IF NOT EXISTS detail TEXT;"))
+            conn.execute(text("ALTER TABLE load_balancer_port_events ADD COLUMN IF NOT EXISTS actor_name VARCHAR(150);"))
+
             conn.execute(text("ALTER TABLE routers ADD COLUMN IF NOT EXISTS parent_queue VARCHAR(100);"))
             conn.execute(text("ALTER TABLE routers ADD COLUMN IF NOT EXISTS address_list VARCHAR(100);"))
             conn.execute(text("ALTER TABLE routers ADD COLUMN IF NOT EXISTS bandwidth_up INTEGER DEFAULT 0;"))
@@ -630,10 +638,6 @@ def run_migrations(bind_engine) -> None:
             conn.execute(text("""
             CREATE TABLE IF NOT EXISTS system_settings (
                 id VARCHAR(36) PRIMARY KEY,
-                mikrotik_timeout INTEGER NOT NULL DEFAULT 10,
-                mikrotik_attempts INTEGER NOT NULL DEFAULT 1,
-                mikrotik_debug BOOLEAN NOT NULL DEFAULT FALSE,
-                mikrotik_ssl BOOLEAN NOT NULL DEFAULT FALSE,
                 updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
             );
             """))
@@ -2244,3 +2248,47 @@ def run_migrations(bind_engine) -> None:
             conn.execute(text("ALTER TABLE clients ADD COLUMN IF NOT EXISTS pending_plan_id VARCHAR(36) REFERENCES plans(id) ON DELETE SET NULL;"))
             conn.execute(text("ALTER TABLE clients ADD COLUMN IF NOT EXISTS pending_plan_requested_at TIMESTAMP WITH TIME ZONE;"))
             conn.execute(text("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS concept VARCHAR(255);"))
+
+            # ── API MikroTik: de ajuste global a opción de cada equipo ──────
+            # Un solo bloque (atómico): crea las columnas, copia los valores globales
+            # vigentes a routers y balanceadores y elimina las columnas viejas. Solo
+            # copia mientras existan, así un reinicio no pisa cambios por equipo.
+            conn.execute(text("""
+            DO $$
+            DECLARE
+                device_table TEXT;
+            BEGIN
+                FOREACH device_table IN ARRAY ARRAY['routers', 'load_balancers'] LOOP
+                    EXECUTE format('ALTER TABLE %I ADD COLUMN IF NOT EXISTS api_timeout INTEGER NOT NULL DEFAULT 10', device_table);
+                    EXECUTE format('ALTER TABLE %I ADD COLUMN IF NOT EXISTS api_attempts INTEGER NOT NULL DEFAULT 1', device_table);
+                    EXECUTE format('ALTER TABLE %I ADD COLUMN IF NOT EXISTS api_ssl BOOLEAN NOT NULL DEFAULT FALSE', device_table);
+                    EXECUTE format('ALTER TABLE %I ADD COLUMN IF NOT EXISTS api_debug BOOLEAN NOT NULL DEFAULT FALSE', device_table);
+                END LOOP;
+
+                IF EXISTS (
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = 'system_settings'
+                      AND column_name = 'mikrotik_timeout'
+                ) THEN
+                    FOREACH device_table IN ARRAY ARRAY['routers', 'load_balancers'] LOOP
+                        EXECUTE format(
+                            'UPDATE %I SET api_timeout = s.mikrotik_timeout, api_attempts = s.mikrotik_attempts, '
+                            'api_ssl = s.mikrotik_ssl, api_debug = s.mikrotik_debug '
+                            'FROM (SELECT * FROM system_settings LIMIT 1) AS s',
+                            device_table
+                        );
+                    END LOOP;
+                    ALTER TABLE system_settings
+                        DROP COLUMN mikrotik_timeout,
+                        DROP COLUMN mikrotik_attempts,
+                        DROP COLUMN mikrotik_debug,
+                        DROP COLUMN mikrotik_ssl;
+                END IF;
+            END $$;
+            """))
+
+            # Índice para las estadísticas por interfaz y periodo (se propaga a las particiones).
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_lb_samples_lb_iface_ts "
+                "ON lb_interface_samples (load_balancer_id, interface_name, timestamp);"
+            ))
