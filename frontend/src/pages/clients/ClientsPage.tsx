@@ -154,11 +154,6 @@ export function ClientsPage() {
     setPage(1)
   }
 
-  const handleEdit = (client: Client) => {
-    setEditingClient(client)
-    setFormOpen(true)
-  }
-
   const handleCreate = () => {
     setEditingClient(null)
     setFormOpen(true)
@@ -206,19 +201,8 @@ export function ClientsPage() {
           Filtros de búsqueda
         </div>
         
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {/* Búsqueda */}
-          <div className="relative col-span-1 sm:col-span-2 md:col-span-1">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-            <input
-              type="text"
-              placeholder="Buscar name o cédula..."
-              value={search}
-              onChange={(e) => { setSearch(e.target.value); setPage(1) }}
-              className="input-field pl-9"
-            />
-          </div>
-          <div className="hidden sm:grid  md:grid-cols-6 gap-3">
+        <div className="grid sm:grid-cols-1 gap-3">
+          <div className="hidden sm:grid grid-cols-6 gap-3">
           {/* Router */}
           <select
             value={routerId}
@@ -290,6 +274,19 @@ export function ClientsPage() {
             <option value="pppoe">PPPoE</option>
           </select>
           </div>
+
+          {/* Búsqueda */}
+          <div className="relative col-span-1">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+            <input
+              type="text"
+              placeholder="Buscar name o cédula..."
+              value={search}
+              onChange={(e) => { setSearch(e.target.value); setPage(1) }}
+              className="input-field pl-9"
+            />
+          </div>
+
         </div>
       </div>
 
@@ -330,6 +327,7 @@ export function ClientsPage() {
                           )}
                         </div>
                       </th>
+
                       <th onClick={() => handleSort('first_name')} className="cursor-pointer select-none hover:bg-secondary/20 transition-colors">
                         <div className="flex items-center gap-1">
                           <span>Nombres</span>
@@ -340,6 +338,7 @@ export function ClientsPage() {
                           )}
                         </div>
                       </th>
+
                       <th onClick={() => handleSort('cedula')} className="hidden sm:table-cell cursor-pointer select-none hover:bg-secondary/20 transition-colors">
                         <div className="flex items-center gap-1">
                           <span>Cédula</span>
@@ -350,6 +349,7 @@ export function ClientsPage() {
                           )}
                         </div>
                       </th>
+
                       <th onClick={() => handleSort('email')} className=" hidden sm:table-cell cursor-pointer select-none hover:bg-secondary/20 transition-colors">
                         <div className="flex items-center gap-1">
                           <span>Correo Electrónico</span>
@@ -360,6 +360,7 @@ export function ClientsPage() {
                           )}
                         </div>
                       </th>
+
                       <th onClick={() => handleSort('created_at')} className="hidden sm:table-cell cursor-pointer select-none hover:bg-secondary/20 transition-colors">
                         <div className="flex items-center gap-1">
                           <span>Fecha Reg.</span>
@@ -370,29 +371,7 @@ export function ClientsPage() {
                           )}
                         </div>
                       </th>
-                      <th onClick={() => handleSort('ip')} className="hidden sm:table-cell cursor-pointer select-none hover:bg-secondary/20 transition-colors">
-                        <div className="flex items-center gap-1">
-                          <span>IP</span>
-                          {sortField === 'ip' ? (
-                            sortDir === 'asc' ? <ChevronUp className="w-3.5 h-3.5 text-brand-400" /> : <ChevronDown className="w-3.5 h-3.5 text-brand-400" />
-                          ) : (
-                            <ArrowUpDown className="w-3 h-3 opacity-30" />
-                          )}
-                        </div>
-                      </th>
-                      <th onClick={() => handleSort('medium')} className="hidden lg:table-cell cursor-pointer select-none hover:bg-secondary/20 transition-colors">
-                        <div className="flex items-center gap-1">
-                          <span>Medio</span>
-                          {sortField === 'medium' ? (
-                            sortDir === 'asc' ? <ChevronUp className="w-3.5 h-3.5 text-brand-400" /> : <ChevronDown className="w-3.5 h-3.5 text-brand-400" />
-                          ) : (
-                            <ArrowUpDown className="w-3 h-3 opacity-30" />
-                          )}
-                        </div>
-                      </th>
-                      <th className="hidden lg:table-cell">
-                        Sitio
-                      </th>
+
                       <th onClick={() => handleSort('router')} className="hidden sm:table-cell cursor-pointer select-none hover:bg-secondary/20 transition-colors">
                         <div className="flex items-center gap-1">
                           <span>Router</span>
@@ -403,6 +382,22 @@ export function ClientsPage() {
                           )}
                         </div>
                       </th>
+
+                      <th onClick={() => handleSort('ip')} className="hidden sm:table-cell cursor-pointer select-none hover:bg-secondary/20 transition-colors">
+                        <div className="flex items-center gap-1">
+                          <span>IP</span>
+                          {sortField === 'ip' ? (
+                            sortDir === 'asc' ? <ChevronUp className="w-3.5 h-3.5 text-brand-400" /> : <ChevronDown className="w-3.5 h-3.5 text-brand-400" />
+                          ) : (
+                            <ArrowUpDown className="w-3 h-3 opacity-30" />
+                          )}
+                        </div>
+                      </th>
+
+                      <th className="hidden lg:table-cell">
+                        Sitio
+                      </th>
+
                       <th onClick={() => handleSort('plan')} className="hidden sm:table-cell cursor-pointer select-none hover:bg-secondary/20 transition-colors">
                         <div className="flex items-center gap-1">
                           <span>Plan Activo</span>
@@ -413,10 +408,22 @@ export function ClientsPage() {
                           )}
                         </div>
                       </th>
+
                       <th onClick={() => handleSort('active')} className="cursor-pointer select-none hover:bg-secondary/20 transition-colors">
                         <div className="flex items-center gap-1">
                           <span>Estado</span>
                           {sortField === 'active' ? (
+                            sortDir === 'asc' ? <ChevronUp className="w-3.5 h-3.5 text-brand-400" /> : <ChevronDown className="w-3.5 h-3.5 text-brand-400" />
+                          ) : (
+                            <ArrowUpDown className="w-3 h-3 opacity-30" />
+                          )}
+                        </div>
+                      </th>
+
+                      <th onClick={() => handleSort('medium')} className="hidden lg:table-cell cursor-pointer select-none hover:bg-secondary/20 transition-colors">
+                        <div className="flex items-center gap-1">
+                          <span>Medio</span>
+                          {sortField === 'medium' ? (
                             sortDir === 'asc' ? <ChevronUp className="w-3.5 h-3.5 text-brand-400" /> : <ChevronDown className="w-3.5 h-3.5 text-brand-400" />
                           ) : (
                             <ArrowUpDown className="w-3 h-3 opacity-30" />
@@ -454,20 +461,16 @@ export function ClientsPage() {
                         <td className="hidden sm:table-cell text-xs text-muted-foreground font-medium">
                           {formatDate(client.created_at, dateFormat)}
                         </td>
+                                                <td className="hidden sm:table-cell">
+                          <span className="text-xs text-muted-foreground font-medium">
+                            {client.router_name ?? '—'}
+                          </span>
+                        </td>
                         <td className="hidden sm:table-cell font-mono text-xs text-foreground font-semibold">
                           {client.static_ip?.ip ? (
                             client.static_ip.ip
                           ) : (
                             <span className="text-muted-foreground font-normal italic">—</span>
-                          )}
-                        </td>
-                        <td className="hidden lg:table-cell">
-                          {client.medium === 'radio' ? (
-                            <span className="text-xs font-semibold px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">Radio</span>
-                          ) : client.medium === 'fiber' ? (
-                            <span className="text-xs font-semibold px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">Fibra</span>
-                          ) : (
-                            <span className="text-xs text-muted-foreground italic">—</span>
                           )}
                         </td>
                         <td className="hidden sm:table-cell">
@@ -480,11 +483,6 @@ export function ClientsPage() {
                           )}
                         </td>
                         <td className="hidden sm:table-cell">
-                          <span className="text-xs text-muted-foreground font-medium">
-                            {client.router_name ?? '—'}
-                          </span>
-                        </td>
-                        <td className="hidden sm:table-cell">
                           {client.plan_activo ? (
                             <div className="flex items-center gap-1.5">
                               <Wifi className="w-3.5 h-3.5 text-brand-400" />
@@ -494,6 +492,7 @@ export function ClientsPage() {
                             <span className="text-xs text-muted-foreground">Sin plan</span>
                           )}
                         </td>
+
                         <td onClick={(e) => e.stopPropagation()}>
                           {(() => {
                             let status: 'active' | 'scheduled_suspension' | 'scheduled_reactivation' | 'suspended' = 'active';
@@ -502,7 +501,6 @@ export function ClientsPage() {
                             } else {
                               status = client.scheduled_reactivation ? 'scheduled_reactivation' : 'suspended';
                             }
-
                             if (status === 'active') {
                               return (
                                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
@@ -535,6 +533,15 @@ export function ClientsPage() {
                               )
                             }
                           })()}
+                        </td>
+                        <td className="hidden lg:table-cell">
+                          {client.medium === 'radio' ? (
+                            <span className="text-xs font-semibold px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">Radio</span>
+                          ) : client.medium === 'fiber' ? (
+                            <span className="text-xs font-semibold px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">Fibra</span>
+                          ) : (
+                            <span className="text-xs text-muted-foreground italic">—</span>
+                          )}
                         </td>
                       </tr>
                     ))}
