@@ -4,6 +4,8 @@ import { formatSpeed } from '@/components/charts/TrafficChart'
 import { hasPendingChanges } from '../pendingChanges'
 import { buildTopology, type LinkState, type PortUse, type TopologyLan } from '../topology'
 import type { LbInterface, LoadBalancer } from '../types'
+import { TopologyMobile } from './TopologyMobile'
+import { PORT_USE_LABEL, STATE_CLASS, STATE_LABEL } from './topologyShared'
 
 const WAN_COLUMN = 180
 const PORT_STEP = 56
@@ -15,27 +17,11 @@ const LAN_TOP = ROUTER_BOTTOM + 80
 const NODE_HEIGHT = 166
 const NODE_COLUMN = 300
 
-const STATE_CLASS: Record<LinkState, string> = {
-  up: 'text-emerald-400',
-  down: 'text-red-400',
-  disabled: 'text-slate-500',
-  unknown: 'text-slate-500',
-}
-
-const STATE_LABEL: Record<LinkState, string> = {
-  up: 'Activo',
-  down: 'Caído',
-  disabled: 'Deshabilitado',
-  unknown: 'Sin dato',
-}
-
 const PORT_CLASS: Record<PortUse, string> = {
   wan: 'fill-brand-500/30 stroke-brand-400',
   lan: 'fill-violet-500/30 stroke-violet-400',
   free: 'fill-secondary stroke-slate-600',
 }
-
-const PORT_USE_LABEL: Record<PortUse, string> = { wan: 'WAN', lan: 'LAN', free: 'Libre' }
 
 function truncate(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text
@@ -122,7 +108,7 @@ export function TopologyTab({ lb, interfaces }: TopologyTabProps) {
   }, [width])
 
   return (
-    <div className="glass-card p-5 space-y-4">
+    <div className="glass-card p-3 sm:p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/40 pb-2">
         <div className="flex items-center gap-2 text-brand-400 font-semibold text-sm">
           <Network className="w-4.5 h-4.5" />
@@ -137,7 +123,11 @@ export function TopologyTab({ lb, interfaces }: TopologyTabProps) {
         </div>
       </div>
 
-      <div ref={scroller} className="overflow-x-auto">
+      <div className="sm:hidden">
+        <TopologyMobile lb={lb} ports={ports} wans={wans} lans={lans} routes={routes} />
+      </div>
+
+      <div ref={scroller} className="hidden overflow-x-auto sm:block">
         <svg
           width={width}
           height={height}

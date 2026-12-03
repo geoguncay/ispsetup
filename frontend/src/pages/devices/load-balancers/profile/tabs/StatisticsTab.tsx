@@ -18,7 +18,7 @@ import {
 const PERIODS: Array<{ id: PeriodChoice; label: string }> = [
   { id: 'live', label: 'En vivo' },
   { id: '1h', label: '1 h' },
-  { id: '24h', label: '24 h' },
+  { id: '24h', label: '1 día' },
   { id: '7d', label: '7 días' },
   { id: '30d', label: '30 días' },
   { id: 'month', label: 'Este mes' },

@@ -112,7 +112,7 @@ export function HistoryTab({ loadBalancerId: id, pollingPaused, onSelectRun }: H
                           {meta.label}
                         </span>
                       </td>
-                      <td className="text-xs text-muted-foreground">
+                      <td className="flex flex-wrap w-36 sm:w-auto text-xs text-muted-foreground">
                         {event.detail
                           ?? (event.duration_seconds != null ? `${meta.durationPrefix} ${formatDuration(event.duration_seconds)}` : '—')}
                       </td>

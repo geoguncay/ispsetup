@@ -18,12 +18,10 @@ import { DeactivateDeviceDialog } from '@/pages/devices/shared/DeactivateDeviceD
 import { ScriptRunDetailDialog } from './ScriptRunDetailDialog'
 import { InfoTab } from './tabs/InfoTab'
 import { BalancingTab } from './tabs/BalancingTab'
-import { LanTab } from './tabs/LanTab'
 import { StatisticsTab } from './tabs/StatisticsTab'
 import { TopologyTab } from './tabs/TopologyTab'
 import { HistoryTab } from './tabs/HistoryTab'
 import { BalanceWizard } from './wizard/BalanceWizard'
-import { hasPendingChanges } from './pendingChanges'
 
 export function LoadBalancerProfilePage() {
   const { id } = useParams<{ id: string }>()
@@ -148,7 +146,7 @@ export function LoadBalancerProfilePage() {
       </div>
 
       {/* ── Navegación de Tabs ── */}
-      <div className="flex gap-1 overflow-x-auto border-b border-border" role="tablist" aria-label="Secciones del balanceador">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-1 border-b border-border" role="tablist" aria-label="Secciones del balanceador">
         {tabs.map((tab) => {
           const Icon = tab.icon
           const isActive = visibleTab === tab.id
@@ -176,19 +174,21 @@ export function LoadBalancerProfilePage() {
       {visibleTab === 'balanceo' && (
         <div className="space-y-5">
           <BalancingTab
+            loadBalancerId={id}
             algorithm={lb.algorithm || 'pcc'}
             wanLinks={lb.wan_links ?? []}
-            config={lb.network_config ?? null}
-            interfaces={interfaces}
-            pendingApply={hasPendingChanges(lb)}
-          />
-          <LanTab
-            loadBalancerId={id}
             lanLinks={lb.lan_links ?? []}
             config={lb.network_config ?? null}
             interfaces={interfaces}
             pollingPaused={anyModalOpen}
           />
+          {/* <LanTab
+            loadBalancerId={id}
+            lanLinks={lb.lan_links ?? []}
+            config={lb.network_config ?? null}
+            interfaces={interfaces}
+            pollingPaused={anyModalOpen}
+          /> */}
         </div>
       )}
 
