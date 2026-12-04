@@ -63,8 +63,6 @@ class Settings(BaseSettings):
     TWILIO_FROM_PHONE: str | None = None
 
     # ── Arranque por roles ────────────────────────────────────
-    # Si es false, la API no migra ni siembra al arrancar (lo hace el rol `migrate`).
-    RUN_STARTUP_MIGRATIONS: bool = True
     # Colas que consume el rol worker (separadas por coma). Ver Fase 3 del plan.
     CELERY_QUEUES: str = "celery"
     CELERY_CONCURRENCY: int = 2

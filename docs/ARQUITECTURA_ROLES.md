@@ -65,10 +65,11 @@ Cada fase es desplegable por sí sola y no rompe la anterior.
 - Dividir `Settings` en base + mixins por rol (`FERNET_KEY` obligatorio solo donde se descifran credenciales; Twilio solo en worker-default).
 - `docker-compose`: un servicio por rol sobre la misma imagen, con `healthcheck` propio, `profiles` para desactivar roles en desarrollo.
 
-### Fase 2 — Migraciones fuera de la API (3–5 días)
+### Fase 2 — Migraciones fuera de la API (3–5 días) — ✅ hecha 2026-12-04
 - Introducir **Alembic**: generar baseline desde el esquema actual y convertir progresivamente los bloques de `run_migrations` en revisiones.
 - Rol `migrator` (one-shot) con `pg_advisory_lock`; los demás servicios `depends_on: migrator: service_completed_successfully`.
-- Quitar `create_all`, `run_migrations` y `run_seed` del `lifespan` de la API (seed pasa al `migrator`, controlado por flag).
+- Quitar `create_all`, `run_migrations` y `run_seed` del `lifespan` de la API (seed pasa al `migrator`). Hecho: la API solo avisa en el log si el esquema no está al día.
+- Implementación: `backend/alembic/` con baseline `0001_baseline` (ejecuta una vez el esquema heredado, idempotente); `app/core/migrations.py` con `pg_advisory_lock`. **Cambios de esquema nuevos: `alembic revision -m "..."` encadenada al baseline; no agregar más a `run_migrations`.**
 
 ### Fase 3 — Colas y aislamiento de cargas (2–3 días)
 - `task_routes` + tres workers (`default`, `poll`, `device`) con concurrencia y límites de memoria distintos.

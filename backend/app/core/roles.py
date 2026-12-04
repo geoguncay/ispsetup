@@ -25,12 +25,6 @@ ROLES: dict[str, Role] = {
         "api",
         "REST + WebSocket (uvicorn en desarrollo, gunicorn en producción)",
         required=("REDIS_URL", "SECRET_KEY", "FERNET_KEY"),
-        # Si la API todavía migra/siembra al arrancar (solo en development), necesita la clave del seed.
-        conditional=lambda s: (
-            ("ADMIN_SEED_PASSWORD",)
-            if s.ENVIRONMENT == "development" and s.RUN_STARTUP_MIGRATIONS
-            else ()
-        ),
     ),
     "worker": Role(
         "worker",

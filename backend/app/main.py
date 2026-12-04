@@ -12,11 +12,21 @@ from fastapi.staticfiles import StaticFiles
 
 from app.api import auth, routers_api, load_balancers_api, users, company, clients, plans, traffic_api, custom_services, sites_api, invoices, payments, suppliers_api, inventory_api, system_settings_api, audit_logs_api, zerotier_api, reports_api, map_topology_api, dashboard_api
 from app.core.config import settings
-from app.core.database import Base, engine, run_migrations, run_pre_create_migrations
-from app.core.seed import run_seed
+from app.core.database import engine
+from app.core.migrations import schema_is_current
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+
+def _warn_if_schema_outdated() -> None:
+    if engine.dialect.name != "postgresql":
+        return
+    try:
+        if not schema_is_current(engine):
+            logger.warning("El esquema de la BD no está al día: ejecuta `python -m app.run migrate`.")
+    except Exception as exc:  # no impedir el arranque por una comprobación informativa
+        logger.warning("No se pudo comprobar la versión del esquema: %s", exc)
 
 
 # ── Lifespan (reemplaza on_event, compatible con FastAPI 0.93+) ───────────────
@@ -25,15 +35,9 @@ async def lifespan(app: FastAPI):
     # ── Startup ──────────────────────────────────────────────────────────────
     logger.info(f"🚀 {settings.APP_NAME} iniciando en modo {settings.ENVIRONMENT}")
 
-    # Crear tablas solo en dev; en prod usar: alembic upgrade head
-    if settings.ENVIRONMENT == "development" and settings.RUN_STARTUP_MIGRATIONS:
-        # Debe correr ANTES de create_all: si un rename de tabla se detecta después,
-        # create_all ya habrá creado la tabla nueva vacía y el rename se salta para
-        # siempre (ver docstring de run_pre_create_migrations).
-        run_pre_create_migrations(engine)
-        Base.metadata.create_all(bind=engine)
-        run_migrations(engine)
-        run_seed()
+    # El esquema y el seed los gestiona el rol `migrate` (python -m app.run migrate);
+    # la API ya no migra al arrancar. Solo avisa si la BD no está al día.
+    _warn_if_schema_outdated()
 
     yield  # La app corre aquí
 

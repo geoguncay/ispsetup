@@ -38,8 +38,6 @@ services:
     <<: *backend
     container_name: api
     command: python -m app.run api
-    environment:
-      RUN_STARTUP_MIGRATIONS: "false"   # lo hace el rol migrate
     ports:
       - '8000:8000'
     healthcheck:

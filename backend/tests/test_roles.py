@@ -33,12 +33,9 @@ def test_worker_needs_fernet_but_not_jwt_secret():
     assert missing_settings(ROLES["worker"], _settings(FERNET_KEY="x")) == []
 
 
-def test_api_requires_seed_password_only_when_it_migrates_on_startup():
-    base = {"SECRET_KEY": "s", "FERNET_KEY": "f"}
-    dev = _settings(ENVIRONMENT="development", **base)
-    assert missing_settings(ROLES["api"], dev) == ["ADMIN_SEED_PASSWORD"]
-    assert missing_settings(ROLES["api"], _settings(ENVIRONMENT="development", RUN_STARTUP_MIGRATIONS=False, **base)) == []
-    assert missing_settings(ROLES["api"], _settings(ENVIRONMENT="production", **base)) == []
+def test_api_does_not_need_seed_password_since_it_no_longer_migrates():
+    s = _settings(ENVIRONMENT="development", SECRET_KEY="s", FERNET_KEY="f")
+    assert missing_settings(ROLES["api"], s) == []
 
 
 def test_migrate_requires_seed_password():

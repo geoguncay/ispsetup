@@ -56,16 +56,12 @@ def run_collector() -> None:
 
 
 def run_migrate() -> None:
-    from app.core.database import Base, engine, run_migrations, run_pre_create_migrations
+    from app.core.database import engine
+    from app.core.migrations import upgrade_to_head
     from app.core.seed import run_seed
 
-    # Importar la app registra todos los modelos en Base.metadata (igual que el lifespan de la API).
-    import app.main  # noqa: F401
-
     logging.basicConfig(level=logging.INFO)
-    run_pre_create_migrations(engine)
-    Base.metadata.create_all(bind=engine)
-    run_migrations(engine)
+    upgrade_to_head(engine)
     run_seed()
     logger.info("Migración y seed completados.")
 
