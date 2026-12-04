@@ -2,9 +2,11 @@
 Celery application y tareas programadas (Beat).
 """
 from celery import Celery
+from kombu import Queue
 from celery.schedules import crontab
 
 from app.core.config import settings
+from app.workers.policy import QUEUE_DEFAULT, QUEUE_DEVICE, QUEUE_POLL, TASK_POLICY
 
 celery_app = Celery(
     "isp_platform",
@@ -27,6 +29,18 @@ celery_app.conf.update(
     timezone="America/Guayaquil",
     enable_utc=True,
     task_track_started=True,
+    # ── Aislamiento por colas (app/workers/policy.py) ──
+    task_default_queue=QUEUE_DEFAULT,
+    task_create_missing_queues=False,
+    task_queues=[Queue(q) for q in (QUEUE_DEFAULT, QUEUE_POLL, QUEUE_DEVICE)],
+    task_routes={name: {"queue": p.queue} for name, p in TASK_POLICY.items()},
+    task_annotations={
+        name: {"soft_time_limit": p.soft_time_limit, "time_limit": p.time_limit}
+        for name, p in TASK_POLICY.items()
+    },
+    # Un mensaje por proceso a la vez: un tick lento no deja tareas "reservadas" detrás.
+    worker_prefetch_multiplier=1,
+    task_acks_late=True,
     worker_redirect_stdouts_level="INFO",
     beat_schedule={
         # Health check de todos los routers cada 30 segundos
@@ -83,3 +97,9 @@ celery_app.conf.update(
         },
     },
 )
+
+# Caducidad de cada tick periódico: si nadie lo consume a tiempo se descarta, no se acumula.
+for _entry in celery_app.conf.beat_schedule.values():
+    _policy = TASK_POLICY[_entry["task"]]
+    if _policy.expires is not None:
+        _entry.setdefault("options", {})["expires"] = _policy.expires

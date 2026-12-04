@@ -22,6 +22,7 @@ from app.models.load_balancer_port_event import LoadBalancerPortEvent
 from app.services.load_balancer.stats import purge_old_data, rollup_load_balancer
 from app.services.router.router_pool import router_pool
 from app.workers.celery_app import celery_app
+from app.workers.locks import single_instance
 
 logger = logging.getLogger(__name__)
 
@@ -231,6 +232,7 @@ async def detect_port_events(
 
 
 @celery_app.task(name="app.workers.lb_traffic.poll_lb_interfaces")
+@single_instance("app.workers.lb_traffic.poll_lb_interfaces")
 def poll_lb_interfaces():
     """
     Tarea Celery periódica ejecutada cada 5 segundos.
@@ -352,6 +354,7 @@ def poll_lb_interfaces():
 
 
 @celery_app.task(name="app.workers.lb_traffic.rollup_lb_samples")
+@single_instance("app.workers.lb_traffic.rollup_lb_samples")
 def rollup_lb_samples():
     """
     Resume por hora las muestras de cada balanceador (activos o no) y después borra el

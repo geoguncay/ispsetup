@@ -1,0 +1,52 @@
+"""
+Política de ejecución de las tareas periódicas: cola, límites de tiempo y caducidad.
+
+Fuente única: `celery_app` construye `task_routes`, `task_annotations` y las
+opciones de Beat desde aquí, y `locks.single_instance` calcula el TTL del lock
+a partir del límite duro. Sin dependencias de la app para poder importarse
+desde cualquier sitio.
+
+Colas (ver docs/ARQUITECTURA_ROLES.md):
+  poll    sondeo de equipos: health checks y tráfico (cada 5–30 s, sensible a latencia)
+  default facturación, suspensiones y resúmenes en BD (largas, no deben competir con el sondeo)
+  device  reservada para acciones interactivas sobre equipos (Fase 4); aún sin tareas
+"""
+from dataclasses import dataclass
+
+QUEUE_POLL = "poll"
+QUEUE_DEFAULT = "default"
+QUEUE_DEVICE = "device"
+ALL_QUEUES = (QUEUE_POLL, QUEUE_DEFAULT, QUEUE_DEVICE)
+
+# Margen entre el límite duro y la caducidad del lock (el lock nunca debe expirar con la tarea viva).
+LOCK_TTL_MARGIN_SECONDS = 10
+
+
+@dataclass(frozen=True)
+class TaskPolicy:
+    queue: str
+    soft_time_limit: int          # segundos: lanza SoftTimeLimitExceeded dentro de la tarea
+    time_limit: int               # segundos: el proceso hijo se mata
+    expires: float | None = None  # segundos: Beat descarta el mensaje si nadie lo consumió a tiempo
+
+    @property
+    def lock_ttl(self) -> int:
+        return self.time_limit + LOCK_TTL_MARGIN_SECONDS
+
+
+TASK_POLICY: dict[str, TaskPolicy] = {
+    # Sondeo cada 5 s: si un tick no se consumió en 5 s ya no sirve (se descarta, no se acumula).
+    "app.workers.traffic.poll_traffic": TaskPolicy(QUEUE_POLL, 20, 30, expires=5),
+    "app.workers.lb_traffic.poll_lb_interfaces": TaskPolicy(QUEUE_POLL, 20, 30, expires=5),
+    # Health checks cada 30 s.
+    "app.workers.health_check.check_all_routers": TaskPolicy(QUEUE_POLL, 50, 60, expires=30),
+    "app.workers.lb_health.check_all_load_balancers": TaskPolicy(QUEUE_POLL, 50, 60, expires=30),
+    # Resúmenes y reactivaciones/aplazos (cada 1–5 min).
+    "app.workers.lb_traffic.rollup_lb_samples": TaskPolicy(QUEUE_DEFAULT, 240, 270, expires=300),
+    "app.workers.suspension.process_scheduled_reactivations": TaskPolicy(QUEUE_DEFAULT, 50, 60, expires=60),
+    "app.workers.suspension.process_scheduled_suspensions": TaskPolicy(QUEUE_DEFAULT, 50, 60, expires=60),
+    # Trabajos largos (hora / día).
+    "app.workers.suspension.daily_suspension_check": TaskPolicy(QUEUE_DEFAULT, 1500, 1800),
+    "app.workers.billing.generate_monthly_invoices": TaskPolicy(QUEUE_DEFAULT, 1500, 1800, expires=3600),
+    "app.workers.billing.check_overdue_invoices": TaskPolicy(QUEUE_DEFAULT, 1500, 1800),
+}

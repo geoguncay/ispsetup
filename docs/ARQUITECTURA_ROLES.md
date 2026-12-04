@@ -71,10 +71,11 @@ Cada fase es desplegable por sí sola y no rompe la anterior.
 - Quitar `create_all`, `run_migrations` y `run_seed` del `lifespan` de la API (seed pasa al `migrator`). Hecho: la API solo avisa en el log si el esquema no está al día.
 - Implementación: `backend/alembic/` con baseline `0001_baseline` (ejecuta una vez el esquema heredado, idempotente); `app/core/migrations.py` con `pg_advisory_lock`. **Cambios de esquema nuevos: `alembic revision -m "..."` encadenada al baseline; no agregar más a `run_migrations`.**
 
-### Fase 3 — Colas y aislamiento de cargas (2–3 días)
+### Fase 3 — Colas y aislamiento de cargas (2–3 días) — ✅ hecha 2026-12-04
 - `task_routes` + tres workers (`default`, `poll`, `device`) con concurrencia y límites de memoria distintos.
 - `task_acks_late`, `worker_prefetch_multiplier=1`, `task_time_limit`/`soft_time_limit` por familia; `expires` en tareas periódicas de 5 s para que un backlog se descarte en vez de acumularse.
 - Lock por tarea (`redis` `SET NX EX`) en `poll_traffic`, `poll_lb_interfaces` y health checks para evitar solapamiento.
+- Implementación: `app/workers/policy.py` (fuente única de cola/límites/expires), `app/workers/locks.py` (`@single_instance`, aplicado a las 10 tareas periódicas). Colas `poll` y `default` con un worker cada una en el compose; la cola `device` está declarada pero sin worker hasta la Fase 4 (aún no hay tareas).
 
 ### Fase 4 — Pool de equipos real (3–4 días)
 - Reescribir `router_pool` con concurrencia efectiva por equipo (semáforo de hilos o `asyncio.to_thread`), circuit-breaker (tras N fallos, el equipo se marca *down* y se sondea con backoff) y métricas.

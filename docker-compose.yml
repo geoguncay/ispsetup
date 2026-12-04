@@ -48,17 +48,33 @@ services:
       start_period: 20s
     depends_on: *role_deps
 
-  # Worker Celery. Escala con `docker compose up --scale worker=N`
-  # (sin container_name para permitirlo). Colas: CELERY_QUEUES (Fase 3).
-  worker:
+  # Workers Celery por cola (app/workers/policy.py). Cada uno escala con
+  # `docker compose up -d --scale worker-poll=N` (sin container_name).
+  #   worker-poll    health checks y tráfico (cada 5–30 s); aislado para que
+  #                  un router lento no retrase facturación ni suspensiones.
+  #   worker-default facturación, suspensiones y resúmenes en BD.
+  # La cola `device` (acciones interactivas sobre equipos) se activa en la Fase 4.
+  worker-poll:
     <<: *backend
     command: python -m app.run worker
-    healthcheck:
+    environment:
+      CELERY_QUEUES: poll
+      CELERY_CONCURRENCY: "4"
+    healthcheck: &worker_health
       test: ['CMD-SHELL', 'celery -A app.workers.celery_app inspect ping -d celery@$$HOSTNAME -t 5']
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 30s
+    depends_on: *role_deps
+
+  worker-default:
+    <<: *backend
+    command: python -m app.run worker
+    environment:
+      CELERY_QUEUES: default
+      CELERY_CONCURRENCY: "2"
+    healthcheck: *worker_health
     depends_on: *role_deps
 
   # Planificador: DEBE ser una sola instancia (no escalar).

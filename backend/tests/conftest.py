@@ -32,3 +32,33 @@ os.environ.setdefault(
     "FERNET_KEY",
     "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
 )
+
+
+# ── Locks de tareas Celery: Redis en memoria para que los tests no necesiten servidor ──
+import pytest  # noqa: E402
+
+
+class FakeLockRedis:
+    def __init__(self):
+        self.store: dict[str, str] = {}
+
+    def set(self, key, value, nx=False, ex=None):
+        if nx and key in self.store:
+            return None
+        self.store[key] = value
+        return True
+
+    def eval(self, script, numkeys, key, token):
+        if self.store.get(key) == token:
+            del self.store[key]
+            return 1
+        return 0
+
+
+@pytest.fixture(autouse=True)
+def fake_task_lock_redis(monkeypatch):
+    from app.workers import locks
+
+    fake = FakeLockRedis()
+    monkeypatch.setattr(locks, "_get_client", lambda: fake)
+    return fake

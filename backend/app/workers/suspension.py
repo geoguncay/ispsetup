@@ -17,6 +17,7 @@ from app.services.router.pppoe import sync_pppoe_secret_in_router, disconnect_pp
 from app.services.notifications.twilio_service import send_suspension_notification
 from app.services.audit_service import AuditAction, audit_detail, log_event
 from app.workers.celery_app import celery_app
+from app.workers.locks import single_instance
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +33,7 @@ def _get_settings(db) -> SystemSettings:
 
 
 @celery_app.task(name="app.workers.suspension.daily_suspension_check")
+@single_instance("app.workers.suspension.daily_suspension_check")
 def daily_suspension_check():
     """
     Busca clientes activos con al menos una factura pendiente/vencida cuya due_date,
@@ -155,6 +157,7 @@ def daily_suspension_check():
 
 
 @celery_app.task(name="app.workers.suspension.process_scheduled_suspensions")
+@single_instance("app.workers.suspension.process_scheduled_suspensions")
 def process_scheduled_suspensions():
     """
     Busca clientes activos con una suspensión aplazada (scheduled_suspension)
@@ -243,6 +246,7 @@ def process_scheduled_suspensions():
 
 
 @celery_app.task(name="app.workers.suspension.process_scheduled_reactivations")
+@single_instance("app.workers.suspension.process_scheduled_reactivations")
 def process_scheduled_reactivations():
     """
     Busca clientes suspendidos con una reactivación programada (scheduled_reactivation)

@@ -17,6 +17,7 @@ from app.models.client import Client
 from app.models.traffic_sample import TrafficSample
 from app.core.redis import redis_client
 from app.workers.celery_app import celery_app
+from app.workers.locks import single_instance
 from app.services.router.router_pool import router_pool
 
 logger = logging.getLogger(__name__)
@@ -252,6 +253,7 @@ async def calculate_client_deltas(
 
 
 @celery_app.task(name="app.workers.traffic.poll_traffic")
+@single_instance("app.workers.traffic.poll_traffic")
 def poll_traffic():
     """
     Tarea Celery periódica ejecutada cada 5 segundos.

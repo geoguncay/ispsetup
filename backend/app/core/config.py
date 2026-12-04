@@ -64,7 +64,7 @@ class Settings(BaseSettings):
 
     # ── Arranque por roles ────────────────────────────────────
     # Colas que consume el rol worker (separadas por coma). Ver Fase 3 del plan.
-    CELERY_QUEUES: str = "celery"
+    CELERY_QUEUES: str = "default,poll"  # default | poll | device (ver app/workers/policy.py)
     CELERY_CONCURRENCY: int = 2
     WEB_CONCURRENCY: int = 2
 
