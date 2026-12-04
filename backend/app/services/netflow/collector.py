@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 
 from app.core import database
 from app.core.config import settings
+from app.core.redis import new_cache_client
 from app.models.client import Client
 from app.models.router import Router
 from app.models.static_ip import StaticIP
@@ -209,9 +210,7 @@ async def _flush_loop(protocol: NetflowCollectorProtocol, redis_conn, client_nam
 
 
 async def run() -> None:
-    import redis.asyncio as aioredis
-
-    redis_conn = aioredis.from_url(settings.REDIS_URL, encoding="utf-8", decode_responses=True)
+    redis_conn = new_cache_client()
     protocol = NetflowCollectorProtocol()
     client_names: ClientNames = {}
 

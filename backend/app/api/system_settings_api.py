@@ -1,13 +1,10 @@
 """
 Endpoints para configuración global del sistema (SystemSettings).
 """
-import os
-import subprocess
-from datetime import datetime, timezone
+from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, status
 
-from app.core.config import settings
 from app.core.database import _is_sqlite
 from app.core.deps import AdminOnly, CurrentUser, DBSession
 from app.core.security import encrypt_secret
@@ -344,37 +341,46 @@ def update_catalog_settings(
     return _to_catalogs_read(cfg)
 
 
+BACKUP_WAIT_SECONDS = 330  # un poco más que el límite blando de la tarea
+
+
 @router.post("/system/backup", response_model=BackupResult)
 def run_manual_backup(db: DBSession, current_user: AdminOnly) -> BackupResult:
+    """
+    El volcado lo ejecuta el worker (tiene pg_dump y el directorio de respaldos); la API
+    encola la tarea y espera su resultado para mantener la respuesta síncrona del botón.
+    """
     if _is_sqlite:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="El backup manual requiere PostgreSQL; la base actual es SQLite.",
         )
-    os.makedirs(settings.BACKUP_DIR, exist_ok=True)
-    created_at = datetime.now(timezone.utc)
-    filename = f"isp_backup_{created_at.strftime('%Y%m%d_%H%M%S')}.sql"
-    file_path = os.path.join(settings.BACKUP_DIR, filename)
+    from celery.exceptions import TimeoutError as CeleryTimeoutError
+
+    from app.workers.backup import run_backup
+
+    job = run_backup.apply_async()
     try:
-        result = subprocess.run(
-            ["pg_dump", settings.DATABASE_URL, "-f", file_path],
-            capture_output=True, text=True, timeout=300,
-        )
-    except FileNotFoundError:
+        outcome = job.get(timeout=BACKUP_WAIT_SECONDS, disable_sync_subtasks=False)
+    except CeleryTimeoutError:
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="pg_dump no está disponible en el servidor.",
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="El backup sigue en curso; revisa la carpeta de respaldos en unos minutos.",
         )
-    if result.returncode != 0:
+    except Exception as exc:
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error al generar el backup: {result.stderr.strip()}",
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"No se pudo ejecutar el backup en el worker: {exc}",
         )
-    size_bytes = os.path.getsize(file_path)
+    if not outcome["ok"]:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=outcome["error"])
+    created_at = datetime.fromisoformat(outcome["created_at"])
     log_event(
         db, AuditAction.SYSTEM_BACKUP,
         entity_type="SystemSettings",
         user_id=current_user.id, user_name=current_user.name,
-        detail=audit_detail("Respaldo manual generado", filename=filename, size_bytes=size_bytes),
+        detail=audit_detail(
+            "Respaldo manual generado", filename=outcome["filename"], size_bytes=outcome["size_bytes"]
+        ),
     )
-    return BackupResult(filename=filename, size_bytes=size_bytes, created_at=created_at)
+    return BackupResult(filename=outcome["filename"], size_bytes=outcome["size_bytes"], created_at=created_at)

@@ -1,13 +1,12 @@
 """
 Endpoints CRUD de usuarios (solo admin).
 """
-import os
-import shutil
 import uuid
 
 from fastapi import APIRouter, File, HTTPException, UploadFile, status
 from sqlalchemy.exc import IntegrityError
 
+from app.core import storage
 from app.core.deps import AdminOnly, CurrentUser, DBSession
 from app.core.security import hash_password
 from app.models.user import User
@@ -141,35 +140,14 @@ def upload_user_avatar(
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Usuario no encontrado")
 
-    ext = os.path.splitext(file.filename or "")[1].lower()
-    if ext not in (".png", ".jpg", ".jpeg", ".webp"):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Formato no soportado. Use PNG, JPG, JPEG o WEBP.",
-        )
-
-    upload_dir = "static/uploads/avatars"
-    os.makedirs(upload_dir, exist_ok=True)
-
-    filename = f"avatar_{uuid.uuid4().hex}{ext}"
-    file_path = os.path.join(upload_dir, filename)
-
-    try:
-        with open(file_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"No se pudo guardar la imagen: {e}",
-        )
+    new_url = storage.save_image(
+        file.file, file.filename, prefix="avatar", allowed_ext=(".png", ".jpg", ".jpeg", ".webp"), folder="avatars"
+    )
 
     # Eliminar avatar anterior si existe
-    if user.avatar_url:
-        old_path = user.avatar_url.lstrip("/")
-        if os.path.exists(old_path):
-            os.remove(old_path)
+    storage.delete_by_url(user.avatar_url)
 
-    user.avatar_url = f"/static/uploads/avatars/{filename}"
+    user.avatar_url = new_url
     db.commit()
     db.refresh(user)
 
@@ -177,7 +155,7 @@ def upload_user_avatar(
         db, AuditAction.USER_AVATAR_UPDATE,
         entity_type="User", entity_id=user.id, entity_name=user.name,
         user_id=current_user.id, user_name=current_user.name,
-        detail=audit_detail("Avatar del usuario actualizado", file_type=ext.lstrip(".")),
+        detail=audit_detail("Avatar del usuario actualizado", file_type=new_url.rsplit(".", 1)[-1]),
     )
 
     return {"avatar_url": user.avatar_url}

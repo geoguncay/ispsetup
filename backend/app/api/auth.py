@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.config import settings
 from app.core.deps import CurrentUser, DBSession
-from app.core.redis import REFRESH_TOKEN_PREFIX, REFRESH_TOKEN_TTL, redis_client
+from app.core.redis import REFRESH_TOKEN_PREFIX, REFRESH_TOKEN_TTL, sessions_client
 from app.core.security import (
     create_access_token,
     create_refresh_token,
@@ -89,7 +89,7 @@ async def login(payload: LoginRequest, db: DBSession, request: Request) -> Token
     refresh_token = create_refresh_token(user_id)
 
     # Guardar refresh token en Redis con TTL de 7 días
-    await redis_client.setex(
+    await sessions_client.setex(
         f"{REFRESH_TOKEN_PREFIX}{user_id}",
         REFRESH_TOKEN_TTL,
         refresh_token,
@@ -127,7 +127,7 @@ async def refresh(payload: RefreshRequest, db: DBSession) -> TokenResponse:
         raise credentials_exception
 
     # Verificar que el token en Redis coincida (invalida logout previo)
-    stored = await redis_client.get(f"{REFRESH_TOKEN_PREFIX}{user_id}")
+    stored = await sessions_client.get(f"{REFRESH_TOKEN_PREFIX}{user_id}")
     if stored != payload.refresh_token:
         raise credentials_exception
 
@@ -139,7 +139,7 @@ async def refresh(payload: RefreshRequest, db: DBSession) -> TokenResponse:
     new_refresh = create_refresh_token(user_id)
 
     # Rotar refresh token
-    await redis_client.setex(
+    await sessions_client.setex(
         f"{REFRESH_TOKEN_PREFIX}{user_id}",
         REFRESH_TOKEN_TTL,
         new_refresh,
@@ -153,7 +153,7 @@ async def logout(current_user: CurrentUser, db: DBSession) -> None:
     """
     Invalida el refresh token del usuario en Redis.
     """
-    await redis_client.delete(f"{REFRESH_TOKEN_PREFIX}{str(current_user.id)}")
+    await sessions_client.delete(f"{REFRESH_TOKEN_PREFIX}{str(current_user.id)}")
     log_event(
         db, AuditAction.USER_LOGOUT,
         entity_type="User", entity_id=current_user.id, entity_name=current_user.name,

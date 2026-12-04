@@ -40,7 +40,7 @@ def client(monkeypatch):
     redis = AsyncMock()
     redis.get = AsyncMock(return_value=None)
     for target in (
-        "app.api.auth.redis_client",
+        "app.api.auth.sessions_client",
         "app.api.load_balancers_api.redis_client",
         "app.services.router.health.redis_client",
         "app.services.load_balancer.health.redis_client",

@@ -74,6 +74,10 @@ services:
     environment:
       CELERY_QUEUES: default
       CELERY_CONCURRENCY: "2"
+      BACKUP_DIR: /backups          # respaldos de BD (pg_dump); carpeta ./backups del host
+    volumes:
+      - ./backend:/app
+      - ./backups:/backups
     healthcheck: *worker_health
     depends_on: *role_deps
 
@@ -135,7 +139,9 @@ services:
     image: redis:7-alpine
     container_name: redis
     restart: unless-stopped
-    command: redis-server --appendonly yes
+    # noeviction: Redis es el broker de Celery y guarda las sesiones; nunca debe descartar claves.
+    # Bases lógicas: 0 broker/locks, 1 caché y pub/sub, 2 sesiones (ver Settings.redis_*_url).
+    command: redis-server --appendonly yes --maxmemory-policy noeviction
     volumes:
       - redis_data:/data
     ports:

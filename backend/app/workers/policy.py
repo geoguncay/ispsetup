@@ -45,6 +45,8 @@ TASK_POLICY: dict[str, TaskPolicy] = {
     "app.workers.lb_traffic.rollup_lb_samples": TaskPolicy(QUEUE_DEFAULT, 240, 270, expires=300),
     "app.workers.suspension.process_scheduled_reactivations": TaskPolicy(QUEUE_DEFAULT, 50, 60, expires=60),
     "app.workers.suspension.process_scheduled_suspensions": TaskPolicy(QUEUE_DEFAULT, 50, 60, expires=60),
+    # Bajo demanda (la API lo encola y espera el resultado); no es periódica.
+    "app.workers.backup.run_backup": TaskPolicy(QUEUE_DEFAULT, 330, 360),
     # Trabajos largos (hora / día).
     "app.workers.suspension.daily_suspension_check": TaskPolicy(QUEUE_DEFAULT, 1500, 1800),
     "app.workers.billing.generate_monthly_invoices": TaskPolicy(QUEUE_DEFAULT, 1500, 1800, expires=3600),

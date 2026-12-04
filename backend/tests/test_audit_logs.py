@@ -36,7 +36,7 @@ def setup_db(monkeypatch):
     monkeypatch.setattr(db_module, "SessionLocal", TestingSessionLocal)
     redis_mock = AsyncMock()
     redis_mock.setex = AsyncMock(return_value=True)
-    monkeypatch.setattr("app.api.auth.redis_client", redis_mock)
+    monkeypatch.setattr("app.api.auth.sessions_client", redis_mock)
     Base.metadata.create_all(bind=engine_test)
     db = TestingSessionLocal()
     db.add(

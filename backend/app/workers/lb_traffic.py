@@ -15,7 +15,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core import database
-from app.core.redis import LB_INTERFACES_PREFIX, LB_INTERFACES_TTL
+from app.core.redis import LB_INTERFACES_PREFIX, LB_INTERFACES_TTL, new_cache_client
 from app.models.load_balancer import LoadBalancer
 from app.models.load_balancer_interface_sample import LoadBalancerInterfaceSample
 from app.models.load_balancer_port_event import LoadBalancerPortEvent
@@ -254,12 +254,7 @@ def poll_lb_interfaces():
             return
 
         async def _run_async_gathering():
-            import redis.asyncio as aioredis
-            from app.core.config import settings
-
-            local_redis = aioredis.from_url(
-                settings.REDIS_URL, encoding="utf-8", decode_responses=True,
-            )
+            local_redis = new_cache_client()
             try:
                 loop = asyncio.get_running_loop()
                 tasks = [

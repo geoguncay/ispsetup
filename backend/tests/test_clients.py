@@ -44,7 +44,7 @@ def make_redis_mock() -> AsyncMock:
 def setup_db(monkeypatch):
     monkeypatch.setattr(db_module, "engine", engine_test)
     monkeypatch.setattr(db_module, "SessionLocal", TestingSessionLocal)
-    monkeypatch.setattr("app.api.auth.redis_client", make_redis_mock())
+    monkeypatch.setattr("app.api.auth.sessions_client", make_redis_mock())
 
     Base.metadata.create_all(bind=engine_test)
 

@@ -28,7 +28,7 @@ return 0
 """
 
 def _get_client() -> redis.Redis:
-    return redis_sync.get_client()
+    return redis_sync.get_client("broker")
 
 
 def single_instance(task_name: str):

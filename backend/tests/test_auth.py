@@ -70,7 +70,7 @@ def setup_db(monkeypatch):
     db.close()
 
     # Mock de Redis en el módulo auth
-    monkeypatch.setattr("app.api.auth.redis_client", make_redis_mock())
+    monkeypatch.setattr("app.api.auth.sessions_client", make_redis_mock())
 
     yield
 
@@ -197,7 +197,7 @@ def test_setup_creates_admin_when_no_admin_exists(monkeypatch):
             db.close()
 
     monkeypatch.setattr("app.api.auth.settings.ADMIN_SEED_KEY", "test-key")
-    monkeypatch.setattr("app.api.auth.redis_client", make_redis_mock())
+    monkeypatch.setattr("app.api.auth.sessions_client", make_redis_mock())
 
     app.dependency_overrides[get_db] = empty_db  # type: ignore
     with TestClient(app) as c:

@@ -56,7 +56,10 @@ app = FastAPI(
 )
 
 # Ensure upload directory exists
-os.makedirs("static/uploads", exist_ok=True)
+os.makedirs("static", exist_ok=True)
+os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
+# Los archivos subidos pueden vivir en un volumen compartido (UPLOAD_DIR); se monta antes que /static.
+app.mount("/static/uploads", StaticFiles(directory=settings.UPLOAD_DIR), name="uploads")
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 # ── CORS ─────────────────────────────────────────────────────────────────────

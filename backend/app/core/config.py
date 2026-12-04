@@ -4,6 +4,7 @@ Lee variables de entorno desde .env automáticamente.
 """
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -27,6 +28,12 @@ class Settings(BaseSettings):
 
     # ── Redis ─────────────────────────────────────────────────
     REDIS_URL: str = "redis://redis:6379/0"
+    # Separación por uso (ver `redis_url_for`). Si no se definen, se derivan de REDIS_URL
+    # cambiando solo el número de base: broker=0, cache=1, sessions=2. Para aislar la
+    # política de memoria de cada uso basta apuntar estas variables a instancias distintas.
+    REDIS_BROKER_URL: str | None = None
+    REDIS_CACHE_URL: str | None = None
+    REDIS_SESSIONS_URL: str | None = None
 
     # ── JWT / Seguridad ───────────────────────────────────────
     # SECRET_KEY / FERNET_KEY son opcionales a nivel de Settings: cada rol declara
@@ -79,6 +86,10 @@ class Settings(BaseSettings):
     ROUTER_BREAKER_BASE_BACKOFF_SECONDS: int = 10
     ROUTER_BREAKER_MAX_BACKOFF_SECONDS: int = 60
 
+    # ── Archivos subidos (logos, avatares) ────────────────────
+    # Con varias réplicas de la API debe ser un volumen compartido. Ver app/core/storage.py.
+    UPLOAD_DIR: str = "static/uploads"
+
     # ── Backups manuales (Ajustes de Sistema) ─────────────────
     BACKUP_DIR: str = "./backups"
 
@@ -87,6 +98,26 @@ class Settings(BaseSettings):
         "http://localhost:5173",
         "http://localhost:80",
     ]
+
+    @staticmethod
+    def _with_db(url: str, db: int) -> str:
+        parts = urlsplit(url)
+        return urlunsplit(parts._replace(path=f"/{db}"))
+
+    @property
+    def redis_broker_url(self) -> str:
+        """Cola de Celery, resultados y locks de tareas. No debe perder datos (noeviction)."""
+        return self.REDIS_BROKER_URL or self._with_db(self.REDIS_URL, 0)
+
+    @property
+    def redis_cache_url(self) -> str:
+        """Caché de estado, pub/sub de tráfico en vivo y estado del circuit breaker. Descartable."""
+        return self.REDIS_CACHE_URL or self._with_db(self.REDIS_URL, 1)
+
+    @property
+    def redis_sessions_url(self) -> str:
+        """Refresh tokens: deben sobrevivir a un vaciado de la caché."""
+        return self.REDIS_SESSIONS_URL or self._with_db(self.REDIS_URL, 2)
 
     @field_validator("ALLOWED_ORIGINS", mode="before")
     @classmethod

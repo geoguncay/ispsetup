@@ -83,9 +83,9 @@ Cada fase es desplegable por sí sola y no rompe la anterior.
 - Implementación: `router_pool.py` (semáforo de hilos por equipo `ip:puerto`, `RouterBusyError`), `circuit_breaker.py` (estado en Redis compartido por todos los roles; abre tras 3 fallos, backoff 10→60 s, una sola sonda en semiabierto, fail-open si Redis cae). Pruebas de conexión del usuario y health checks usan `bypass_breaker=True` (son quienes detectan la recuperación).
 - Sharding opcional: el worker `poll` toma un subconjunto de equipos por `hash(router_id) % N` para escalar a miles de routers.
 
-### Fase 5 — Estado compartido (2–3 días)
-- Mover `static/uploads` a almacenamiento de objetos (S3/MinIO) o a un volumen compartido detrás de una abstracción `storage`.
-- Backups: ejecutar en `worker-default` y escribir a destino externo; la API solo encola y consulta estado.
+### Fase 5 — Estado compartido (2–3 días) — ✅ hecha 2026-12-04 (almacenamiento local; S3 queda como extensión)
+- `static/uploads` detrás de `app/core/storage.py` (`save_image`/`delete_by_url`, con `UPLOAD_DIR` configurable y borrado seguro dentro de esa carpeta). Backend local; con varias réplicas de la API `UPLOAD_DIR` debe ser un volumen compartido. Pasar a S3/MinIO = cambiar solo ese módulo (las URLs `/static/uploads/...` guardadas en BD no cambian). No se montó volumen en el compose de desarrollo para no tapar los archivos ya subidos en `backend/static/uploads`.
+- Backups: el volcado corre en `worker-default` (`app/services/backup.py` + tarea `app.workers.backup.run_backup`); la API encola y espera el resultado, así el botón sigue siendo síncrono. Se descubrió que el backup manual **no funcionaba en el contenedor** (faltaba `pg_dump`); la imagen ahora incluye `postgresql-client-16` (mismo mayor que el servidor). Carpeta `./backups` montada en el worker. Destino externo (S3/rsync) sigue pendiente.
 - Redis: separar DBs (`/0` broker, `/1` caché+pub/sub, `/2` sesiones) o instancias; documentar `maxmemory-policy` adecuada para cada una (broker no debe evictar).
 
 ### Fase 6 — Observabilidad y producción (3–4 días)

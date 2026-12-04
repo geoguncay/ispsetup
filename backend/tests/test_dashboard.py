@@ -48,7 +48,7 @@ async def _fake_router_status(router_id: str):
 def setup_db(monkeypatch):
     monkeypatch.setattr(db_module, "engine", engine_test)
     monkeypatch.setattr(db_module, "SessionLocal", TestingSessionLocal)
-    monkeypatch.setattr("app.api.auth.redis_client", AsyncMock())
+    monkeypatch.setattr("app.api.auth.sessions_client", AsyncMock())
     monkeypatch.setattr("app.api.dashboard_api.get_cached_router_status", _fake_router_status)
     monkeypatch.setattr("app.api.dashboard_api.get_cached_load_balancer_status", AsyncMock(return_value=None))
     ROUTER_STATUSES.clear()

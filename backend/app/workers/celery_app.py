@@ -10,15 +10,16 @@ from app.workers.policy import QUEUE_DEFAULT, QUEUE_DEVICE, QUEUE_POLL, TASK_POL
 
 celery_app = Celery(
     "isp_platform",
-    broker=settings.REDIS_URL,
-    backend=settings.REDIS_URL,
+    broker=settings.redis_broker_url,
+    backend=settings.redis_broker_url,
     include=[
         "app.workers.health_check",
         "app.workers.lb_health",
         "app.workers.suspension",
         "app.workers.traffic",
         "app.workers.lb_traffic",
-        "app.workers.billing"
+        "app.workers.billing",
+        "app.workers.backup",
     ],
 )
 
@@ -28,7 +29,10 @@ celery_app.conf.update(
     result_serializer="json",
     timezone="America/Guayaquil",
     enable_utc=True,
-    task_track_started=True,
+    # Las tareas periódicas no devuelven nada útil: no guardar un resultado por tick (eran ~70k
+    # claves/día en Redis). Las que se esperan con .get() (backup) lo activan con ignore_result=False.
+    task_ignore_result=True,
+    task_track_started=False,
     # ── Aislamiento por colas (app/workers/policy.py) ──
     task_default_queue=QUEUE_DEFAULT,
     task_create_missing_queues=False,
