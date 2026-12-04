@@ -51,14 +51,24 @@ def decode_token(token: str) -> dict[str, Any]:
 
 
 # ── Fernet (credenciales de routers) ─────────────────────────────────────────
-_fernet = Fernet(settings.FERNET_KEY.encode())
+_fernet_instance: Fernet | None = None
+
+
+def _get_fernet() -> Fernet:
+    """Crea Fernet de forma perezosa: los roles que no descifran credenciales no necesitan FERNET_KEY."""
+    global _fernet_instance
+    if _fernet_instance is None:
+        if not settings.FERNET_KEY:
+            raise RuntimeError("FERNET_KEY no está configurada; este rol necesita descifrar credenciales.")
+        _fernet_instance = Fernet(settings.FERNET_KEY.encode())
+    return _fernet_instance
 
 
 def encrypt_secret(plain_text: str) -> str:
     """Cifra con Fernet; devuelve string base64."""
-    return _fernet.encrypt(plain_text.encode()).decode()
+    return _get_fernet().encrypt(plain_text.encode()).decode()
 
 
 def decrypt_secret(encrypted: str) -> str:
     """Descifra un valor Fernet cifrado."""
-    return _fernet.decrypt(encrypted.encode()).decode()
+    return _get_fernet().decrypt(encrypted.encode()).decode()

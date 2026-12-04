@@ -26,7 +26,7 @@ async def lifespan(app: FastAPI):
     logger.info(f"🚀 {settings.APP_NAME} iniciando en modo {settings.ENVIRONMENT}")
 
     # Crear tablas solo en dev; en prod usar: alembic upgrade head
-    if settings.ENVIRONMENT == "development":
+    if settings.ENVIRONMENT == "development" and settings.RUN_STARTUP_MIGRATIONS:
         # Debe correr ANTES de create_all: si un rename de tabla se detecta después,
         # create_all ya habrá creado la tabla nueva vacía y el rename se salta para
         # siempre (ver docstring de run_pre_create_migrations).

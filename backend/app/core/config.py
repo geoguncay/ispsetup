@@ -29,13 +29,15 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://redis:6379/0"
 
     # ── JWT / Seguridad ───────────────────────────────────────
-    SECRET_KEY: str
+    # SECRET_KEY / FERNET_KEY son opcionales a nivel de Settings: cada rol declara
+    # cuáles necesita en app/core/roles.py y falla al arrancar si faltan.
+    SECRET_KEY: str | None = None
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
     ALGORITHM: str = "HS256"
 
     # ── Fernet (cifrado de credenciales de routers) ───────────
-    FERNET_KEY: str
+    FERNET_KEY: str | None = None
 
     # ── Integraciones locales ISPSETUP ──────────────────────
     # La IP del ISPSETUP ahora se configura desde la plataforma
@@ -50,7 +52,7 @@ class Settings(BaseSettings):
 
     # ── Usuario admin inicial (seed) ──────────────────────────
     ADMIN_SEED_EMAIL: str = "admin@email.com"
-    ADMIN_SEED_PASSWORD: str = "t3PXeS4tn@"
+    ADMIN_SEED_PASSWORD: str | None = None  # sin valor por defecto; la exigen los roles api (dev) y migrate
     ADMIN_SEED_NAME: str = "Geo"
     # Clave secreta para el endpoint POST /auth/setup (requerida en producción)
     ADMIN_SEED_KEY: str | None = None
@@ -59,6 +61,14 @@ class Settings(BaseSettings):
     TWILIO_ACCOUNT_SID: str | None = None
     TWILIO_AUTH_TOKEN: str | None = None
     TWILIO_FROM_PHONE: str | None = None
+
+    # ── Arranque por roles ────────────────────────────────────
+    # Si es false, la API no migra ni siembra al arrancar (lo hace el rol `migrate`).
+    RUN_STARTUP_MIGRATIONS: bool = True
+    # Colas que consume el rol worker (separadas por coma). Ver Fase 3 del plan.
+    CELERY_QUEUES: str = "celery"
+    CELERY_CONCURRENCY: int = 2
+    WEB_CONCURRENCY: int = 2
 
     # ── Backups manuales (Ajustes de Sistema) ─────────────────
     BACKUP_DIR: str = "./backups"

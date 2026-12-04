@@ -15,6 +15,9 @@ logger = logging.getLogger(__name__)
 
 
 def seed_admin(db: Session) -> None:
+    if not settings.ADMIN_SEED_PASSWORD:
+        logger.warning("ADMIN_SEED_PASSWORD no definida: se omite el seed del administrador.")
+        return
     exists = db.query(User).filter(User.email == settings.ADMIN_SEED_EMAIL).first()
     if exists:
         from app.core.security import verify_password

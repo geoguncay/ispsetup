@@ -211,6 +211,11 @@ def setup_admin(payload: SetupRequest, db: DBSession) -> SetupResponse:
     admin_email = payload.email or settings.ADMIN_SEED_EMAIL
     admin_password = payload.password or settings.ADMIN_SEED_PASSWORD
     admin_name = payload.name or settings.ADMIN_SEED_NAME
+    if not admin_password:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Indica una contraseña en la petición o define ADMIN_SEED_PASSWORD.",
+        )
 
     # 4. Verificar si ya existe un usuario con ese email
     existing = db.query(User).filter(User.email == admin_email).first()

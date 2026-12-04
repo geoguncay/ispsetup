@@ -52,7 +52,7 @@ def test_standalone_queue_is_created_without_parent(monkeypatch):
     add_calls = [call for call in api.call_args_list if call.args[0] == '/queue/simple/add']
     assert len(add_calls) == 1
     params = add_calls[0].kwargs
-    assert params['name'] == 'Cliente Uno'
+    assert params['name'] == 'Plan 20M | Cliente Uno'
     assert params['target'] == '192.0.2.10/32'
     assert params['queue'] == 'cake/cake'
     assert 'parent' not in params

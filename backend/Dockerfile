@@ -27,7 +27,9 @@ COPY . .
 
 EXPOSE 8000
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+# El rol se elige con `command: python -m app.run <rol>` (o APP_ROLE).
+ENV APP_ROLE=api
+CMD ["python", "-m", "app.run"]
 
 # ─────────────────────────────────────────────────────────────
 # Stage production: gunicorn
@@ -40,9 +42,7 @@ COPY . .
 
 EXPOSE 8000
 
-CMD ["gunicorn", "app.main:app", \
-     "--worker-class", "uvicorn.workers.UvicornWorker", \
-     "--workers", "2", \
-     "--bind", "0.0.0.0:8000", \
-     "--access-logfile", "-", \
-     "--error-logfile", "-"]
+# Mismo punto de entrada que desarrollo; con ENVIRONMENT=production el rol api usa gunicorn
+# (WEB_CONCURRENCY workers). Otros roles: `python -m app.run worker|beat|collector|migrate`.
+ENV APP_ROLE=api
+CMD ["python", "-m", "app.run"]

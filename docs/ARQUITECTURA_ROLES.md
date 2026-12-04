@@ -1,0 +1,102 @@
+# Plan: monolito ejecutado en múltiples roles
+
+Fecha: 2026-12-04 · Rama: `balanceador-y-equipos`
+
+## 1. Objetivo
+
+Mantener **una sola base de código** (`backend/app`) y una sola imagen Docker, pero arrancarla en **roles** distintos (`APP_ROLE`), cada uno con su proceso, escalado y límites de recursos propios. Hoy ya hay un embrión de esto (api, celery-worker, celery-beat, netflow-collector); falta formalizarlo y corregir los acoplamientos que impiden escalar cada rol por separado.
+
+## 2. Estado actual (hallazgos)
+
+| Rol de facto | Cómo corre hoy | Observaciones |
+|---|---|---|
+| API HTTP + WebSocket | `uvicorn` (dev) / `gunicorn -w 2` (prod) | Importa todos los routers; WS de tráfico se suscribe a Redis pub/sub (bien desacoplado). |
+| Worker Celery | un solo worker, `--concurrency=2`, **una única cola** | Mezcla tareas de naturaleza muy distinta (ver abajo). |
+| Beat | contenedor aparte con `PersistentScheduler` en archivo | Debe ser singleton: correcto, pero sin protección si alguien levanta dos. |
+| Colector NetFlow | `python -m app.services.netflow.collector` (UDP 2055) | Ya es un rol independiente. |
+| Frontend | Vite dev server; en prod nginx sirve el build | `nginx.conf` solo tiene upstream `api`. |
+
+### Problemas que bloquean la separación
+
+1. **Todo corre en una cola.** `poll_traffic` y `poll_lb_interfaces` (cada 5 s, 424 y 373 líneas) y los health checks (30 s) comparten las 2 slots de concurrencia con `generate_monthly_invoices`, suspensiones y reportes. Un router lento (timeout 10 s × intentos) puede retrasar facturación o suspensiones, y al revés.
+2. **Sondeo con `asyncio.run()` dentro de tareas Celery síncronas.** Funciona, pero `router_pool.connect_to` es **síncrono** (librouteros bloquea) mientras que los semáforos del pool son `asyncio` y no se usan en `connect_to`. `MAX_CONNECTIONS_PER_GATEWAY` **no se aplica realmente**, y las "tareas async" bloquean el event loop en cada llamada. El límite por router es en la práctica cero.
+3. **Sin idempotencia ni exclusión entre ejecuciones.** Un `poll_traffic` cada 5 s sin lock: si un tick dura >5 s se acumulan y se solapan (dos ticks escribiendo muestras duplicadas y calculando deltas de contadores con estado en Redis). No hay `pg_advisory_lock` ni `redis lock`.
+4. **Migraciones en el arranque de la API** (`main.py` lifespan, solo `development`, con `create_all` + `run_migrations` de ~900 líneas de SQL idempotente). Con varios procesos arrancando a la vez hay carrera (el propio comentario documenta un deadlock previo con un worker). En producción el comentario dice "usar alembic" pero **no hay Alembic**: producción no tendría ruta de migración.
+5. **Seed y migraciones atadas al rol API.** Cualquier rol nuevo que toque la BD asume que otro ya migró.
+6. **Estado en disco local:** `static/uploads` (avatares, logos) y `backups/` viven en el sistema de archivos del contenedor API. Con más de una réplica de API se rompen.
+7. **Fuga de capas:** los routers de la API llaman directamente a `router_pool` (`routers_api.py`, `load_balancers_api.py`): la API HTTP abre sockets RouterOS en el hilo de la petición. Pone al rol API en el camino crítico de la conectividad con los equipos.
+8. **Configuración:** un único `Settings` obliga a todos los roles a tener `FERNET_KEY`, `SECRET_KEY`, Twilio, etc. aunque no los necesiten. `ADMIN_SEED_PASSWORD` tiene un valor por defecto real en `config.py` (riesgo, independiente del tema de roles). `.env` está en el directorio y `.env.example` documenta cosas no usadas.
+9. **Redis cumple tres funciones** (broker Celery, resultados, caché de salud/tráfico, pub/sub en vivo, refresh tokens) en la misma DB 0. Una purga o saturación de un uso afecta a los demás.
+10. **Dependencias transitivas sin fijar** (detectado en la prueba de Fase 1): `requirements.txt` no es un lock; un rebuild instaló `kombu 5.7`, incompatible con `redis==5.0.4`, y rompió worker y beat. Se fijó `kombu==5.3.7`; falta generar un lock completo (pip-compile/uv) — candidato a Fase 6 o antes.
+11. **Sin observabilidad por rol:** solo `/api/health` y logs a stdout; no hay healthcheck de worker/beat/collector ni métricas.
+
+## 3. Roles objetivo
+
+Una imagen, un entrypoint: `python -m app.run <rol>` (o `APP_ROLE=<rol>`).
+
+| Rol | Proceso | Escala | Responsabilidad |
+|---|---|---|---|
+| `api` | gunicorn + uvicorn workers | horizontal (stateless) | REST + WebSocket. **No** habla RouterOS directamente salvo acciones puntuales vía cola/RPC. |
+| `worker-default` | Celery, cola `default` | horizontal | Facturación, suspensiones, reportes pesados, notificaciones (Twilio), backups. |
+| `worker-poll` | Celery, cola `poll`, pool `gevent`/`threads` | horizontal con sharding por router | Health checks y sondeo de tráfico/interfaces; única parte que mantiene conexiones a equipos. |
+| `worker-device` | Celery, cola `device` | horizontal | Acciones disparadas por usuarios sobre equipos (aplicar scripts de balanceador, sincronizar colas, PPPoE). Alta prioridad, baja latencia. |
+| `scheduler` | Celery beat (o `redbeat`) | **singleton** con lock | Solo programa tareas. |
+| `collector` | NetFlow UDP | vertical / 1 por puerto | Ya existe; añadirle healthcheck y reintento de Redis. |
+| `migrator` | job one-shot | n/a | Migra BD y siembra antes de levantar el resto. |
+| `web` | nginx | n/a | Sirve build del frontend + proxy a `api`, con `proxy_set_header Upgrade` para WS. |
+
+Colas y ruteo (`task_routes` en `celery_app.py`):
+
+- `poll`: `health_check.*`, `lb_health.*`, `traffic.poll_traffic`, `lb_traffic.poll_lb_interfaces`, `lb_traffic.rollup_lb_samples`
+- `default`: `billing.*`, `suspension.*`
+- `device`: nuevas tareas para operaciones interactivas sobre equipos
+
+## 4. Fases
+
+Cada fase es desplegable por sí sola y no rompe la anterior.
+
+### Fase 0 — Red de seguridad (1–2 días) — ✅ hecha 2026-12-04
+- Ejecutar la suite actual (`backend/tests`) y dejarla en verde como línea base; añadir CI mínimo (ruff + pytest).
+- Añadir test de humo por rol (importa el módulo y valida que el `celery_app` registra las tareas esperadas).
+- Retirar el default de `ADMIN_SEED_PASSWORD` (hecho; la contraseña antigua sigue en el historial de git: rotarla si se usó en algún entorno real) de `config.py` y revisar que `.env` no esté versionado (`.gitignore` ya lo ignora; verificar historial).
+
+### Fase 1 — Entrypoint y configuración por rol (2 días) — ✅ hecha 2026-12-04 (probada en vivo: migrate, api, worker, beat y collector operativos)
+- `app/run.py` con subcomandos `api | worker | beat | collector | migrate`.
+- Dividir `Settings` en base + mixins por rol (`FERNET_KEY` obligatorio solo donde se descifran credenciales; Twilio solo en worker-default).
+- `docker-compose`: un servicio por rol sobre la misma imagen, con `healthcheck` propio, `profiles` para desactivar roles en desarrollo.
+
+### Fase 2 — Migraciones fuera de la API (3–5 días)
+- Introducir **Alembic**: generar baseline desde el esquema actual y convertir progresivamente los bloques de `run_migrations` en revisiones.
+- Rol `migrator` (one-shot) con `pg_advisory_lock`; los demás servicios `depends_on: migrator: service_completed_successfully`.
+- Quitar `create_all`, `run_migrations` y `run_seed` del `lifespan` de la API (seed pasa al `migrator`, controlado por flag).
+
+### Fase 3 — Colas y aislamiento de cargas (2–3 días)
+- `task_routes` + tres workers (`default`, `poll`, `device`) con concurrencia y límites de memoria distintos.
+- `task_acks_late`, `worker_prefetch_multiplier=1`, `task_time_limit`/`soft_time_limit` por familia; `expires` en tareas periódicas de 5 s para que un backlog se descarte en vez de acumularse.
+- Lock por tarea (`redis` `SET NX EX`) en `poll_traffic`, `poll_lb_interfaces` y health checks para evitar solapamiento.
+
+### Fase 4 — Pool de equipos real (3–4 días)
+- Reescribir `router_pool` con concurrencia efectiva por equipo (semáforo de hilos o `asyncio.to_thread`), circuit-breaker (tras N fallos, el equipo se marca *down* y se sondea con backoff) y métricas.
+- Cambiar los endpoints de `routers_api`/`load_balancers_api` que abren conexión directa a encolar en `device` y esperar resultado (o ejecutar en `run_in_threadpool` con timeout corto en las operaciones de lectura). Objetivo: la API no mantiene sockets RouterOS en peticiones largas.
+- Sharding opcional: el worker `poll` toma un subconjunto de equipos por `hash(router_id) % N` para escalar a miles de routers.
+
+### Fase 5 — Estado compartido (2–3 días)
+- Mover `static/uploads` a almacenamiento de objetos (S3/MinIO) o a un volumen compartido detrás de una abstracción `storage`.
+- Backups: ejecutar en `worker-default` y escribir a destino externo; la API solo encola y consulta estado.
+- Redis: separar DBs (`/0` broker, `/1` caché+pub/sub, `/2` sesiones) o instancias; documentar `maxmemory-policy` adecuada para cada una (broker no debe evictar).
+
+### Fase 6 — Observabilidad y producción (3–4 días)
+- Logs JSON con campo `role` y `task_id`; endpoints `/health` (liveness) y `/ready` (BD+Redis) en `api`; healthcheck de Celery (`celery inspect ping`) y del colector.
+- Métricas Prometheus (duración de sondeo por router, cola pendiente, fallos de conexión).
+- Stage `production` real para cada rol (sin `--reload`, usuario no root, sin bind-mount), compose/k8s de producción, nginx con WS y TLS.
+
+## 5. Riesgos y decisiones abiertas
+
+1. **¿Dónde se despliega?** Un solo host con Docker Compose vs. varios nodos. Cambia el peso de Fases 4–5 (el sharding y el almacenamiento externo solo importan con varios nodos).
+2. **Alcance de Alembic:** baseline limpio vs. reconstruir historia. Recomiendo baseline + revisiones nuevas; los bloques antiguos se mantienen solo hasta que todas las instalaciones superen el baseline.
+3. **Conectividad a routers (ZeroTier/VPN):** los workers `poll` y `device` necesitan alcanzar la red de los equipos; si en el futuro se separan por sitio, los roles `poll` pasarían a ser **agentes remotos** (siguiente evolución natural, no incluida aquí).
+4. **Contadores de tráfico con estado en Redis:** al repartir `poll` entre procesos, cada equipo debe ser atendido siempre por el mismo shard o los deltas se corrompen. Resolver con locks por router o sharding determinista antes de escalar.
+
+## 6. Orden recomendado
+
+`0 → 1 → 2 → 3` entregan el 80 % del valor (aislamiento y despliegue seguro) con bajo riesgo. `4` es la corrección más importante de fondo (el límite por equipo hoy no existe). `5` y `6` según el entorno de despliegue elegido.

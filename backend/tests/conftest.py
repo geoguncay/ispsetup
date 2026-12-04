@@ -27,6 +27,7 @@ os.environ.setdefault(
     "SECRET_KEY",
     "0000000000000000000000000000000000000000000000000000000000000000",
 )
+os.environ.setdefault("ADMIN_SEED_PASSWORD", "test-admin-password")
 os.environ.setdefault(
     "FERNET_KEY",
     "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",

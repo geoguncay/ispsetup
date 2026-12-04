@@ -9,6 +9,8 @@ cryptography==42.0.8
 bcrypt==4.1.3
 librouteros==4.1.1
 celery[redis]==5.3.6
+# kombu >=5.4 exige redis-py >=6.1; sin este pin pip instala la última y rompe worker y beat
+kombu==5.3.7
 redis==5.0.4
 psycopg2-binary==2.9.9
 httpx==0.27.0
