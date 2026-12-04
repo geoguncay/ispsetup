@@ -12,7 +12,7 @@ import uuid
 
 import redis
 
-from app.core.config import settings
+from app.core import redis_sync
 from app.workers.policy import TASK_POLICY
 
 logger = logging.getLogger(__name__)
@@ -27,14 +27,8 @@ end
 return 0
 """
 
-_client: redis.Redis | None = None
-
-
 def _get_client() -> redis.Redis:
-    global _client
-    if _client is None:
-        _client = redis.Redis.from_url(settings.REDIS_URL, decode_responses=True)
-    return _client
+    return redis_sync.get_client()
 
 
 def single_instance(task_name: str):

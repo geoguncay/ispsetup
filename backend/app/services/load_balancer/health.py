@@ -45,7 +45,7 @@ async def check_load_balancer_health(load_balancer: LoadBalancer) -> LoadBalance
     cache_key = f"{LB_HEALTH_PREFIX}{load_balancer.id}"
 
     try:
-        with router_pool.connect_to(load_balancer) as api:
+        with router_pool.connect_to(load_balancer, bypass_breaker=True) as api:
             sys_resource = list(api("/system/resource/print"))
             ros_version = sys_resource[0].get("version") if sys_resource else None
             uptime = sys_resource[0].get("uptime") if sys_resource else None

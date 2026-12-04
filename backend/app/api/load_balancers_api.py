@@ -185,7 +185,7 @@ def test_unsaved_load_balancer_connection(
     )
 
     try:
-        with router_pool.connect_to(temp_lb) as api_conn:
+        with router_pool.connect_to(temp_lb, bypass_breaker=True) as api_conn:
             sys_res = list(api_conn("/system/resource/print"))
             ros_version = sys_res[0].get("version") if sys_res else None
             uptime = sys_res[0].get("uptime") if sys_res else None
@@ -366,7 +366,7 @@ def test_load_balancer_connection(load_balancer_id: uuid.UUID, db: DBSession, cu
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Balanceador no encontrado")
 
     try:
-        with router_pool.connect_to(lb) as api:
+        with router_pool.connect_to(lb, bypass_breaker=True) as api:
             sys_res = list(api("/system/resource/print"))
             ros_version = sys_res[0].get("version") if sys_res else None
             uptime = sys_res[0].get("uptime") if sys_res else None

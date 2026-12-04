@@ -199,7 +199,7 @@ def test_live_status_endpoint(client: TestClient):
     ).json()
 
     @contextmanager
-    def _fake_connect(_device):
+    def _fake_connect(_device, **_kwargs):
         def _api_call(_command):
             return [{"version": "7.15", "uptime": "2d3h"}]
         yield _api_call
@@ -279,7 +279,7 @@ def test_test_connection_success(client: TestClient):
     ).json()
 
     @contextmanager
-    def _fake_connect(_device):
+    def _fake_connect(_device, **_kwargs):
         def _api_call(_command):
             return [{"version": "7.15", "uptime": "3d2h"}]
         yield _api_call
@@ -310,7 +310,7 @@ def test_test_connection_failure(client: TestClient):
     ).json()
 
     @contextmanager
-    def _fake_connect(_device):
+    def _fake_connect(_device, **_kwargs):
         raise RouterConnectionError("timeout")
         yield  # pragma: no cover
 

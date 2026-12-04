@@ -68,6 +68,17 @@ class Settings(BaseSettings):
     CELERY_CONCURRENCY: int = 2
     WEB_CONCURRENCY: int = 2
 
+    # ── Conexiones a equipos RouterOS (app/services/router/router_pool.py) ──
+    # Máximo de sesiones API simultáneas por equipo y por proceso.
+    ROUTER_MAX_CONNECTIONS_PER_DEVICE: int = 2
+    # Circuit breaker (estado compartido en Redis entre api/workers): tras N fallos de
+    # conexión seguidos el equipo se da por caído y se deja de intentar con backoff
+    # exponencial (base → tope, en segundos). Un éxito lo cierra al instante.
+    ROUTER_BREAKER_ENABLED: bool = True
+    ROUTER_BREAKER_THRESHOLD: int = 3
+    ROUTER_BREAKER_BASE_BACKOFF_SECONDS: int = 10
+    ROUTER_BREAKER_MAX_BACKOFF_SECONDS: int = 60
+
     # ── Backups manuales (Ajustes de Sistema) ─────────────────
     BACKUP_DIR: str = "./backups"
 

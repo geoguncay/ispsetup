@@ -62,7 +62,7 @@ async def check_router_health(router: Router) -> RouterStatus:
         uptime: str | None = None
         interfaces: list[dict[str, Any]] = []
 
-        with router_pool.connect_to(router) as api:
+        with router_pool.connect_to(router, bypass_breaker=True) as api:
             sys_resource = list(api("/system/resource/print"))
             if sys_resource:
                 resource = sys_resource[0]

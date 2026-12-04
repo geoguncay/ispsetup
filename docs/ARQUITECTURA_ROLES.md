@@ -77,9 +77,10 @@ Cada fase es desplegable por sí sola y no rompe la anterior.
 - Lock por tarea (`redis` `SET NX EX`) en `poll_traffic`, `poll_lb_interfaces` y health checks para evitar solapamiento.
 - Implementación: `app/workers/policy.py` (fuente única de cola/límites/expires), `app/workers/locks.py` (`@single_instance`, aplicado a las 10 tareas periódicas). Colas `poll` y `default` con un worker cada una en el compose; la cola `device` está declarada pero sin worker hasta la Fase 4 (aún no hay tareas).
 
-### Fase 4 — Pool de equipos real (3–4 días)
+### Fase 4 — Pool de equipos real (3–4 días) — ✅ hecha 2026-12-04 (alcance ajustado)
 - Reescribir `router_pool` con concurrencia efectiva por equipo (semáforo de hilos o `asyncio.to_thread`), circuit-breaker (tras N fallos, el equipo se marca *down* y se sondea con backoff) y métricas.
-- Cambiar los endpoints de `routers_api`/`load_balancers_api` que abren conexión directa a encolar en `device` y esperar resultado (o ejecutar en `run_in_threadpool` con timeout corto en las operaciones de lectura). Objetivo: la API no mantiene sockets RouterOS en peticiones largas.
+- Ajuste de alcance: los endpoints de la API son `def` síncronos (ya corren en el threadpool, no bloquean el event loop) y los ~60 usos de RouterOS pasan por `router_pool.connect_to`. Se mejoró ese punto único en vez de encolar las llamadas en `device`: el semáforo con timeout y el breaker acotan los hilos que la API puede gastar en un equipo caído. La cola `device` sigue reservada por si aparecen operaciones largas (aplicar scripts de balanceador).
+- Implementación: `router_pool.py` (semáforo de hilos por equipo `ip:puerto`, `RouterBusyError`), `circuit_breaker.py` (estado en Redis compartido por todos los roles; abre tras 3 fallos, backoff 10→60 s, una sola sonda en semiabierto, fail-open si Redis cae). Pruebas de conexión del usuario y health checks usan `bypass_breaker=True` (son quienes detectan la recuperación).
 - Sharding opcional: el worker `poll` toma un subconjunto de equipos por `hash(router_id) % N` para escalar a miles de routers.
 
 ### Fase 5 — Estado compartido (2–3 días)

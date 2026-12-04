@@ -177,7 +177,7 @@ def test_unsaved_router_connection(
     )
 
     try:
-        with router_pool.connect_to(temp_router) as api_conn:
+        with router_pool.connect_to(temp_router, bypass_breaker=True) as api_conn:
             sys_res = list(api_conn("/system/resource/print"))
             ros_version = sys_res[0].get("version") if sys_res else None
             uptime = sys_res[0].get("uptime") if sys_res else None
@@ -521,7 +521,7 @@ def test_router_connection(router_id: uuid.UUID, db: DBSession, current_user: Ad
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
     try:
-        with router_pool.connect_to(r) as api:
+        with router_pool.connect_to(r, bypass_breaker=True) as api:
             sys_res = list(api("/system/resource/print"))
             ros_version = sys_res[0].get("version") if sys_res else None
             uptime = sys_res[0].get("uptime") if sys_res else None
