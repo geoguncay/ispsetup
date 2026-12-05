@@ -65,6 +65,7 @@ def setup_db(monkeypatch):
     monkeypatch.setattr(db_module, "SessionLocal", TestingSessionLocal)
     monkeypatch.setattr("app.api.auth.sessions_client", make_redis_mock())
     monkeypatch.setattr("app.api.load_balancers_api.redis_client", make_redis_mock())
+    monkeypatch.setattr("app.services.load_balancer.health.redis_client", make_redis_mock())
     monkeypatch.setattr("redis.asyncio.from_url", lambda *args, **kwargs: make_redis_mock())
 
     Base.metadata.create_all(bind=engine_test)

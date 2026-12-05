@@ -48,7 +48,16 @@ FROM base AS production
 
 RUN pip install gunicorn==22.*
 
-COPY . .
+# Sin privilegios de root. Los directorios con estado se crean aquí para que los volúmenes
+# con nombre hereden el dueño correcto la primera vez que se montan.
+RUN groupadd --system --gid 10001 app \
+    && useradd --system --uid 10001 --gid app --home-dir /app --shell /usr/sbin/nologin app \
+    && mkdir -p /app/celerybeat /app/static/uploads /backups
+
+COPY --chown=app:app . .
+RUN chown -R app:app /app/celerybeat /app/static /backups
+
+USER app
 
 EXPOSE 8000
 

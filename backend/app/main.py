@@ -6,16 +6,23 @@ import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from sqlalchemy import text
 
 
 from app.api import auth, routers_api, load_balancers_api, users, company, clients, plans, traffic_api, custom_services, sites_api, invoices, payments, suppliers_api, inventory_api, system_settings_api, audit_logs_api, zerotier_api, reports_api, map_topology_api, dashboard_api
 from app.core.config import settings
+from app.core.logging_config import configure_logging
 from app.core.database import engine
+from app.core.metrics import build_registry
 from app.core.migrations import schema_is_current
+from app.core.redis import redis_client
 
-logging.basicConfig(level=logging.INFO)
+configure_logging("api")
 logger = logging.getLogger(__name__)
 
 
@@ -49,9 +56,10 @@ app = FastAPI(
     title=settings.APP_NAME,
     version="1.0.0",
     description="Gestión centralizada para ISP — routers MikroTik, PPPoE, ZeroTier, Facturación SRI",
-    docs_url="/api/docs",
-    redoc_url="/api/redoc",
-    openapi_url="/api/openapi.json",
+    # La documentación interactiva solo existe fuera de producción.
+    docs_url=None if settings.ENVIRONMENT == "production" else "/api/docs",
+    redoc_url=None if settings.ENVIRONMENT == "production" else "/api/redoc",
+    openapi_url=None if settings.ENVIRONMENT == "production" else "/api/openapi.json",
     lifespan=lifespan,
 )
 
@@ -97,4 +105,39 @@ app.include_router(dashboard_api.router, prefix="/api")
 
 @app.get("/api/health", tags=["health"])
 async def health_check():
+    """Liveness: el proceso responde. No toca BD ni Redis (para no reiniciar contenedores por una caída ajena)."""
     return {"status": "ok", "app": settings.APP_NAME, "env": settings.ENVIRONMENT}
+
+
+@app.get("/api/ready", tags=["health"])
+async def readiness_check():
+    """Readiness: la API puede atender tráfico (BD, Redis y esquema migrado). 503 si algo falla."""
+    checks: dict[str, str] = {}
+
+    def _db() -> str:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        if engine.dialect.name == "postgresql" and not schema_is_current(engine):
+            return "esquema desactualizado: ejecuta `python -m app.run migrate`"
+        return "ok"
+
+    for name, probe in (("database", lambda: run_in_threadpool(_db)), ("redis", redis_client.ping)):
+        try:
+            checks[name] = await probe()
+            if checks[name] is True:
+                checks[name] = "ok"
+        except Exception as exc:
+            checks[name] = f"error: {type(exc).__name__}"
+    ready = all(v == "ok" for v in checks.values())
+    return JSONResponse(
+        status_code=200 if ready else 503, content={"status": "ready" if ready else "not_ready", "checks": checks}
+    )
+
+
+if settings.METRICS_ENABLED:
+    _metrics_registry = build_registry()
+
+    @app.get("/api/metrics", include_in_schema=False)
+    def metrics():
+        """Formato Prometheus. No requiere sesión: bloquéalo hacia fuera en el proxy (nginx)."""
+        return Response(generate_latest(_metrics_registry), media_type=CONTENT_TYPE_LATEST)

@@ -88,6 +88,8 @@ def test_accounting_v6_is_rejected_on_routeros_7(monkeypatch):
 
 
 def test_cleanup_removes_only_identified_resources(monkeypatch):
+    # El test asume el puerto por defecto; el .env local puede definir otro.
+    monkeypatch.setattr("app.services.router.router_configuration.settings.TRAFFIC_FLOW_PORT", 2055)
     api = MagicMock()
     path_entries = {
         "/ip/hotspot/profile": [],

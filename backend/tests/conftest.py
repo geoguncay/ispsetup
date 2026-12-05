@@ -90,6 +90,15 @@ class FakeSyncRedis:
             self.expiry.pop(k, None)
         return removed
 
+    def llen(self, key):
+        return int(self.store.get(f"{key}:__len__", 0))
+
+    def scan_iter(self, match=None, count=None):
+        import fnmatch
+
+        self._purge()
+        return iter([k for k in list(self.store) if match is None or fnmatch.fnmatch(k, match)])
+
     def eval(self, script, numkeys, key, token):
         self._purge()
         if self.store.get(key) == token:

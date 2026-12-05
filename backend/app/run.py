@@ -10,6 +10,7 @@ import os
 import sys
 
 from app.core.config import settings
+from app.core.logging_config import configure_logging
 from app.core.roles import ROLES, missing_settings
 
 logger = logging.getLogger("app.run")
@@ -60,7 +61,6 @@ def run_migrate() -> None:
     from app.core.migrations import upgrade_to_head
     from app.core.seed import run_seed
 
-    logging.basicConfig(level=logging.INFO)
     upgrade_to_head(engine)
     run_seed()
     logger.info("Migración y seed completados.")
@@ -83,6 +83,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("indica un rol o define APP_ROLE")
 
     role = ROLES[args.role]
+    os.environ["APP_ROLE"] = role.name  # lo heredan los procesos exec (celery) y lo lee logging_config
+    configure_logging(role.name)
     missing = missing_settings(role, settings)
     if missing:
         print(f"[{role.name}] faltan variables obligatorias: {', '.join(missing)}", file=sys.stderr)

@@ -2,10 +2,12 @@
 Celery application y tareas programadas (Beat).
 """
 from celery import Celery
+from celery.signals import setup_logging
 from kombu import Queue
 from celery.schedules import crontab
 
 from app.core.config import settings
+from app.core.logging_config import configure_logging
 from app.workers.policy import QUEUE_DEFAULT, QUEUE_DEVICE, QUEUE_POLL, TASK_POLICY
 
 celery_app = Celery(
@@ -22,6 +24,12 @@ celery_app = Celery(
         "app.workers.backup",
     ],
 )
+
+@setup_logging.connect
+def _configure_worker_logging(**_kwargs):
+    # Evita que Celery reemplace el formato común (JSON con role/task_id) de logging_config.
+    configure_logging()
+
 
 celery_app.conf.update(
     task_serializer="json",

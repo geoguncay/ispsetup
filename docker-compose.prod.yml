@@ -1,0 +1,170 @@
+# Producción: mismas imágenes y roles que el compose de desarrollo, pero
+#   - target `production` (sin --reload, sin bind-mounts, usuario no root)
+#   - solo `web` (80) y el colector NetFlow (UDP) publican puertos; Postgres, Redis y
+#     la API quedan dentro de la red
+#   - sin Adminer, sin Vite
+#
+#   docker compose -f docker-compose.prod.yml up -d --build
+#
+# Requiere .env con ENVIRONMENT=production y todos los secretos (ver .env.example).
+# Para TLS, termina HTTPS delante de `web` (balanceador o certbot) o añade el bloque
+# `listen 443 ssl` en nginx/nginx.conf.
+
+x-backend: &backend
+  build:
+    context: ./backend
+    dockerfile: Dockerfile
+    target: production
+  restart: unless-stopped
+  env_file: .env
+  environment: &backend_env
+    ENVIRONMENT: production
+  networks:
+    - isp_net
+
+x-role-deps: &role_deps
+  postgres:
+    condition: service_healthy
+  redis:
+    condition: service_healthy
+  migrate:
+    condition: service_completed_successfully
+
+x-worker-health: &worker_health
+  test: ['CMD-SHELL', 'celery -A app.workers.celery_app inspect ping -d celery@$$HOSTNAME -t 5']
+  interval: 30s
+  timeout: 10s
+  retries: 3
+  start_period: 30s
+
+services:
+  migrate:
+    <<: *backend
+    restart: "no"
+    command: python -m app.run migrate
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    command: python -m app.run api
+    volumes:
+      - uploads:/app/static/uploads
+    healthcheck:
+      test: ['CMD', 'python', '-c', "import urllib.request as u; u.urlopen('http://localhost:8000/api/ready', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on: *role_deps
+
+  worker-poll:
+    <<: *backend
+    command: python -m app.run worker
+    environment:
+      <<: *backend_env
+      CELERY_QUEUES: poll
+      CELERY_CONCURRENCY: "4"
+    healthcheck: *worker_health
+    depends_on: *role_deps
+
+  worker-default:
+    <<: *backend
+    command: python -m app.run worker
+    environment:
+      <<: *backend_env
+      CELERY_QUEUES: default
+      CELERY_CONCURRENCY: "2"
+      BACKUP_DIR: /backups
+    volumes:
+      - backups:/backups
+    healthcheck: *worker_health
+    depends_on: *role_deps
+
+  # Planificador: una sola instancia (no escalar).
+  beat:
+    <<: *backend
+    command: python -m app.run beat
+    volumes:
+      - beat_data:/app/celerybeat
+    healthcheck:
+      test: ['CMD-SHELL', 'test -n "$$(find /app/celerybeat -name celerybeat-schedule* -mmin -5)"']
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    depends_on: *role_deps
+
+  collector:
+    <<: *backend
+    command: python -m app.run collector
+    ports:
+      - '${TRAFFIC_FLOW_PORT:-2055}:${TRAFFIC_FLOW_PORT:-2055}/udp'
+    healthcheck:
+      test: ['CMD', 'python', '-c', "import os,sys,time; sys.exit(0 if time.time()-os.path.getmtime('/tmp/collector.heartbeat')<30 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    depends_on: *role_deps
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - isp_net
+
+  # noeviction: Redis es broker de Celery y guarda sesiones; nunca debe descartar claves.
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory-policy noeviction
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - isp_net
+
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      target: production
+    restart: unless-stopped
+    ports:
+      - '80:80'
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - isp_net
+
+networks:
+  isp_net:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_data:
+  beat_data:
+  uploads:
+  backups:

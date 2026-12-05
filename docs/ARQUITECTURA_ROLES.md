@@ -88,10 +88,12 @@ Cada fase es desplegable por sí sola y no rompe la anterior.
 - Backups: el volcado corre en `worker-default` (`app/services/backup.py` + tarea `app.workers.backup.run_backup`); la API encola y espera el resultado, así el botón sigue siendo síncrono. Se descubrió que el backup manual **no funcionaba en el contenedor** (faltaba `pg_dump`); la imagen ahora incluye `postgresql-client-16` (mismo mayor que el servidor). Carpeta `./backups` montada en el worker. Destino externo (S3/rsync) sigue pendiente.
 - Redis: separar DBs (`/0` broker, `/1` caché+pub/sub, `/2` sesiones) o instancias; documentar `maxmemory-policy` adecuada para cada una (broker no debe evictar).
 
-### Fase 6 — Observabilidad y producción (3–4 días)
-- Logs JSON con campo `role` y `task_id`; endpoints `/health` (liveness) y `/ready` (BD+Redis) en `api`; healthcheck de Celery (`celery inspect ping`) y del colector.
-- Métricas Prometheus (duración de sondeo por router, cola pendiente, fallos de conexión).
-- Stage `production` real para cada rol (sin `--reload`, usuario no root, sin bind-mount), compose/k8s de producción, nginx con WS y TLS.
+### Fase 6 — Observabilidad y producción — ✅ hecha 2026-12-05 (métricas por router y TLS quedan como extensión)
+- Logs JSON (`app/core/logging_config.py`) con `role`, `task_id` y `task_name`; JSON por defecto en producción (`LOG_FORMAT`, `LOG_LEVEL`). Lo configuran `app.run`, la API, Celery (`setup_logging`) y el colector.
+- API: `/api/health` (liveness), `/api/ready` (BD + esquema al día + Redis; 503 si falla) y `/api/metrics` (Prometheus: longitud de colas, circuitos de routers abiertos, Redis arriba). nginx oculta `/api/metrics` hacia fuera; `/api/docs`, `/redoc` y `openapi.json` se desactivan con `ENVIRONMENT=production`.
+- Salud: workers con `celery inspect ping`; el colector toca `HEARTBEAT_FILE` en cada vaciado y su healthcheck vigila ese archivo.
+- Imagen `production`: usuario no root (uid 10001), directorios con estado creados con el dueño correcto, `.dockerignore`. `docker-compose.prod.yml`: un servicio por rol, solo `web:80` y el UDP del colector publicados, volúmenes con nombre. `nginx/nginx.conf`: WebSocket, timeout largo para el respaldo, cabeceras de seguridad.
+- Pendiente: métricas de duración de sondeo por router, TLS en nginx, lock de dependencias.
 
 ## 5. Riesgos y decisiones abiertas
 

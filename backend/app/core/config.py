@@ -69,6 +69,12 @@ class Settings(BaseSettings):
     TWILIO_AUTH_TOKEN: str | None = None
     TWILIO_FROM_PHONE: str | None = None
 
+    # ── Observabilidad ────────────────────────────────────────
+    LOG_LEVEL: str = "INFO"
+    LOG_FORMAT: Literal["json", "text"] | None = None   # None: json en producción, text en desarrollo
+    METRICS_ENABLED: bool = True                         # GET /api/metrics (bloquear desde fuera en nginx)
+    HEARTBEAT_FILE: str = "/tmp/collector.heartbeat"     # lo toca el colector NetFlow; lo lee su healthcheck
+
     # ── Arranque por roles ────────────────────────────────────
     # Colas que consume el rol worker (separadas por coma). Ver Fase 3 del plan.
     CELERY_QUEUES: str = "default,poll"  # default | poll | device (ver app/workers/policy.py)

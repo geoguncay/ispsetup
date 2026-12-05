@@ -41,7 +41,7 @@ services:
     ports:
       - '8000:8000'
     healthcheck:
-      test: ['CMD', 'python', '-c', "import urllib.request as u; u.urlopen('http://localhost:8000/api/health', timeout=3)"]
+      test: ['CMD', 'python', '-c', "import urllib.request as u; u.urlopen('http://localhost:8000/api/ready', timeout=3)"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -106,6 +106,13 @@ services:
     command: python -m app.run collector
     ports:
       - '${TRAFFIC_FLOW_PORT:-2055}:${TRAFFIC_FLOW_PORT:-2055}/udp'
+    # El colector toca /tmp/collector.heartbeat en cada vaciado (cada 5 s), haya o no tráfico UDP.
+    healthcheck:
+      test: ['CMD', 'python', '-c', "import os,sys,time; sys.exit(0 if time.time()-os.path.getmtime('/tmp/collector.heartbeat')<30 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     depends_on: *role_deps
 
   # ─────────────────────────────────────────────
