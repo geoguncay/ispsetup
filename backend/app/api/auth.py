@@ -1,13 +1,16 @@
 """
 Endpoints de autenticación: login, refresh, logout y setup inicial.
 
-Dos formas de crear el admin:
-  1. Seed automático al iniciar la API en modo development (app/core/seed.py)
-  2. POST /api/auth/setup — funciona en cualquier entorno; requiere ADMIN_SEED_KEY
+Formas de crear el admin:
+  1. Sign-up del primer arranque: GET /auth/setup-status + POST /auth/first-run
+     (públicos, solo mientras no exista ningún usuario)
+  2. Seed por .env (app/core/seed.py), solo si ADMIN_SEED_PASSWORD está definida
+  3. POST /api/auth/setup — automatización; requiere ADMIN_SEED_KEY
 """
 from fastapi import APIRouter, HTTPException, Request, status
 from jose import JWTError
 from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy import func, text
 from sqlalchemy.exc import IntegrityError
 
 from app.core.config import settings
@@ -20,6 +23,7 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
+from app.models.company import Company
 from app.models.user import User
 from app.schemas.user import LoginRequest, RefreshRequest, TokenResponse, UserRead
 from app.services.audit_service import AuditAction, audit_detail, log_event
@@ -43,6 +47,17 @@ class SetupRequest(BaseModel):
         default=None,
         description="Si se omite, usa ADMIN_SEED_NAME del .env",
     )
+
+
+class FirstRunRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=128)
+    company_name: str | None = Field(default=None, max_length=120)
+
+
+class SetupStatus(BaseModel):
+    needs_setup: bool
 
 
 class SetupResponse(BaseModel):
@@ -166,6 +181,65 @@ async def logout(current_user: CurrentUser, db: DBSession) -> None:
 async def me(current_user: CurrentUser) -> User:
     """Devuelve el perfil del usuario autenticado."""
     return current_user
+
+
+@router.get("/setup-status", response_model=SetupStatus)
+def setup_status(db: DBSession) -> SetupStatus:
+    """Público: indica si el sistema aún no tiene usuarios (primer arranque)."""
+    return SetupStatus(needs_setup=(db.query(func.count(User.id)).scalar() or 0) == 0)
+
+
+@router.post("/first-run", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+async def first_run(payload: FirstRunRequest, db: DBSession, request: Request) -> TokenResponse:
+    """
+    Sign-up del primer arranque: crea el administrador inicial y abre sesión.
+    Público, pero responde 409 en cuanto exista cualquier usuario.
+    """
+    already = HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="El sistema ya fue configurado. Inicia sesión.",
+    )
+    # Serializa peticiones simultáneas para que no se creen dos administradores.
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(727001)"))
+    if (db.query(func.count(User.id)).scalar() or 0) > 0:
+        db.rollback()
+        raise already
+
+    admin = User(
+        name=payload.name.strip(),
+        email=payload.email,
+        hashed_password=hash_password(payload.password),
+        role="admin",
+        active=True,
+    )
+    db.add(admin)
+    if payload.company_name and payload.company_name.strip():
+        company = db.query(Company).first()
+        if company:
+            company.name = payload.company_name.strip()
+        else:
+            db.add(Company(name=payload.company_name.strip(), ruc="", address="", phone="", website=""))
+    try:
+        db.commit()
+        db.refresh(admin)
+    except IntegrityError:
+        db.rollback()
+        raise already
+
+    user_id = str(admin.id)
+    access_token = create_access_token({"sub": user_id, "role": admin.role})
+    refresh_token = create_refresh_token(user_id)
+    await sessions_client.setex(f"{REFRESH_TOKEN_PREFIX}{user_id}", REFRESH_TOKEN_TTL, refresh_token)
+
+    log_event(
+        db, AuditAction.USER_CREATE,
+        entity_type="User", entity_id=admin.id, entity_name=admin.name,
+        user_id=admin.id, user_name=admin.name,
+        detail=audit_detail("Administrador inicial creado (primer arranque)", email=admin.email, role=admin.role),
+        ip_address=request.client.host if request.client else None,
+    )
+    return TokenResponse(access_token=access_token, refresh_token=refresh_token)
 
 
 @router.post(

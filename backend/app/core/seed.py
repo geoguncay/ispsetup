@@ -1,6 +1,7 @@
 """
 Script de seed: crea el usuario administrador inicial si no existe.
-Se ejecuta al inicio de la aplicación en modo development.
+Solo actúa si ADMIN_SEED_PASSWORD está definida; si no, el admin se crea desde
+el sign-up del primer arranque. Nunca sobrescribe contraseñas existentes.
 """
 import logging
 
@@ -20,13 +21,7 @@ def seed_admin(db: Session) -> None:
         return
     exists = db.query(User).filter(User.email == settings.ADMIN_SEED_EMAIL).first()
     if exists:
-        from app.core.security import verify_password
-        if not verify_password(settings.ADMIN_SEED_PASSWORD, exists.hashed_password):
-            exists.hashed_password = hash_password(settings.ADMIN_SEED_PASSWORD)
-            db.commit()
-            logger.info(f"🔑 Contraseña del administrador actualizada según .env")
-        else:
-            logger.info(f"Usuario admin ya existe: {settings.ADMIN_SEED_EMAIL}")
+        logger.info(f"Usuario admin ya existe: {settings.ADMIN_SEED_EMAIL}")
         return
 
     admin = User(
