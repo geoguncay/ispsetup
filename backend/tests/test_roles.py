@@ -38,8 +38,9 @@ def test_api_does_not_need_seed_password_since_it_no_longer_migrates():
     assert missing_settings(ROLES["api"], s) == []
 
 
-def test_migrate_requires_seed_password():
-    assert missing_settings(ROLES["migrate"], _settings()) == ["ADMIN_SEED_PASSWORD"]
+def test_migrate_does_not_require_seed_password():
+    # Sin contraseña de seed, el admin se crea desde el sign-up del primer arranque.
+    assert missing_settings(ROLES["migrate"], _settings()) == []
 
 
 def test_main_fails_fast_when_role_config_is_missing(monkeypatch, capsys):

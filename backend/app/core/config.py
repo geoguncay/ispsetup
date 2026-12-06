@@ -59,7 +59,7 @@ class Settings(BaseSettings):
 
     # ── Usuario admin inicial (seed) ──────────────────────────
     ADMIN_SEED_EMAIL: str = "admin@email.com"
-    ADMIN_SEED_PASSWORD: str | None = None  # sin valor por defecto; la exigen los roles api (dev) y migrate
+    ADMIN_SEED_PASSWORD: str | None = None  # sin valor por defecto; opcional (si falta, el admin se crea en /setup)
     ADMIN_SEED_NAME: str = "Geo"
     # Clave secreta para el endpoint POST /auth/setup (requerida en producción)
     ADMIN_SEED_KEY: str | None = None

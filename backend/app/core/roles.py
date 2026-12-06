@@ -35,8 +35,7 @@ ROLES: dict[str, Role] = {
     "collector": Role("collector", "Colector NetFlow v9 (UDP)", required=("REDIS_URL",)),
     "migrate": Role(
         "migrate",
-        "Job de una sola vez: migra el esquema y siembra el administrador",
-        required=("ADMIN_SEED_PASSWORD",),
+        "Job de una sola vez: migra el esquema (y siembra el admin si ADMIN_SEED_PASSWORD está definida)",
     ),
 }
 
