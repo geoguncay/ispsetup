@@ -16,6 +16,7 @@ from app.core.deps import get_db, AdminOrTechnician, DBSession
 from app.core.security import decode_token
 from app.core.redis import redis_client
 from app.models.client import Client
+from app.models.router_poll_tick import RouterPollTick
 from app.models.traffic_sample import TrafficSample
 from app.models.system_settings import SystemSettings
 from app.models.user import User
@@ -34,27 +35,19 @@ router = APIRouter(prefix="/traffic", tags=["traffic"])
 TRAFFIC_GAP_THRESHOLD = timedelta(seconds=15)
 
 
-def _find_client_traffic_gaps(
+def _find_gaps(
     db: Session,
-    client_id: uuid.UUID,
+    ts_col,
+    filters: tuple,
     start_time: datetime,
-    end_time: datetime,
-    now: datetime,
+    observed_end: datetime,
 ) -> list[TrafficGap]:
-    """Encuentra intervalos sin muestras sin confundirlos con tráfico igual a cero."""
-    observed_end = min(end_time, now)
+    """Intervalos de más de TRAFFIC_GAP_THRESHOLD sin filas con `filters`, ordenadas por `ts_col`."""
     if observed_end <= start_time:
         return []
 
-    base_filter = (
-        TrafficSample.client_id == client_id,
-        TrafficSample.timestamp >= start_time,
-        TrafficSample.timestamp < observed_end,
-    )
-    first_sample, last_sample = db.query(
-        func.min(TrafficSample.timestamp),
-        func.max(TrafficSample.timestamp),
-    ).filter(*base_filter).one()
+    base_filter = (*filters, ts_col >= start_time, ts_col < observed_end)
+    first_sample, last_sample = db.query(func.min(ts_col), func.max(ts_col)).filter(*base_filter).one()
 
     if first_sample is None:
         return [TrafficGap(start=start_time, end=observed_end)]
@@ -69,14 +62,7 @@ def _find_client_traffic_gaps(
         gaps.append(TrafficGap(start=start_time, end=first_sample))
 
     if db.bind.dialect.name == "sqlite":
-        timestamps = [
-            row[0] for row in (
-                db.query(TrafficSample.timestamp)
-                .filter(*base_filter)
-                .order_by(TrafficSample.timestamp)
-                .all()
-            )
-        ]
+        timestamps = [row[0] for row in db.query(ts_col).filter(*base_filter).order_by(ts_col).all()]
         for previous, current in zip(timestamps, timestamps[1:]):
             previous = previous if previous.tzinfo else previous.replace(tzinfo=timezone.utc)
             current = current if current.tzinfo else current.replace(tzinfo=timezone.utc)
@@ -85,35 +71,79 @@ def _find_client_traffic_gaps(
     else:
         ordered_samples = (
             db.query(
-                TrafficSample.timestamp.label("current_timestamp"),
-                func.lag(TrafficSample.timestamp)
-                .over(order_by=TrafficSample.timestamp)
-                .label("previous_timestamp"),
+                ts_col.label("current_timestamp"),
+                func.lag(ts_col).over(order_by=ts_col).label("previous_timestamp"),
             )
             .filter(*base_filter)
             .subquery()
         )
         internal_gaps = (
-            db.query(
-                ordered_samples.c.previous_timestamp,
-                ordered_samples.c.current_timestamp,
-            )
+            db.query(ordered_samples.c.previous_timestamp, ordered_samples.c.current_timestamp)
             .filter(
                 ordered_samples.c.previous_timestamp.is_not(None),
-                ordered_samples.c.current_timestamp
-                - ordered_samples.c.previous_timestamp
-                > TRAFFIC_GAP_THRESHOLD,
+                ordered_samples.c.current_timestamp - ordered_samples.c.previous_timestamp > TRAFFIC_GAP_THRESHOLD,
             )
             .all()
         )
-        gaps.extend(
-            TrafficGap(start=previous, end=current)
-            for previous, current in internal_gaps
-        )
+        gaps.extend(TrafficGap(start=previous, end=current) for previous, current in internal_gaps)
 
     if observed_end - last_sample > TRAFFIC_GAP_THRESHOLD:
         gaps.append(TrafficGap(start=last_sample, end=observed_end))
 
+    return gaps
+
+
+def _aware(dt: datetime | None) -> datetime | None:
+    return dt if dt is None or dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _find_client_traffic_gaps(
+    db: Session,
+    client_id: uuid.UUID,
+    start_time: datetime,
+    end_time: datetime,
+    now: datetime,
+) -> list[TrafficGap]:
+    """
+    Encuentra intervalos sin datos sin confundirlos con tráfico igual a cero.
+
+    Desde que existe el latido (`router_poll_ticks`), hay cobertura cuando el router del
+    cliente tuvo un tick `ok` (y, en modo NetFlow, `flow_ok` no es falso); un cliente sin
+    filas con cobertura simplemente no tuvo tráfico. Antes del primer latido del router solo
+    se sabe por las filas del propio cliente, que se guardaban en cada tick.
+    """
+    observed_end = min(end_time, now)
+    if observed_end <= start_time:
+        return []
+
+    client_filters = (TrafficSample.client_id == client_id,)
+    client_row = db.query(Client.router_id, Client.created_at).filter(Client.id == client_id).one_or_none()
+    heartbeat_start = None
+    if client_row is not None:
+        heartbeat_start = _aware(
+            db.query(func.min(RouterPollTick.timestamp))
+            .filter(RouterPollTick.router_id == client_row.router_id)
+            .scalar()
+        )
+
+    if heartbeat_start is None or heartbeat_start >= observed_end:
+        return _find_gaps(db, TrafficSample.timestamp, client_filters, start_time, observed_end)
+
+    gaps: list[TrafficGap] = []
+    if start_time < heartbeat_start:
+        gaps.extend(_find_gaps(db, TrafficSample.timestamp, client_filters, start_time, heartbeat_start))
+
+    # No hay hueco antes de que el cliente existiera.
+    tick_start = max(start_time, heartbeat_start)
+    created_at = _aware(client_row.created_at)
+    if created_at is not None:
+        tick_start = max(tick_start, created_at)
+    covered = (
+        RouterPollTick.router_id == client_row.router_id,
+        RouterPollTick.ok.is_(True),
+        RouterPollTick.flow_ok.is_not(False),
+    )
+    gaps.extend(_find_gaps(db, RouterPollTick.timestamp, covered, tick_start, observed_end))
     return gaps
 
 

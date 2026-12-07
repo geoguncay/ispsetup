@@ -575,3 +575,170 @@ def test_get_router_traffic_history_api(client: TestClient):
     assert data[0]["rx_rate"] == 800000.0
     # El segundo timestamp agregado debe ser c1 (600k) + c2 (400k) = 1M rx_rate
     assert data[1]["rx_rate"] == 1000000.0
+
+
+# ── Latido del sondeo (router_poll_ticks) ───────────────────────────────────
+
+def _flow_router(db, name="Router HB", ip="10.0.0.9"):
+    gw = Router(
+        name=name, ip=ip, api_port=8728, api_username="admin",
+        password_enc="enc_pass", active=True, traffic_accounting="traffic_flow",
+    )
+    db.add(gw)
+    db.flush()
+    return gw
+
+
+def _quiet_api_mock():
+    api_mock = MagicMock()
+    api_mock.side_effect = lambda cmd, *a, **k: (
+        [{"name": "ether1", "running": "true", "disabled": "false", "rx-byte": 1, "tx-byte": 2}]
+        if cmd == "/interface/print" else []
+    )
+    api_mock.path.side_effect = lambda path: []
+    return api_mock
+
+
+@patch("app.workers.traffic.new_cache_client")
+@patch("app.workers.traffic.router_pool.connect_to")
+def test_poll_traffic_guarda_latido_ok_y_flow_ok(mock_connect_to, mock_cache):
+    from app.models.router_poll_tick import RouterPollTick
+
+    mock_connect_to.return_value.__enter__.return_value = _quiet_api_mock()
+    redis_mock = make_redis_mock()
+    redis_mock.exists = AsyncMock(return_value=0)  # el colector NO ha visto este router
+    mock_cache.return_value = redis_mock
+
+    db = TestingSessionLocal()
+    gw = _flow_router(db)
+    router_id = gw.id
+    db.commit()
+    db.close()
+
+    poll_traffic()
+
+    db = TestingSessionLocal()
+    tick = db.query(RouterPollTick).filter(RouterPollTick.router_id == router_id).one()
+    assert tick.ok is True
+    assert tick.flow_ok is False
+    assert tick.error is None
+    assert tick.duration_ms is not None
+    db.close()
+
+
+@patch("app.workers.traffic.new_cache_client")
+@patch("app.workers.traffic.router_pool.connect_to")
+def test_poll_traffic_guarda_latido_aunque_falle_la_conexion(mock_connect_to, mock_cache):
+    from app.models.router_poll_tick import RouterPollTick
+
+    mock_connect_to.side_effect = ConnectionError("sin ruta")
+    redis_mock = make_redis_mock()
+    redis_mock.exists = AsyncMock(return_value=1)
+    mock_cache.return_value = redis_mock
+
+    db = TestingSessionLocal()
+    gw = _flow_router(db, name="Router caido", ip="10.0.0.10")
+    router_id = gw.id
+    db.commit()
+    db.close()
+
+    poll_traffic()
+
+    db = TestingSessionLocal()
+    tick = db.query(RouterPollTick).filter(RouterPollTick.router_id == router_id).one()
+    assert tick.ok is False
+    assert tick.error == "connect"
+    assert tick.flow_ok is True
+    assert db.query(TrafficSample).filter(TrafficSample.router_id == router_id).count() == 0
+    db.close()
+
+
+def _seed_ticks(db, router_id, start, seconds, *, ok=True, flow_ok=None, step=5):
+    from app.models.router_poll_tick import RouterPollTick
+    for offset in range(0, seconds, step):
+        db.add(RouterPollTick(
+            timestamp=start + timedelta(seconds=offset), router_id=router_id,
+            ok=ok, flow_ok=flow_ok, duration_ms=10, error=None if ok else "connect",
+        ))
+
+
+def _make_client(db, router_id, cedula="1724024899"):
+    c = Client(
+        full_name="Cliente HB", cedula=cedula, phone="0999999990", address="Quito",
+        router_id=router_id, access_method="static", active=True,
+        created_at=datetime.now(timezone.utc) - timedelta(days=30),
+    )
+    db.add(c)
+    db.flush()
+    return c
+
+
+def test_huecos_cliente_inactivo_con_latido_no_es_hueco():
+    from app.api.traffic_api import _find_client_traffic_gaps
+
+    db = TestingSessionLocal()
+    router = db.query(Router).first()
+    c = _make_client(db, router.id)
+    start = datetime.now(timezone.utc) - timedelta(minutes=10)
+    _seed_ticks(db, router.id, start, 600)  # 10 min de ticks ok, sin ninguna fila del cliente
+    db.commit()
+    end = start + timedelta(seconds=600)
+    gaps = _find_client_traffic_gaps(db, c.id, start, end, end + timedelta(seconds=5))
+    assert gaps == []
+    db.close()
+
+
+def test_huecos_corte_del_router_es_hueco_aunque_el_cliente_no_tenga_filas():
+    from app.api.traffic_api import _find_client_traffic_gaps
+
+    db = TestingSessionLocal()
+    router = db.query(Router).first()
+    c = _make_client(db, router.id)
+    start = datetime.now(timezone.utc) - timedelta(minutes=10)
+    _seed_ticks(db, router.id, start, 200)                                   # 0–200 s ok
+    _seed_ticks(db, router.id, start + timedelta(seconds=200), 100, ok=False)  # 200–300 s caído
+    _seed_ticks(db, router.id, start + timedelta(seconds=300), 300)          # 300–600 s ok
+    db.commit()
+    end = start + timedelta(seconds=600)
+    gaps = _find_client_traffic_gaps(db, c.id, start, end, end + timedelta(seconds=5))
+    assert len(gaps) == 1
+    g = gaps[0]
+    assert abs((g.start - (start + timedelta(seconds=195))).total_seconds()) < 1
+    assert abs((g.end - (start + timedelta(seconds=300))).total_seconds()) < 1
+    db.close()
+
+
+def test_huecos_netflow_caido_cuenta_como_hueco():
+    from app.api.traffic_api import _find_client_traffic_gaps
+
+    db = TestingSessionLocal()
+    router = db.query(Router).first()
+    c = _make_client(db, router.id)
+    start = datetime.now(timezone.utc) - timedelta(minutes=5)
+    _seed_ticks(db, router.id, start, 100, flow_ok=True)
+    _seed_ticks(db, router.id, start + timedelta(seconds=100), 100, flow_ok=False)  # API ok, NetFlow mudo
+    _seed_ticks(db, router.id, start + timedelta(seconds=200), 100, flow_ok=True)
+    db.commit()
+    end = start + timedelta(seconds=300)
+    gaps = _find_client_traffic_gaps(db, c.id, start, end, end + timedelta(seconds=5))
+    assert len(gaps) == 1
+    db.close()
+
+
+def test_huecos_sin_latido_usa_las_filas_del_cliente():
+    from app.api.traffic_api import _find_client_traffic_gaps
+
+    db = TestingSessionLocal()
+    router = db.query(Router).first()
+    c = _make_client(db, router.id)  # el router no tiene ningún tick: comportamiento anterior
+    start = datetime.now(timezone.utc) - timedelta(minutes=2)
+    for offset in (0, 5, 10, 60, 65):  # salto de 50 s entre 10 y 60
+        db.add(TrafficSample(
+            router_id=router.id, client_id=c.id, rx_bytes=1, tx_bytes=1, rx_delta_bytes=0,
+            tx_delta_bytes=0, rx_rate=0, tx_rate=0, timestamp=start + timedelta(seconds=offset),
+        ))
+    db.commit()
+    end = start + timedelta(seconds=70)
+    gaps = _find_client_traffic_gaps(db, c.id, start, end, end + timedelta(seconds=5))
+    assert len(gaps) == 1
+    db.close()

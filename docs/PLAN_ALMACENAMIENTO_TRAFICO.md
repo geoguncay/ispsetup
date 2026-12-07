@@ -81,7 +81,12 @@ Métricas Prometheus (la Fase 6 de la arquitectura por roles ya está integrada)
 
 ## 4. Diseño del latido (heartbeat) de sondeo
 
-Estado: **diseño aprobado para implementar tras la Fase 0; sin código.** Es requisito de dos cosas del plan: dejar de guardar filas con delta 0 (Fase 2) y detectar huecos con rollups (Fase 3).
+Estado (2026-12-07): **implementado** (tabla `router_poll_ticks`, migración `0003_router_poll_ticks`, `PollResult` en `sync_poll_router`, latido en `poll_traffic`, marca de NetFlow en el colector, huecos de cliente desde los ticks). Probado en PostgreSQL 15: migración sobre base existente, repetida y desde cero, y la consulta de huecos con `lag()`. Es requisito de dos cosas del plan: dejar de guardar filas con delta 0 (Fase 2) y detectar huecos con rollups (Fase 3).
+
+**Desviaciones respecto al diseño inicial:**
+- `flow_ok` se marca con **cualquier datagrama NetFlow** del router (clave `netflow:seen:{router_id}`, TTL 30 s), no solo con flujos de clientes mapeados: un router sano pero en silencio no genera falsos huecos.
+- Los huecos se leen de forma **híbrida**: antes del primer tick del router se sigue usando las filas del propio cliente (no hay latido histórico); desde ahí, los ticks. El inicio se recorta al `created_at` del cliente.
+- **Aún no hecho:** rellenar con 0 en las gráficas de tasa en crudo, y dejar de guardar deltas 0 (sección 4.5). Un fallo solo en interfaces no marca `ok = false` (solo guarda `error = interfaces`).
 
 ### 4.1 Problema (verificado en el código)
 - Hoy un hueco se define por **ausencia de filas del cliente**: `_find_client_traffic_gaps` (`api/traffic_api.py`) marca hueco todo intervalo de más de 15 s sin muestras de ese cliente. Funciona solo porque `poll_traffic` guarda una fila por cliente en cada tick aunque el delta sea 0.

@@ -3,6 +3,8 @@ Tarea Celery: colector de tráfico y monitoreo periódico en tiempo real.
 """
 import asyncio
 import logging
+import time
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
 import uuid
@@ -13,11 +15,13 @@ from app.core import database
 from app.models.router import Router
 from app.models.static_ip import StaticIP
 from app.models.client import Client
+from app.models.router_poll_tick import RouterPollTick
 from app.models.traffic_sample import TrafficSample
 from app.core.redis import new_cache_client
 from app.workers.celery_app import celery_app
 from app.workers.locks import single_instance
 from app.services.bulk_insert import bulk_insert
+from app.services.netflow.keys import NETFLOW_SEEN_KEY
 from app.services.partitions import ensure_partition_exists, ensure_partitions_ahead  # noqa: F401  (re-export)
 from app.services.router.router_pool import router_pool
 
@@ -26,13 +30,27 @@ logger = logging.getLogger(__name__)
 POLL_TRAFFIC_GATEWAY_TIMEOUT_SECONDS = 4.5
 
 
-def sync_poll_router(router: Router, static_ips_map: dict, now: datetime) -> tuple[list[dict], list[dict]]:
+@dataclass
+class PollResult:
+    """Resultado del sondeo de un router: muestras más el estado para el latido."""
+    client_samples: list[dict] = field(default_factory=list)
+    interface_samples: list[dict] = field(default_factory=list)
+    # El router respondió y, en modo colas, se leyeron las colas de los clientes.
+    # Un fallo solo en interfaces no invalida la cobertura de clientes.
+    ok: bool = False
+    error: str | None = None
+    duration_ms: int | None = None
+
+
+def sync_poll_router(router: Router, static_ips_map: dict, now: datetime) -> PollResult:
     """
     Consulta síncrona a un router MikroTik para obtener Simple Queues e Interfaces.
     Diseñado para ejecutarse concurridamente en un hilo separado.
     """
-    client_samples = []
-    interface_samples = []
+    started = time.monotonic()
+    result = PollResult()
+    client_samples = result.client_samples
+    interface_samples = result.interface_samples
 
     try:
         with router_pool.connect_to(router) as api:
@@ -83,6 +101,7 @@ def sync_poll_router(router: Router, static_ips_map: dict, now: datetime) -> tup
                             "timestamp": now,
                         })
                 except Exception as eq:
+                    result.error = "queues"
                     logger.error(f"Error al consultar colas en {router.name}: {eq}")
 
             # 2. Obtener Interfaces (Consumo Global)
@@ -106,13 +125,21 @@ def sync_poll_router(router: Router, static_ips_map: dict, now: datetime) -> tup
                         "timestamp": now,
                     })
             except Exception as ei:
+                result.error = result.error or "interfaces"
                 logger.error(f"Error al consultar interfaces en {router.name}: {ei}")
+
+            # Cobertura de clientes: solo las colas importan (en modo traffic_flow no se leen).
+            result.ok = result.error != "queues"
 
     except Exception as e:
         logger.error(f"Fallo de conexión al colectar tráfico en router {router.name}: {e}")
-        return [], []
+        result.ok = False
+        result.error = "connect"
+        result.client_samples, result.interface_samples = [], []
+    finally:
+        result.duration_ms = int((time.monotonic() - started) * 1000)
 
-    return client_samples, interface_samples
+    return result
 
 
 async def calculate_interface_rates(router_id: uuid.UUID, interface_samples: list[dict], now: datetime, redis_conn) -> list[dict]:
@@ -219,6 +246,28 @@ async def calculate_client_deltas(
     return client_samples
 
 
+async def build_tick(router: Router, now: datetime, redis_conn, *, ok: bool, error: str | None,
+                     duration_ms: int | None) -> dict:
+    """
+    Fila del latido de un router. `flow_ok` solo aplica en modo traffic_flow: lo marca el
+    colector NetFlow en Redis (`netflow:seen:{router_id}`); si Redis falla queda en NULL.
+    """
+    flow_ok = None
+    if router.traffic_accounting == "traffic_flow":
+        try:
+            flow_ok = bool(await redis_conn.exists(NETFLOW_SEEN_KEY.format(router_id=router.id)))
+        except Exception as exc:
+            logger.warning("No se pudo leer el estado NetFlow de %s en Redis: %s", router.name, exc)
+    return {
+        "timestamp": now,
+        "router_id": router.id,
+        "ok": ok,
+        "flow_ok": flow_ok,
+        "duration_ms": duration_ms,
+        "error": error,
+    }
+
+
 @celery_app.task(name="app.workers.traffic.poll_traffic")
 @single_instance("app.workers.traffic.poll_traffic")
 def poll_traffic():
@@ -275,20 +324,29 @@ def poll_traffic():
                 results = await asyncio.gather(*tasks, return_exceptions=True)
                 
                 db_records = []
+                tick_records = []
                 published_clients = 0
                 published_interfaces = 0
                 
                 for r, result in zip(routers, results):
                     if isinstance(result, Exception):
-                        if isinstance(result, asyncio.TimeoutError):
+                        timed_out = isinstance(result, asyncio.TimeoutError)
+                        if timed_out:
                             logger.warning(
                                 f"Timeout colectando tráfico en router {r.name} tras {POLL_TRAFFIC_GATEWAY_TIMEOUT_SECONDS}s"
                             )
                         else:
                             logger.error(f"Error colectando tráfico en router {r.name}: {result}")
+                        tick_records.append(await build_tick(
+                            r, now, local_redis, ok=False, error="timeout" if timed_out else "exception",
+                            duration_ms=int(POLL_TRAFFIC_GATEWAY_TIMEOUT_SECONDS * 1000) if timed_out else None,
+                        ))
                         continue
 
-                    client_samples, interface_samples = result
+                    tick_records.append(await build_tick(
+                        r, now, local_redis, ok=result.ok, error=result.error, duration_ms=result.duration_ms,
+                    ))
+                    client_samples, interface_samples = result.client_samples, result.interface_samples
                     published_clients += len(client_samples)
 
                     # Convertir los contadores acumulados de las colas en volumen
@@ -367,11 +425,14 @@ def poll_traffic():
                     except Exception as publish_err:
                         logger.error(f"Error publicando tráfico en Redis para {r.name}: {publish_err}")
 
-                # Insertar todas las muestras recolectadas de una sola vez
-                if db_records:
+                # Insertar muestras y latidos de una sola vez (misma transacción: o ambos o ninguno)
+                if db_records or tick_records:
                     bulk_insert(db, TrafficSample, db_records)
+                    bulk_insert(db, RouterPollTick, tick_records)
                     db.commit()
-                    logger.info(f"Muestras de tráfico guardadas: {len(db_records)} registros.")
+                    logger.info(
+                        f"Muestras de tráfico guardadas: {len(db_records)} registros, {len(tick_records)} latidos."
+                    )
 
                 logger.info(
                     f"poll_traffic: publicado tick con {published_clients} muestras de clientes y {published_interfaces} de interfaces"

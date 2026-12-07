@@ -6,6 +6,7 @@ import pytest
 from app.services import partitions
 from app.services.partitions import (
     LB_TABLE,
+    TICKS_TABLE,
     TRAFFIC_TABLE,
     _add_months,
     ensure_partition_exists,
@@ -66,7 +67,8 @@ def test_ahead_crea_actual_y_siguientes_en_ambas_tablas():
     assert created[TRAFFIC_TABLE] == [partition_name(TRAFFIC_TABLE, *ym) for ym in
                                       [(2026, 11), (2026, 12), (2027, 1), (2027, 2)]]
     assert len(created[LB_TABLE]) == 4
-    assert db.execute.call_count == 8
+    assert len(created[TICKS_TABLE]) == 4
+    assert db.execute.call_count == 12
 
 
 def test_sqlite_no_hace_ddl():

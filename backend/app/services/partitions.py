@@ -1,5 +1,6 @@
 """
-Particiones mensuales de las tablas de muestras (traffic_samples, lb_interface_samples).
+Particiones mensuales de las tablas de muestras (traffic_samples, lb_interface_samples,
+router_poll_ticks).
 
 Fuente única de la lógica de particiones. Antes cada tick de 5 s ejecutaba un
 `CREATE TABLE IF NOT EXISTS ... PARTITION OF` (DDL con locks sobre la tabla padre) desde
@@ -21,7 +22,8 @@ logger = logging.getLogger(__name__)
 
 TRAFFIC_TABLE = "traffic_samples"
 LB_TABLE = "lb_interface_samples"
-PARTITIONED_TABLES = (TRAFFIC_TABLE, LB_TABLE)
+TICKS_TABLE = "router_poll_ticks"
+PARTITIONED_TABLES = (TRAFFIC_TABLE, LB_TABLE, TICKS_TABLE)
 
 # Meses futuros que crea la tarea diaria además del actual.
 MONTHS_AHEAD = 3

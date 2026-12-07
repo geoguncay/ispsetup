@@ -232,3 +232,30 @@ def test_flush_does_nothing_when_accumulator_empty():
     redis_mock.get.assert_not_called()
     redis_mock.setex.assert_not_called()
     redis_mock.publish.assert_not_called()
+
+
+def test_datagrama_de_router_conocido_marca_latido_aunque_ningun_cliente_coincida():
+    router_id = uuid.uuid4()
+    protocol = NetflowCollectorProtocol()
+    protocol.router_map = {"10.0.0.9": router_id}
+    protocol.client_map = {}
+
+    protocol.datagram_received(_netflow_packet([("1.1.1.1", "2.2.2.2", 100)]), ("10.0.0.9", 2055))
+    protocol.datagram_received(_netflow_packet([("1.1.1.1", "2.2.2.2", 100)]), ("9.9.9.9", 2055))
+
+    assert protocol.accumulator == {}
+    assert protocol.seen_routers == {router_id}
+
+
+def test_flush_marca_netflow_visto_en_redis_aunque_no_haya_bytes():
+    from app.services.netflow.keys import NETFLOW_SEEN_TTL_SECONDS
+
+    router_id = uuid.uuid4()
+    protocol = NetflowCollectorProtocol()
+    protocol.seen_routers = {router_id}
+    redis_mock = AsyncMock()
+
+    asyncio.run(_flush(protocol, redis_mock, {}, interval=5))
+
+    redis_mock.setex.assert_awaited_once_with(f"netflow:seen:{router_id}", NETFLOW_SEEN_TTL_SECONDS, "1")
+    assert protocol.seen_routers == set()

@@ -30,6 +30,7 @@ from app.models.static_ip import StaticIP
 from app.models.traffic_sample import TrafficSample
 from app.services.netflow.parser import TemplateFields, TemplateKey, parse_packet
 from app.services.bulk_insert import bulk_insert
+from app.services.netflow.keys import NETFLOW_SEEN_KEY, NETFLOW_SEEN_TTL_SECONDS
 from app.services.partitions import ensure_partition_exists
 
 logger = logging.getLogger(__name__)
@@ -82,6 +83,8 @@ class NetflowCollectorProtocol(asyncio.DatagramProtocol):
         self.router_map: RouterMap = {}
         self.client_map: ClientMap = {}
         self.accumulator: dict[tuple[uuid.UUID, uuid.UUID], dict[str, int]] = {}
+        # Routers de los que llegó algún datagrama desde el último volcado (latido de NetFlow).
+        self.seen_routers: set[uuid.UUID] = set()
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         self.transport = transport
@@ -91,6 +94,7 @@ class NetflowCollectorProtocol(asyncio.DatagramProtocol):
         router_id = self.router_map.get(exporter_ip)
         if router_id is None:
             return  # No es (o ya no es) un Router activo en modo Traffic Flow.
+        self.seen_routers.add(router_id)
 
         for record in parse_packet(data, exporter_ip, self.templates):
             if record.src_addr:
@@ -122,6 +126,15 @@ async def _mapping_refresh_loop(protocol: NetflowCollectorProtocol, client_names
 
 
 async def _flush(protocol: NetflowCollectorProtocol, redis_conn, client_names: ClientNames, interval: int) -> None:
+    # Latido: el router exportó datagramas en este intervalo (aunque no hayan movido bytes
+    # de clientes). Se marca antes de salir por "sin datos" para no crear falsos huecos.
+    seen, protocol.seen_routers = protocol.seen_routers, set()
+    for router_id in seen:
+        try:
+            await redis_conn.setex(NETFLOW_SEEN_KEY.format(router_id=router_id), NETFLOW_SEEN_TTL_SECONDS, "1")
+        except Exception:
+            logger.warning("No se pudo marcar NetFlow activo para router %s", router_id, exc_info=True)
+
     if not protocol.accumulator:
         return
     snapshot, protocol.accumulator = protocol.accumulator, {}
