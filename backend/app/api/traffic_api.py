@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import SessionLocal
-from app.models.traffic_rollup import RES_1H, RES_5M
+from app.models.traffic_rollup import RES_1D, RES_1H, RES_5M
 from app.services import traffic_retention, traffic_rollups as rollups
 from app.core.deps import get_db, AdminOrTechnician, DBSession
 from app.core.security import decode_token
@@ -367,10 +367,13 @@ def get_client_traffic_history(
     results = None
     if settings.TRAFFIC_ROLLUP_READS and duration > ROLLUP_MIN_RANGE:
         # Rangos largos: agregados de 5 min (hasta 2 d) o 1 h, con el crudo posterior a su marca.
-        resolution = RES_5M if duration <= timedelta(days=2) else RES_1H
+        # Más de 90 d: agregados diarios (el día sigue TRAFFIC_ROLLUP_DAY_OFFSET_MINUTES).
+        long_range = duration > timedelta(days=90)
+        resolution = RES_1D if long_range else RES_5M if duration <= timedelta(days=2) else RES_1H
         series = rollups.read_client_series(db, client_id, start_time, end_time, resolution)
         if series is not None:
-            bin_seconds = 300 if duration <= timedelta(days=2) else 3600 if duration <= timedelta(days=14) else 14400
+            bin_seconds = (RES_1D if long_range else 300 if duration <= timedelta(days=2)
+                           else 3600 if duration <= timedelta(days=14) else 14400)
             results = [
                 SimpleNamespace(interval_time=b, download_bytes=rx, upload_bytes=tx)
                 for b, rx, tx in rollups.client_volume_points(series, bin_seconds)

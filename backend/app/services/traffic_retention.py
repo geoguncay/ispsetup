@@ -20,7 +20,7 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.models.traffic_rollup import RES_1H, RES_5M, TrafficClientRollup, TrafficRouterRollup
+from app.models.traffic_rollup import RES_1D, RES_1H, RES_5M, TrafficClientRollup, TrafficRouterRollup
 from app.services import traffic_rollups as tr
 from app.services.partitions import TICKS_TABLE, TRAFFIC_TABLE
 
@@ -143,13 +143,22 @@ def _delete_buckets_before(db: Session, model, resolution: int, cutoff: datetime
 
 def purge_rollups(db: Session, now: datetime, report: RetentionReport) -> None:
     now = tr.aware(now)
+    wm_1d = tr.get_watermark(db, tr.KEY_1D)
     for resolution, days, label in (
         (RES_5M, settings.TRAFFIC_ROLLUP_5M_RETENTION_DAYS, "5m"),
         (RES_1H, settings.TRAFFIC_ROLLUP_1H_RETENTION_DAYS, "1h"),
+        (RES_1D, settings.TRAFFIC_ROLLUP_1D_RETENTION_DAYS, "1d"),
     ):
         if days <= 0:
             continue
         cutoff = tr.floor_to(now - timedelta(days=days), 86400)
+        if resolution == RES_1H:
+            # Lo que se borra de 1 h debe seguir existiendo como diario: si el diario no llegó
+            # hasta ahí (o no se ha calculado), se conserva.
+            if wm_1d is None:
+                report.notes.append("Purga de 1 h omitida: aún no hay agregados diarios.")
+                continue
+            cutoff = min(cutoff, wm_1d)
         count = _delete_buckets_before(db, TrafficClientRollup, resolution, cutoff)
         count += _delete_buckets_before(db, TrafficRouterRollup, resolution, cutoff)
         report.deleted_rollup_rows[label] = count

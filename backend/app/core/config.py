@@ -66,6 +66,11 @@ class Settings(BaseSettings):
     # Agregados: se borran los buckets más antiguos que N días (0 = nunca).
     TRAFFIC_ROLLUP_5M_RETENTION_DAYS: int = 180
     TRAFFIC_ROLLUP_1H_RETENTION_DAYS: int = 730
+    # Agregados diarios: 0 = conservar siempre (ocupan ~1 fila por cliente y día).
+    TRAFFIC_ROLLUP_1D_RETENTION_DAYS: int = 0
+    # Desfase (min, hora local = UTC + desfase) que define el inicio del día de los agregados
+    # diarios; se usa en horas completas. Ecuador: -300. Cambiarlo exige recalcular el diario.
+    TRAFFIC_ROLLUP_DAY_OFFSET_MINUTES: int = 0
 
     # ── Colector NetFlow v9 (recibe lo que el modo Traffic Flow envía) ─
     NETFLOW_COLLECTOR_HOST: str = "0.0.0.0"

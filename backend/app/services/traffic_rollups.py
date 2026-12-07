@@ -26,8 +26,9 @@ from sqlalchemy import Integer, and_, case, cast, func, literal, select
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.models.router_poll_tick import RouterPollTick
-from app.models.traffic_rollup import RES_1H, RES_5M, TrafficClientRollup, TrafficRollupState, TrafficRouterRollup
+from app.models.traffic_rollup import RES_1D, RES_1H, RES_5M, TrafficClientRollup, TrafficRollupState, TrafficRouterRollup
 from app.models.traffic_sample import TrafficSample
 
 logger = logging.getLogger(__name__)
@@ -40,9 +41,12 @@ OVERLAP_1H = timedelta(hours=1)
 # Ventana máxima por sentencia (acota el trabajo de cada commit en un backfill grande).
 CHUNK_5M = timedelta(hours=6)
 CHUNK_1H = timedelta(days=2)
+OVERLAP_1D = timedelta(days=1)
+CHUNK_1D = timedelta(days=60)
 
 KEY_5M = "5m"
 KEY_1H = "1h"
+KEY_1D = "1d"
 
 TS = TrafficSample
 CR = TrafficClientRollup.__table__.c
@@ -63,20 +67,36 @@ def aware(dt: datetime | None) -> datetime | None:
     return dt if dt is None or dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
+def day_offset_seconds() -> int:
+    """
+    Desfase del día de los agregados diarios respecto a UTC (hora local = UTC + desfase), en
+    horas completas para que cada día se componga de buckets de 1 h. Ecuador: -300 min.
+    Cambiarlo exige recalcular los agregados diarios (borrar resolution = 86400 y la marca '1d').
+    """
+    return (settings.TRAFFIC_ROLLUP_DAY_OFFSET_MINUTES // 60) * 3600
+
+
+def _offset_for(seconds: int) -> int:
+    return day_offset_seconds() if seconds == RES_1D else 0
+
+
 def floor_to(dt: datetime, seconds: int) -> datetime:
-    epoch = int(aware(dt).timestamp())
-    return datetime.fromtimestamp(epoch - epoch % seconds, tz=timezone.utc)
+    """Inicio del intervalo de `seconds` que contiene `dt` (el diario sigue el desfase local)."""
+    offset = _offset_for(seconds)
+    epoch = int(aware(dt).timestamp()) + offset
+    return datetime.fromtimestamp(epoch - epoch % seconds - offset, tz=timezone.utc)
 
 
 def bucket_expr(db: Session, column, seconds: int):
     """Inicio (UTC) del intervalo de `seconds` que contiene `column`; mismo resultado en PG y SQLite."""
+    offset = _offset_for(seconds)
     if db.bind.dialect.name == "sqlite":
-        epoch = cast(func.strftime("%s", column), Integer)
+        epoch = cast(func.strftime("%s", column), Integer) + offset
         # Mismo formato que guarda SQLAlchemy ('... HH:MM:SS.ffffff'): las comparaciones en SQLite
         # son de texto y '00:00:00' < '00:00:00.000000' haría fallar los límites inclusivos.
-        return func.datetime(epoch - epoch % seconds, "unixepoch").op("||")(literal(".000000"))
-    epoch = func.extract("epoch", column)
-    return func.to_timestamp(func.floor(epoch / seconds) * seconds)
+        return func.datetime(epoch - epoch % seconds - offset, "unixepoch").op("||")(literal(".000000"))
+    epoch = func.extract("epoch", column) + offset
+    return func.to_timestamp(func.floor(epoch / seconds) * seconds - offset)
 
 
 def _upsert(db: Session, model, select_stmt, columns: list[str], pk: list[str], update: list[str]) -> None:
@@ -103,8 +123,8 @@ def client_raw_select(db: Session, seconds: int, a: datetime, b: datetime):
     )
 
 
-def client_from_5m_select(db: Session, seconds: int, a: datetime, b: datetime):
-    """Reagrupa buckets de 5 min en `seconds` (más gruesos). Columnas = CLIENT_COLS."""
+def client_from_5m_select(db: Session, seconds: int, a: datetime, b: datetime, source: int = RES_5M):
+    """Reagrupa buckets de `source` (5 min por omisión) en `seconds` (más gruesos). Columnas = CLIENT_COLS."""
     bucket = bucket_expr(db, CR.bucket, seconds)
     return (
         select(
@@ -112,7 +132,7 @@ def client_from_5m_select(db: Session, seconds: int, a: datetime, b: datetime):
             func.sum(CR.rx_bytes), func.sum(CR.tx_bytes), func.sum(CR.rx_rate_sum), func.sum(CR.tx_rate_sum),
             func.max(CR.rx_rate_max), func.max(CR.tx_rate_max), func.sum(CR.samples),
         )
-        .where(CR.resolution == RES_5M, CR.bucket >= a, CR.bucket < b)
+        .where(CR.resolution == source, CR.bucket >= a, CR.bucket < b)
         .group_by(bucket, CR.client_id)
     )
 
@@ -158,8 +178,8 @@ def router_raw_ticks_select(db: Session, seconds: int, a: datetime, b: datetime,
     return stmt
 
 
-def router_from_5m_select(db: Session, seconds: int, a: datetime, b: datetime):
-    """Reagrupa los buckets de 5 min de router. Columnas = ROUTER_DATA_COLS + ticks_ok."""
+def router_from_5m_select(db: Session, seconds: int, a: datetime, b: datetime, source: int = RES_5M):
+    """Reagrupa los buckets de router de `source` (5 min por omisión). Columnas = ROUTER_DATA_COLS + ticks_ok."""
     bucket = bucket_expr(db, RR.bucket, seconds)
     return (
         select(
@@ -167,7 +187,7 @@ def router_from_5m_select(db: Session, seconds: int, a: datetime, b: datetime):
             func.sum(RR.rx_bytes), func.sum(RR.tx_bytes), func.sum(RR.rx_rate_sum), func.sum(RR.tx_rate_sum),
             func.max(RR.rx_rate_max), func.max(RR.tx_rate_max), func.sum(RR.ticks_with_data), func.sum(RR.ticks_ok),
         )
-        .where(RR.resolution == RES_5M, RR.bucket >= a, RR.bucket < b)
+        .where(RR.resolution == source, RR.bucket >= a, RR.bucket < b)
         .group_by(bucket, RR.router_id)
     )
 
@@ -204,12 +224,21 @@ def _rollup_1h_window(db: Session, a: datetime, b: datetime) -> None:
             ROUTER_PK, ROUTER_DATA_COLS[3:] + ["ticks_ok"])
 
 
+def _rollup_1d_window(db: Session, a: datetime, b: datetime) -> None:
+    _upsert(db, TrafficClientRollup, client_from_5m_select(db, RES_1D, a, b, RES_1H), CLIENT_COLS, CLIENT_PK,
+            CLIENT_COLS[3:])
+    _upsert(db, TrafficRouterRollup, router_from_5m_select(db, RES_1D, a, b, RES_1H), ROUTER_DATA_COLS + ["ticks_ok"],
+            ROUTER_PK, ROUTER_DATA_COLS[3:] + ["ticks_ok"])
+
+
 @dataclass
 class RollupReport:
     windows_5m: int = 0
     windows_1h: int = 0
+    windows_1d: int = 0
     watermark_5m: datetime | None = None
     watermark_1h: datetime | None = None
+    watermark_1d: datetime | None = None
     timed_out: bool = False
     notes: list[str] = field(default_factory=list)
 
@@ -273,6 +302,24 @@ def run_rollup(db: Session, now: datetime | None = None, budget_seconds: float |
         report.windows_1h += 1
         start_1h = stop
     report.watermark_1h = get_watermark(db, KEY_1H)
+    if report.watermark_1h is None or report.timed_out:
+        return report
+
+    # 1 d: solo días completos (en la hora local configurada) cuyas horas ya estén calculadas.
+    end_1d = floor_to(report.watermark_1h, RES_1D)
+    wm_1d = get_watermark(db, KEY_1D)
+    start_1d = floor_to(_first_data_time(db) or end_1d, RES_1D) if wm_1d is None else floor_to(wm_1d - OVERLAP_1D, RES_1D)
+    while start_1d < end_1d:
+        if deadline and time.monotonic() > deadline:
+            report.timed_out = True
+            break
+        stop = min(start_1d + CHUNK_1D, end_1d)
+        _rollup_1d_window(db, start_1d, stop)
+        set_watermark(db, KEY_1D, stop)
+        db.commit()
+        report.windows_1d += 1
+        start_1d = stop
+    report.watermark_1d = get_watermark(db, KEY_1D)
     return report
 
 
@@ -306,6 +353,25 @@ def verify_rollups(db: Session, a: datetime, b: datetime) -> dict:
         result[f"router_{label}_matches"] = total == router_raw
     result["ok"] = (not result["5m"]["mismatched_clients"] and not result["1h"]["mismatched_clients"]
                     and result["router_5m_matches"] and result["router_1h_matches"])
+
+    # 1 d: solo los días completos que ya cubre su marca de agua dentro de la ventana.
+    wm_1d = get_watermark(db, KEY_1D)
+    if wm_1d is not None:
+        d0, d1 = ceil_to(a, RES_1D), floor_to(min(b, wm_1d), RES_1D)
+        if d0 < d1:
+            raw_d = dict(db.execute(
+                select(TS.client_id, func.sum(TS.rx_delta_bytes + TS.tx_delta_bytes))
+                .where(TS.client_id.is_not(None), TS.timestamp >= d0, TS.timestamp < d1).group_by(TS.client_id)
+            ).all())
+            rolled_d = dict(db.execute(
+                select(CR.client_id, func.sum(CR.rx_bytes + CR.tx_bytes))
+                .where(CR.resolution == RES_1D, CR.bucket >= d0, CR.bucket < d1).group_by(CR.client_id)
+            ).all())
+            bad_d = {c: (int(raw_d.get(c) or 0), int(rolled_d.get(c) or 0))
+                     for c in set(raw_d) | set(rolled_d) if int(raw_d.get(c) or 0) != int(rolled_d.get(c) or 0)}
+            result["1d"] = {"window": (d0, d1), "rollup_total": int(sum(v or 0 for v in rolled_d.values())),
+                            "mismatched_clients": bad_d}
+            result["ok"] = result["ok"] and not bad_d
     return result
 
 
@@ -313,7 +379,7 @@ def verify_rollups(db: Session, a: datetime, b: datetime) -> dict:
 
 def rollups_available(db: Session, resolution: int) -> datetime | None:
     """Marca de agua de la resolución, o None si todavía no hay rollup calculado."""
-    return get_watermark(db, KEY_5M if resolution == RES_5M else KEY_1H)
+    return get_watermark(db, {RES_5M: KEY_5M, RES_1H: KEY_1H, RES_1D: KEY_1D}[resolution])
 
 
 def read_client_series(db: Session, client_id: uuid.UUID, start: datetime, end: datetime,
@@ -438,12 +504,14 @@ def ceil_to(dt: datetime, seconds: int) -> datetime:
     return f if f == aware(dt) else f + timedelta(seconds=seconds)
 
 
-def segments(a: datetime, b: datetime, wm_1h: datetime | None, wm_5m: datetime | None) -> list[tuple[int, datetime, datetime]]:
+def segments(a: datetime, b: datetime, wm_1h: datetime | None, wm_5m: datetime | None,
+             wm_1d: datetime | None = None) -> list[tuple[int, datetime, datetime]]:
     """
     Parte [a, b] en tramos (resolución, x, y), con 0 = crudo, de modo que ningún dato se cuente
-    dos veces ni quede fuera: horas completas desde el rollup de 1 h, 5 min completos desde el de
-    5 min y solo los bordes (y lo posterior a la marca de agua) desde el crudo. Todos son [x, y)
-    salvo el último tramo crudo, que incluye `b`; por eso un tramo crudo puede ser x == y.
+    dos veces ni quede fuera: días completos desde el rollup diario (si `wm_1d`), horas completas
+    desde el de 1 h, 5 min completos desde el de 5 min y solo los bordes (y lo posterior a la
+    marca de agua) desde el crudo. Todos son [x, y) salvo el último tramo crudo, que incluye `b`;
+    por eso un tramo crudo puede ser x == y.
     """
     a, b = aware(a), aware(b)
     out: list[tuple[int, datetime, datetime]] = []
@@ -460,25 +528,36 @@ def segments(a: datetime, b: datetime, wm_1h: datetime | None, wm_5m: datetime |
                 return
         out.append((0, x, y))
 
-    if wm_1h is not None:
-        h0, h1 = ceil_to(a, RES_1H), floor_to(min(b, wm_1h), RES_1H)
-        if h0 < h1:
-            if a < h0:
-                carve(a, h0)
-            out.append((RES_1H, h0, h1))
-            carve(h1, b)
+    def hourly(x: datetime, y: datetime) -> None:
+        if wm_1h is not None:
+            h0, h1 = ceil_to(x, RES_1H), floor_to(min(y, wm_1h), RES_1H)
+            if h0 < h1:
+                if x < h0:
+                    carve(x, h0)
+                out.append((RES_1H, h0, h1))
+                carve(h1, y)
+                return
+        carve(x, y)
+
+    if wm_1d is not None:
+        d0, d1 = ceil_to(a, RES_1D), floor_to(min(b, wm_1d), RES_1D)
+        if d0 < d1:
+            if a < d0:
+                hourly(a, d0)
+            out.append((RES_1D, d0, d1))
+            hourly(d1, b)
             return out
-    carve(a, b)
+    hourly(a, b)
     return out
 
 
 def totals_by_client(db: Session, a: datetime, b: datetime) -> dict[uuid.UUID, int] | None:
     """Bytes (rx + tx) por cliente en [a, b], exactos. None si todavía no hay rollup."""
-    wm_1h, wm_5m = get_watermark(db, KEY_1H), get_watermark(db, KEY_5M)
+    wm_1h, wm_5m, wm_1d = get_watermark(db, KEY_1H), get_watermark(db, KEY_5M), get_watermark(db, KEY_1D)
     if wm_5m is None:
         return None
     totals: dict[uuid.UUID, int] = {}
-    parts = segments(a, b, wm_1h, wm_5m)
+    parts = segments(a, b, wm_1h, wm_5m, wm_1d)
     for index, (res, x, y) in enumerate(parts):
         last_raw = res == 0 and index == len(parts) - 1
         if res == 0:

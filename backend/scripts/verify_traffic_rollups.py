@@ -38,6 +38,14 @@ def main() -> int:
                 print(f"   {client_id}: crudo={raw:,} rollup={rolled:,}")
         for label in ("5m", "1h"):
             print(f"Rollup de router {label} coincide: {result[f'router_{label}_matches']}")
+        if "1d" in result:
+            bad = result["1d"]["mismatched_clients"]
+            print(f"Rollup 1d ({result['1d']['window'][0]} -> {result['1d']['window'][1]}): "
+                  f"{result['1d']['rollup_total']:,} bytes, clientes con diferencia: {len(bad)}")
+            for client_id, (raw, rolled) in list(bad.items())[:10]:
+                print(f"   {client_id}: crudo={raw:,} rollup={rolled:,}")
+        else:
+            print("Rollup 1d: sin días completos en la ventana (no verificado).")
         print("RESULTADO:", "OK" if result["ok"] else "HAY DIFERENCIAS")
         return 0 if result["ok"] else 1
     finally:

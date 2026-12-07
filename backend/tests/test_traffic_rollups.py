@@ -8,7 +8,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base
 from app.models.router_poll_tick import RouterPollTick
-from app.models.traffic_rollup import RES_1H, RES_5M, TrafficClientRollup, TrafficRollupState, TrafficRouterRollup
+from app.models.traffic_rollup import RES_1D, RES_1H, RES_5M, TrafficClientRollup, TrafficRollupState, TrafficRouterRollup
 from app.models.traffic_sample import TrafficSample
 from app.services import traffic_rollups as tr
 
@@ -223,3 +223,63 @@ def test_agrupacion_para_graficas():
     assert (rx, tx) == (20.0, 10.0)   # 7200 / 360 ticks con cobertura
     legacy = [{**p, "ticks_ok": 0} for p in router]
     assert tr.router_rate_points(legacy, 3600)[0][1] == pytest.approx(7200 / 336)
+
+
+# ── rollup diario ─────────────────────────────────────────────────────────────
+
+def _seed_days(db, days, step=300):
+    for offset in range(0, days * 86400, step):
+        ts = BASE + timedelta(seconds=offset)
+        db.add(_sample(ts, C1, 1000, 500))
+        db.add(RouterPollTick(timestamp=ts, router_id=ROUTER, ok=True, flow_ok=None, duration_ms=5))
+    db.commit()
+
+
+@pytest.mark.parametrize("offset_min", [0, -300])
+def test_rollup_diario_coincide_con_el_crudo_e_idempotente(db, monkeypatch, offset_min):
+    monkeypatch.setattr(tr.settings, "TRAFFIC_ROLLUP_DAY_OFFSET_MINUTES", offset_min)
+    _seed_days(db, 4)
+    now = BASE + timedelta(days=4, hours=1)
+    report = tr.run_rollup(db, now)
+    assert report.watermark_1d is not None and report.windows_1d >= 1
+    rows = db.execute(select(TrafficClientRollup).where(TrafficClientRollup.resolution == RES_1D)).scalars().all()
+    assert rows
+    for row in rows:
+        start = tr.aware(row.bucket)
+        # el día empieza a medianoche local: UTC - desfase
+        assert (start.hour * 60 + start.minute + offset_min) % 1440 == 0
+    wm = tr.get_watermark(db, tr.KEY_1D)
+    assert sum(r.rx_bytes + r.tx_bytes for r in rows) == _raw_total(db, min(tr.aware(r.bucket) for r in rows), wm - timedelta(microseconds=1))
+    before = db.execute(select(func.count()).select_from(TrafficClientRollup)).scalar()
+    tr.run_rollup(db, now)  # idempotente
+    assert db.execute(select(func.count()).select_from(TrafficClientRollup)).scalar() == before
+    assert tr.verify_rollups(db, BASE, now)["ok"]
+
+
+def test_totales_con_rollup_diario_son_exactos(db, monkeypatch):
+    monkeypatch.setattr(tr.settings, "TRAFFIC_ROLLUP_DAY_OFFSET_MINUTES", -300)
+    _seed_days(db, 5)
+    tr.run_rollup(db, BASE + timedelta(days=5, hours=2))
+    a, b = BASE + timedelta(hours=3, seconds=17), BASE + timedelta(days=4, hours=9, seconds=41)
+    parts = tr.segments(a, b, tr.get_watermark(db, tr.KEY_1H), tr.get_watermark(db, tr.KEY_5M),
+                        tr.get_watermark(db, tr.KEY_1D))
+    assert any(res == RES_1D for res, _, _ in parts)
+    for (_, _, end_prev), (_, start_next, _) in zip(parts, parts[1:]):
+        assert end_prev == start_next
+    totals = tr.totals_by_client(db, a, b)
+    assert sum(totals.values()) == _raw_total(db, a, b)
+
+
+def test_lectura_de_serie_diaria_combina_rollup_y_crudo(db, monkeypatch):
+    monkeypatch.setattr(tr.settings, "TRAFFIC_ROLLUP_DAY_OFFSET_MINUTES", -300)
+    _seed_days(db, 4)
+    tr.run_rollup(db, BASE + timedelta(days=3, hours=6))
+    series = tr.read_client_series(db, C1, BASE, BASE + timedelta(days=4), RES_1D)
+    assert sum(rx + tx for _, rx, tx in series) == _raw_total(db, tr.floor_to(BASE, RES_1D), BASE + timedelta(days=4))
+    assert all((tr.aware(b).hour * 60 + tr.aware(b).minute - 300) % 1440 == 0 for b, _, _ in series)
+
+
+def test_rollup_diario_no_se_calcula_si_el_horario_no_esta_cerrado(db):
+    _seed(db, hours=3)
+    report = tr.run_rollup(db, NOW)
+    assert report.watermark_1d is None  # ni un día completo todavía

@@ -1,7 +1,7 @@
 """
 Modelos SQLAlchemy: agregados (rollups) de tráfico. Fase 3 de docs/PLAN_ALMACENAMIENTO_TRAFICO.md.
 
-`resolution` es el tamaño del intervalo en segundos (300 = 5 min, 3600 = 1 h) y `bucket` su
+`resolution` es el tamaño del intervalo en segundos (300 = 5 min, 3600 = 1 h, 86400 = 1 día) y `bucket` su
 inicio (UTC, alineado al múltiplo de la resolución). Un bucket cerrado es inmutable salvo
 que se recalcule (las tareas son idempotentes: INSERT ... ON CONFLICT DO UPDATE).
 
@@ -11,20 +11,21 @@ número de ticks (no el promedio, que no es sumable); el promedio se calcula al 
 import uuid
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Integer, PrimaryKeyConstraint, SmallInteger, String, Uuid
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Integer, PrimaryKeyConstraint, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
 
 RES_5M = 300
 RES_1H = 3600
+RES_1D = 86400  # el día sigue TRAFFIC_ROLLUP_DAY_OFFSET_MINUTES (hora local fija)
 
 
 class TrafficClientRollup(Base):
     """Consumo y tasas de un cliente por intervalo."""
     __tablename__ = "traffic_client_rollups"
 
-    resolution: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    resolution: Mapped[int] = mapped_column(Integer, nullable=False)
     bucket: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     client_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(native_uuid=False), ForeignKey("clients.id", ondelete="CASCADE"), nullable=False
@@ -48,7 +49,7 @@ class TrafficRouterRollup(Base):
     """Suma de todos los clientes de un router por intervalo, más los ticks de cobertura."""
     __tablename__ = "traffic_router_rollups"
 
-    resolution: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    resolution: Mapped[int] = mapped_column(Integer, nullable=False)
     bucket: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     router_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(native_uuid=False), ForeignKey("routers.id", ondelete="CASCADE"), nullable=False

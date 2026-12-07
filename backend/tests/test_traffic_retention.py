@@ -9,7 +9,7 @@ from sqlalchemy.pool import StaticPool
 from app.core.config import settings
 from app.core.database import Base
 from app.models.router_poll_tick import RouterPollTick
-from app.models.traffic_rollup import RES_1H, RES_5M, TrafficClientRollup, TrafficRollupState, TrafficRouterRollup
+from app.models.traffic_rollup import RES_1D, RES_1H, RES_5M, TrafficClientRollup, TrafficRollupState, TrafficRouterRollup
 from app.models.traffic_sample import TrafficSample
 from app.services import traffic_retention as ret
 from app.services import traffic_rollups as tr
@@ -97,6 +97,8 @@ def test_purga_de_agregados_por_resolucion(db, monkeypatch):
     monkeypatch.setattr(settings, "TRAFFIC_ROLLUP_5M_RETENTION_DAYS", 180)
     monkeypatch.setattr(settings, "TRAFFIC_ROLLUP_1H_RETENTION_DAYS", 730)
     _rollup_rows(db, [10, 100, 200, 400, 800])
+    tr.set_watermark(db, tr.KEY_1D, NOW)  # el diario ya cubre lo que se purga de 1 h
+    db.commit()
     report = ret.run_retention(db, NOW)
     # 5 min: se van los de 200, 400 y 800 d (x2 tablas); 1 h: solo el de 800 d (x2 tablas)
     assert report.deleted_rollup_rows == {"5m": 6, "1h": 2}
@@ -107,6 +109,31 @@ def test_purga_de_agregados_por_resolucion(db, monkeypatch):
         TrafficClientRollup.resolution == RES_1H)) == 4
     # idempotente
     assert ret.run_retention(db, NOW).deleted_rollup_rows == {"5m": 0, "1h": 0}
+
+
+def test_purga_de_1h_exige_agregados_diarios(db, monkeypatch):
+    monkeypatch.setattr(settings, "TRAFFIC_ROLLUP_5M_RETENTION_DAYS", 0)
+    monkeypatch.setattr(settings, "TRAFFIC_ROLLUP_1H_RETENTION_DAYS", 730)
+    _rollup_rows(db, [10, 800])
+    report = ret.run_retention(db, NOW)           # sin marca '1d': no se borra nada de 1 h
+    assert report.deleted_rollup_rows == {} and report.notes
+    tr.set_watermark(db, tr.KEY_1D, NOW - timedelta(days=900))  # el diario solo llega a hace 900 d
+    db.commit()
+    assert ret.run_retention(db, NOW).deleted_rollup_rows == {"1h": 0}  # 800 d > 900 d de cobertura: se conserva
+    tr.set_watermark(db, tr.KEY_1D, NOW - timedelta(days=100))
+    db.commit()
+    assert ret.run_retention(db, NOW).deleted_rollup_rows == {"1h": 2}
+
+
+def test_purga_de_agregados_diarios(db, monkeypatch):
+    monkeypatch.setattr(settings, "TRAFFIC_ROLLUP_5M_RETENTION_DAYS", 0)
+    monkeypatch.setattr(settings, "TRAFFIC_ROLLUP_1H_RETENTION_DAYS", 0)
+    monkeypatch.setattr(settings, "TRAFFIC_ROLLUP_1D_RETENTION_DAYS", 365)
+    for days in (10, 400):
+        for model, key in ((TrafficClientRollup, {"client_id": CLIENT}), (TrafficRouterRollup, {"router_id": ROUTER})):
+            db.add(model(resolution=RES_1D, bucket=NOW - timedelta(days=days), **key))
+    db.commit()
+    assert ret.run_retention(db, NOW).deleted_rollup_rows == {"1d": 2}
 
 
 def test_cero_desactiva_la_purga_de_agregados(db, monkeypatch):
