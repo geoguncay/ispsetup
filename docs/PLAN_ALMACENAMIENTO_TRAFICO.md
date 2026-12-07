@@ -42,7 +42,14 @@ Resultado: línea base para comprobar cada fase siguiente y decidir cuánto de l
 - Tarea diaria (y comprobación al arrancar) que crea las particiones con **2–3 meses de margen**, en vez de comprobar en cada tick.
 - Red de seguridad: en lugar de una partición `DEFAULT` (si acumulara filas de un mes, `CREATE ... PARTITION OF` de ese mes fallaría y habría que mover datos a mano), el camino de escritura conserva una verificación **memoizada por proceso**: hace DDL solo la primera vez que ve un mes y luego es una búsqueda en un set. Si la tarea diaria falla, los inserts siguen funcionando. La alerta por partición faltante queda para la Fase 5.
 
-**Paso 1b — Retención** (solo cuando el rollup esté verificado, ver nota):
+**Paso 1b — Retención** (solo cuando el rollup esté verificado, ver nota) · **implementado 2026-12-07** en `app/services/traffic_retention.py`, tarea diaria `purge_traffic_data` (03:30):
+- Configuración por **variables de entorno** (no en `system_settings`, que habría exigido esquema, API y pantalla; queda como mejora): `TRAFFIC_RAW_RETENTION_DAYS` (**0 = nunca, valor por defecto**), `TRAFFIC_ROLLUP_5M_RETENTION_DAYS` (180) y `TRAFFIC_ROLLUP_1H_RETENTION_DAYS` (730).
+- Crudo: `DROP TABLE` de particiones mensuales completas de `traffic_samples` y `router_poll_ticks`, con `lock_timeout` de 5 s para no bloquear la ingesta (si falla, se reintenta al día siguiente). Retención efectiva = N días + hasta 1 mes. Mínimo 7 días.
+- **Protecciones:** no se elimina nada si `TRAFFIC_ROLLUP_READS` está apagado, ni si las marcas de agua de 5 min y 1 h no cubren todo el mes, ni el mes en curso o futuros. Las omitidas quedan en el log con su motivo.
+- Agregados: `DELETE` por ventanas de un día, idempotente.
+- **Huecos tras purgar el crudo:** antes del mes más antiguo conservado, los huecos de un cliente se calculan con la cobertura del router en los agregados de 5 min (bucket cubierto = al menos 30 de 60 ticks; resolución de 5 min), en lugar de marcar todo el tramo como hueco.
+- Probado en PostgreSQL 15: elimina solo las particiones vencidas y cubiertas, conserva las demás y una segunda pasada no hace nada.
+
 - Ajustes `traffic_raw_retention_days` y `traffic_rollup_retention_days`, junto al `maint_audit_log_retention_days` que ya existe.
 - Tarea diaria que **elimina particiones enteras** (`DROP TABLE`/`DETACH`), no `DELETE`. Es instantáneo y no deja bloat.
 - **Hasta que la Fase 3 esté en producción y verificada, la retención cruda debe ser larga (por ejemplo 90 días) o estar desactivada.** Purgar el crudo antes de tener rollup pierde el detalle de forma irreversible. Con valor largo se evita que el disco crezca sin límite, sin perder datos.

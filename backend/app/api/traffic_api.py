@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import SessionLocal
 from app.models.traffic_rollup import RES_1H, RES_5M
-from app.services import traffic_rollups as rollups
+from app.services import traffic_retention, traffic_rollups as rollups
 from app.core.deps import get_db, AdminOrTechnician, DBSession
 from app.core.security import decode_token
 from app.core.redis import redis_client
@@ -124,6 +124,26 @@ def _find_client_traffic_gaps(
 
     client_filters = (TrafficSample.client_id == client_id,)
     client_row = db.query(Client.router_id, Client.created_at).filter(Client.id == client_id).one_or_none()
+
+    # Tramo anterior al crudo que se conserva (retención): solo quedan agregados.
+    horizon = traffic_retention.raw_horizon(now)
+    old_gaps: list[TrafficGap] = []
+    if horizon is not None and start_time < horizon:
+        if client_row is not None:
+            old_start = max(start_time, _aware(client_row.created_at) or start_time)
+            old_gaps = [
+                TrafficGap(start=g_start, end=g_end)
+                for g_start, g_end in rollups.router_coverage_gaps(
+                    db, client_row.router_id, old_start, min(horizon, observed_end)
+                )
+            ]
+        start_time = horizon
+        if start_time >= observed_end:
+            return old_gaps
+    return old_gaps + _find_recent_client_gaps(db, client_id, client_row, client_filters, start_time, observed_end)
+
+
+def _find_recent_client_gaps(db, client_id, client_row, client_filters, start_time, observed_end) -> list[TrafficGap]:
     heartbeat_start = None
     if client_row is not None:
         heartbeat_start = _aware(

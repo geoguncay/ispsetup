@@ -14,6 +14,7 @@ EXPECTED_TASKS = {
     "app.workers.traffic.poll_traffic",
     "app.workers.traffic.ensure_traffic_partitions",
     "app.workers.traffic.rollup_traffic",
+    "app.workers.traffic.purge_traffic_data",
     "app.workers.lb_traffic.poll_lb_interfaces",
     "app.workers.lb_traffic.rollup_lb_samples",
     "app.workers.billing.generate_monthly_invoices",

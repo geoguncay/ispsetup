@@ -22,6 +22,7 @@ from app.workers.celery_app import celery_app
 from app.workers.locks import single_instance
 from app.services.bulk_insert import bulk_insert
 from app.services.netflow.keys import NETFLOW_SEEN_KEY
+from app.services.traffic_retention import run_retention
 from app.services.traffic_rollups import run_rollup
 from app.services.partitions import ensure_partition_exists, ensure_partitions_ahead  # noqa: F401  (re-export)
 from app.services.router.router_pool import router_pool
@@ -488,5 +489,24 @@ def rollup_traffic():
         db.rollback()
         logger.error("Error calculando los agregados de tráfico", exc_info=True)
         raise
+    finally:
+        db.close()
+
+
+@celery_app.task(name="app.workers.traffic.purge_traffic_data")
+@single_instance("app.workers.traffic.purge_traffic_data")
+def purge_traffic_data():
+    """
+    Tarea diaria: elimina particiones mensuales de crudo vencidas (solo con los agregados al
+    día y la lectura desde agregados activa) y borra agregados vencidos. Ver
+    app/services/traffic_retention.py.
+    """
+    db = database.SessionLocal()
+    try:
+        report = run_retention(db)
+        logger.info(
+            "Retención de tráfico: particiones eliminadas=%s, omitidas=%s, agregados borrados=%s %s",
+            report.dropped_partitions, report.skipped, report.deleted_rollup_rows, report.notes,
+        )
     finally:
         db.close()

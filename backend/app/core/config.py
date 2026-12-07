@@ -57,6 +57,16 @@ class Settings(BaseSettings):
     # rollups contra el crudo (`python -m scripts.verify_traffic_rollups`).
     TRAFFIC_ROLLUP_READS: bool = False
 
+    # ── Retención de tráfico (Fase 1b del mismo plan) ─────────────────────────
+    # Crudo (traffic_samples y router_poll_ticks): se eliminan PARTICIONES MENSUALES completas
+    # cuyo fin sea anterior a hoy - N días; la retención efectiva es N días + hasta 1 mes.
+    # 0 = no se purga nunca (valor por defecto: activar solo con los rollups verificados y
+    # TRAFFIC_ROLLUP_READS=true; si no, se perdería la historia de las gráficas).
+    TRAFFIC_RAW_RETENTION_DAYS: int = 0
+    # Agregados: se borran los buckets más antiguos que N días (0 = nunca).
+    TRAFFIC_ROLLUP_5M_RETENTION_DAYS: int = 180
+    TRAFFIC_ROLLUP_1H_RETENTION_DAYS: int = 730
+
     # ── Colector NetFlow v9 (recibe lo que el modo Traffic Flow envía) ─
     NETFLOW_COLLECTOR_HOST: str = "0.0.0.0"
     NETFLOW_FLUSH_INTERVAL_SECONDS: int = 5

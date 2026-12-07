@@ -515,3 +515,37 @@ def totals_by_hour_of_day(db: Session, a: datetime, b: datetime) -> dict[int, in
             hour = aware(_to_dt(bucket_value)).astimezone(timezone.utc).hour
             totals[hour] = totals.get(hour, 0) + int(total or 0)
     return totals
+
+
+# ── cobertura histórica (cuando el crudo ya fue purgado) ──────────────────────
+
+# Un bucket de 5 min cuenta como cubierto si tuvo al menos la mitad de sus ticks esperados
+# (el sondeo corre cada 5 s: 60 ticks por bucket).
+EXPECTED_TICKS_5M = 60
+MIN_COVERED_TICKS_5M = EXPECTED_TICKS_5M // 2
+
+
+def router_coverage_gaps(db: Session, router_id: uuid.UUID, start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
+    """
+    Huecos de cobertura del router en [start, end) a partir de los agregados de 5 min: tramos
+    sin ningún bucket cubierto. Para periodos cuyo crudo ya no existe; antes del latido se usa
+    `ticks_with_data` (filas de clientes) como evidencia de cobertura. Resolución de 5 min.
+    """
+    a, b = floor_to(start, RES_5M), aware(end)
+    rows = db.execute(
+        select(RR.bucket, RR.ticks_ok, RR.ticks_with_data)
+        .where(RR.router_id == router_id, RR.resolution == RES_5M, RR.bucket >= a, RR.bucket < b)
+        .order_by(RR.bucket)
+    ).all()
+    good = [aware(_to_dt(bucket)) for bucket, ok, data in rows
+            if max(int(ok or 0), int(data or 0)) >= MIN_COVERED_TICKS_5M]
+    step = timedelta(seconds=RES_5M)
+    gaps: list[tuple[datetime, datetime]] = []
+    cursor = aware(start)
+    for bucket in good:
+        if bucket - cursor >= step:
+            gaps.append((cursor, bucket))
+        cursor = max(cursor, bucket + step)
+    if b - cursor >= step:
+        gaps.append((cursor, b))
+    return gaps

@@ -829,3 +829,28 @@ def test_sin_rollups_la_bandera_activa_sigue_leyendo_el_crudo(client: TestClient
     data = client.get(f"/api/traffic/client/{client_id}", params={"range": "24h", "period_mode": "rolling"},
                       headers=headers).json()
     assert data["totals"]["total_bytes"] == 720 * 150
+
+
+def test_huecos_de_tramo_anterior_al_crudo_salen_de_los_agregados(monkeypatch):
+    from app.api.traffic_api import _find_client_traffic_gaps
+    from app.core.config import settings
+    from app.models.traffic_rollup import RES_5M, TrafficRouterRollup
+
+    monkeypatch.setattr(settings, "TRAFFIC_RAW_RETENTION_DAYS", 45)
+    monkeypatch.setattr(settings, "TRAFFIC_ROLLUP_READS", True)
+    db = TestingSessionLocal()
+    router = db.query(Router).first()
+    c = _make_client(db, router.id, cedula="1724024844")
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    c.created_at = now - timedelta(days=200)   # el cliente ya existía en el tramo antiguo
+    start = now - timedelta(days=100)          # anterior al crudo conservado
+    start = start.replace(minute=0, second=0)
+    for i in range(12 * 5):                    # 5 h de buckets, con 1 h (i=24..35) sin cubrir
+        if 24 <= i < 36:
+            continue
+        db.add(TrafficRouterRollup(resolution=RES_5M, bucket=start + timedelta(minutes=5 * i),
+                                   router_id=router.id, ticks_ok=60, ticks_with_data=60))
+    db.commit()
+    gaps = _find_client_traffic_gaps(db, c.id, start, start + timedelta(hours=5), now)
+    assert [(g.start, g.end) for g in gaps] == [(start + timedelta(hours=2), start + timedelta(hours=3))]
+    db.close()
