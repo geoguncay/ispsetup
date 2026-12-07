@@ -93,6 +93,9 @@ class FakeSyncRedis:
     def llen(self, key):
         return int(self.store.get(f"{key}:__len__", 0))
 
+    def hgetall(self, key):
+        return {}
+
     def scan_iter(self, match=None, count=None):
         import fnmatch
 

@@ -11,7 +11,7 @@ import uuid
 
 from sqlalchemy.orm import Session
 
-from app.core import database
+from app.core import database, redis_sync
 from app.models.router import Router
 from app.models.static_ip import StaticIP
 from app.models.client import Client
@@ -22,6 +22,7 @@ from app.workers.celery_app import celery_app
 from app.workers.locks import single_instance
 from app.services.bulk_insert import bulk_insert
 from app.services.netflow.keys import NETFLOW_SEEN_KEY
+from app.services import traffic_metrics
 from app.services.traffic_retention import run_retention
 from app.services.traffic_rollups import run_rollup
 from app.services.partitions import ensure_partition_exists, ensure_partitions_ahead  # noqa: F401  (re-export)
@@ -431,9 +432,16 @@ def poll_traffic():
 
                 # Insertar muestras y latidos de una sola vez (misma transacción: o ambos o ninguno)
                 if db_records or tick_records:
+                    flush_started = time.monotonic()
                     bulk_insert(db, TrafficSample, db_records)
                     bulk_insert(db, RouterPollTick, tick_records)
                     db.commit()
+                    traffic_metrics.record_ingest(
+                        redis_sync.get_client("cache"), traffic_metrics.SOURCE_POLL,
+                        rows=len(db_records), ticks=len(tick_records),
+                        failed_ticks=sum(1 for t in tick_records if not t["ok"]),
+                        duration_s=time.monotonic() - flush_started,
+                    )
                     logger.info(
                         f"Muestras de tráfico guardadas: {len(db_records)} registros, {len(tick_records)} latidos."
                     )

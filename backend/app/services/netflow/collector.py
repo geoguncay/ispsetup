@@ -16,6 +16,7 @@ import asyncio
 import json
 import logging
 import signal
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,6 +33,7 @@ from app.services.netflow.parser import TemplateFields, TemplateKey, parse_packe
 from app.services.bulk_insert import bulk_insert
 from app.services.netflow.keys import NETFLOW_SEEN_KEY, NETFLOW_SEEN_TTL_SECONDS
 from app.services.partitions import ensure_partition_exists
+from app.services import traffic_metrics
 
 logger = logging.getLogger(__name__)
 
@@ -196,8 +198,13 @@ async def _flush(protocol: NetflowCollectorProtocol, redis_conn, client_names: C
             })
 
         if db_records:
+            flush_started = time.monotonic()
             bulk_insert(db, TrafficSample, db_records)
             db.commit()
+            await traffic_metrics.arecord_ingest(
+                redis_conn, traffic_metrics.SOURCE_NETFLOW, rows=len(db_records),
+                duration_s=time.monotonic() - flush_started,
+            )
             logger.info("NetFlow: %s muestras de tráfico guardadas.", len(db_records))
 
         for router_id, clients in by_router.items():
