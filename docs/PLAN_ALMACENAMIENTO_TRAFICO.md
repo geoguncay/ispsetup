@@ -55,20 +55,20 @@ Resultado: línea base para comprobar cada fase siguiente y decidir cuánto de l
 - Quitar el UUID aleatorio del PK: usar `(timestamp, router_id, client_id, interface_name)` como clave natural o prescindir de PK y usar `bigint identity`. Menos escritura de índice y mejor localidad.
 - **Transición del esquema:** es la parte más arriesgada (reescribir tablas particionadas). No migrar en caliente: crear las particiones nuevas con el esquema nuevo y dejar expirar las antiguas. Durante la transición los lectores deben tolerar ambos esquemas (no dependen de `id`, pero hay que verificarlo en cada consulta, incluidas las de huecos y reportes).
 - Insertar con `INSERT ... SELECT unnest(...)`, `executemany` o `COPY`, saltándose el ORM. Insertar por lotes en una sola transacción por tick.
-- No guardar filas con delta 0 en `poll_traffic` y, en interfaces, guardar solo cuando cambia el contador o cada N ticks. El tiempo real sigue saliendo por Redis Pub/Sub. **Esto depende de la semántica de huecos definida en la Fase 3**: sin una señal de "el router respondió", un cliente sin tráfico y un hueco de datos serían indistinguibles. Antes de dejar de guardar deltas 0, definir un latido por tick y router (p. ej. una fila de heartbeat o un contador `ticks_ok` en memoria/Redis volcado al rollup).
+- No guardar filas con delta 0 en `poll_traffic`: **condicionado al latido y a la proporción medida** (ver sección 4). El tiempo real sigue saliendo por Redis Pub/Sub. Guardar interfaces solo cuando cambian se descarta (ver 4.6).
 - Las migraciones van como revisiones de Alembic (ya disponible en esta rama).
 
 ### Fase 3 — Agregados (rollups) (3–4 días) · **resuelve las lecturas**
 Tablas `traffic_rollup_5m`, `traffic_rollup_1h` y `traffic_rollup_1d`, con clave `(bucket, router_id, client_id|interface)` y columnas:
 - `rx_bytes`, `tx_bytes`: suma de deltas.
 - `rx_rate_max`, `tx_rate_max`: máximo (se agrega bien entre buckets).
-- `rx_rate_sum`, `tx_rate_sum`: suma de tasas de las muestras. **No se guarda el promedio**: no es sumable entre buckets. El promedio se calcula al leer como `rate_sum / samples`.
-- `samples`: cuántas muestras (o ticks con respuesta del router, según la semántica de huecos) cubren el intervalo, para marcar huecos.
+- `rx_rate_sum`, `tx_rate_sum`: suma de tasas de las muestras. **No se guarda el promedio**: no es sumable entre buckets. El promedio se calcula al leer como `rate_sum / ticks_ok` (los ticks sin fila cuentan como tasa 0).
+- `ticks_ok`: ticks del router con `ok = true` en el intervalo (del latido, sección 4), para marcar huecos.
 
 Implementación:
 - Tarea Celery incremental e idempotente (`INSERT ... ON CONFLICT DO UPDATE`) con marca de agua; recalcula la última ventana abierta y las tardías. Los rollups de 1 h y 1 d se calculan desde el de 5 min, no desde el crudo.
 - La API elige la fuente según el rango: crudo ≤ 6 h, 5 min ≤ 2 d, 1 h ≤ 31 d, 1 d para más. Los reportes de consumo y facturación usan el rollup diario.
-- Los huecos se detectan con `samples` del rollup, sin `lag()` sobre datos crudos.
+- Los huecos se detectan con `ticks_ok` del rollup (y `router_poll_ticks` en el detalle), sin `lag()` sobre las muestras de cada cliente.
 - Retención escalonada: crudo 30–45 d → 5 min 6 meses → 1 h 2 años → 1 d indefinido (valores a confirmar). **Solo se activa la retención del crudo (Fase 1b) tras verificar que las sumas del rollup coinciden con las del crudo durante un periodo de prueba y cambiar los lectores.**
 
 ### Fase 4 — Ingesta desacoplada (2–3 días, solo si la Fase 0 lo justifica)
@@ -79,20 +79,71 @@ Implementación:
 ### Fase 5 — Observabilidad (1 día)
 Métricas Prometheus (la Fase 6 de la arquitectura por roles ya está integrada): filas insertadas/s, duración del volcado, tamaño y número de particiones, retraso del rollup, filas que expiran. Alerta si el rollup lleva más de 15 min de retraso o si falta la partición del mes siguiente.
 
-## 4. Orden recomendado
+## 4. Diseño del latido (heartbeat) de sondeo
+
+Estado: **diseño aprobado para implementar tras la Fase 0; sin código.** Es requisito de dos cosas del plan: dejar de guardar filas con delta 0 (Fase 2) y detectar huecos con rollups (Fase 3).
+
+### 4.1 Problema (verificado en el código)
+- Hoy un hueco se define por **ausencia de filas del cliente**: `_find_client_traffic_gaps` (`api/traffic_api.py`) marca hueco todo intervalo de más de 15 s sin muestras de ese cliente. Funciona solo porque `poll_traffic` guarda una fila por cliente en cada tick aunque el delta sea 0.
+- Si se dejan de guardar los deltas 0, un cliente inactivo aparecería como un hueco permanente.
+- **Ya ocurre en routers `traffic_flow`:** el colector NetFlow omite los deltas 0, así que un cliente sin tráfico durante 15 s se muestra hoy como hueco. El latido corrige también eso.
+- `sync_poll_router` **traga los errores**: si falla la conexión devuelve `[], []`, y si falla la consulta de colas o interfaces solo hace `logger.error`. `poll_traffic` no puede distinguir «el router falló» de «el router no tenía nada»; solo los timeouts llegan como excepción.
+- Las filas de interfaces no sirven de latido: solo se guardan las interfaces en estado `running` y no deshabilitadas, hasta 20; un router sin ninguna no deja rastro, y dependería de un detalle que la Fase 2 quiere optimizar.
+
+### 4.2 Decisión: una fila por router y por tick en `router_poll_ticks`
+Tabla nueva, particionada por mes con el mismo mecanismo (`app/services/partitions.py`, se añade a `PARTITIONED_TABLES`):
+
+| Columna | Tipo | Significado |
+|---|---|---|
+| `timestamp` | timestamptz | el mismo `now` del tick que usan las filas de muestras |
+| `router_id` | uuid | |
+| `ok` | bool | el sondeo por API terminó y devolvió datos |
+| `flow_ok` | bool, NULL | solo routers `traffic_flow`: el colector vio flujos de ese router en los últimos 30 s. NULL en modo colas |
+| `duration_ms` | int, NULL | duración del sondeo (alimenta la observabilidad de la Fase 5) |
+| `error` | varchar(40), NULL | `timeout`, `connect`, `queues`, `interfaces`, … |
+
+PK `(timestamp, router_id)`; sin UUID aleatorio. Índice `(router_id, timestamp)`.
+
+**Volumen:** 1 fila por router por tick → 20 routers ≈ 4 filas/s ≈ 0,3 % de la ingesta estimada de `traffic_samples`.
+
+**Semántica:** un cliente tiene **cobertura** en el instante *t* si su router tiene un tick con `ok = true` (y `flow_ok IS NOT FALSE`) en *t*. Con cobertura y sin fila del cliente, el tráfico fue 0. **Sin tick o con `ok = false`, es un hueco.** La ausencia total de ticks (worker caído, tick caducado por `expires=5`) también cuenta como hueco, lo cual es correcto.
+
+### 4.3 Cambios necesarios
+1. `sync_poll_router` devuelve un resultado explícito (`ok`, `error`, `duration_ms`) además de las listas. `ok = false` si falla la conexión o **falla la consulta de colas** (en modo colas); un fallo solo en interfaces no invalida la cobertura de clientes. Los timeouts y excepciones de `gather` también generan `ok = false`.
+2. `poll_traffic` añade la fila del tick de **cada router activo, incluso si falló**, en la misma `bulk_insert`/commit que las muestras: ambas cosas se guardan o ninguna.
+3. Colector NetFlow: escribe en Redis una clave `netflow:seen:{router_id}` (TTL 30 s) en cada volcado con datos; `poll_traffic` la lee para rellenar `flow_ok`. Si Redis no responde, `flow_ok` queda NULL (no se afirma nada).
+4. Lectores:
+   - Huecos de cliente: pasar de `lag()` sobre las muestras del cliente a las **ausencias de cobertura del router** en `router_poll_ticks` (mismo umbral de 15 s). Limitar el inicio al `created_at` del cliente para no mostrar un hueco antes de que existiera (hoy ese tramo ya se marca como hueco).
+   - Gráficas de tasa en crudo (≤ 6 h): con cobertura y sin fila, el punto es **0**; hay que rellenarlo en el servidor o en el frontend, o la línea unirá los puntos vecinos en lugar de caer a 0. Verificar el frontend antes de dejar de guardar deltas 0.
+5. Rollup (Fase 3): `samples` pasa a ser **`ticks_ok`** del router en el intervalo (esperado: 60 por cada 5 min). Un intervalo con `ticks_ok` muy por debajo del esperado es un hueco total o parcial. Los bytes siguen siendo la suma de deltas; ausencia de fila = 0.
+6. Retención: la misma que el crudo de `traffic_samples`; el rollup conserva `ticks_ok`.
+
+### 4.4 Efectos que ya existen y hay que conocer
+- Tras un corte, el primer delta de cada cliente es la **diferencia acumulada** de los contadores del router durante todo el corte (se calcula contra el valor guardado en Redis), así que ese tick concentra el volumen del hueco. Es correcto para totales y facturación, pero la gráfica de tasa muestra un pico. Si Redis pierde el valor previo, el delta es 0 y ese volumen se pierde. El latido no cambia esto; conviene que el rollup lo marque.
+- El latido no resuelve el hueco *dentro* de un router sano (por ejemplo, un cliente cuya cola no existe); eso se sigue tratando como ausencia de datos del cliente.
+
+### 4.5 Condición para dejar de guardar deltas 0
+El latido tiene valor propio (arregla los huecos en NetFlow y da latencia/fallos de sondeo), pero **dejar de guardar deltas 0 solo compensa si hay muchos**. El informe de la Fase 0 ya imprime la proporción de filas con delta 0 en la última hora. Regla: si es **menos del 30 %**, no se deja de guardarlas (el ahorro no justifica tocar los lectores); si es mayor, se activa tras tener el latido en producción y los lectores adaptados.
+
+### 4.6 Descartado
+- **Usar las filas de interfaces como latido:** frágil (ver 4.1). Además, guardar interfaces solo cuando cambian el contador ahorra poco: son hasta 20 filas por router frente a cientos de clientes, y los contadores casi siempre cambian. Se retira ese punto de la Fase 2.
+- **Latido solo en Redis:** se pierde con un reinicio de Redis, y los rollups y reportes necesitan el dato en la base.
+- **Partición `DEFAULT` o fila por cliente con marca de hueco:** vuelve a escribir una fila por cliente, que es justo lo que se quiere evitar.
+
+## 5. Orden recomendado
 
 `0 + 1a → 2 → 3 → 1b`. La 1a (sacar el DDL del tick y crear particiones por adelantado) es barata y segura, y se hace de inmediato junto con la medición. La Fase 3 es la que hace rápidas las gráficas y los reportes. La retención del crudo (1b) se activa **después** de verificar los rollups; entre tanto, una retención larga evita que el disco crezca sin límite. La Fase 4 depende de lo que muestre la Fase 0.
 
-## 5. Dependencias y riesgos
+## 6. Dependencias y riesgos
 
 - **Migraciones:** Alembic ya está disponible en esta rama; las fases 1–3 van como revisiones, no con `run_migrations`.
 - **Datos históricos:** cambiar el PK y crear índices en tablas grandes puede bloquear. Se hace por partición (`CREATE INDEX CONCURRENTLY`) o creando las particiones nuevas con el esquema nuevo y dejando las antiguas expirar (preferido).
 - **Pérdida de datos por orden:** purgar el crudo antes de tener rollups verificados es irreversible. Ver Fase 1b.
-- **Semántica de huecos:** dejar de guardar deltas 0 (Fase 2) y detectar huecos con `samples` (Fase 3) deben diseñarse juntos; ver Fase 2.
+- **Semántica de huecos:** dejar de guardar deltas 0 (Fase 2) y detectar huecos con `ticks_ok` (Fase 3) dependen del latido; ver sección 4.
 - **Compatibilidad con SQLite:** los tests usan SQLite y las rutas de lectura tienen ramas por dialecto. Los rollups deben tener una versión que funcione en SQLite, o las pruebas de estas rutas se hacen contra Postgres.
 - **Precisión:** una vez purgado el crudo, solo queda la resolución del rollup. Hay que fijar con negocio cuánto tiempo hace falta el detalle de 5 s (disputas de facturación, soporte).
 
-## 6. Preguntas abiertas
+## 7. Preguntas abiertas
 
 1. ¿Cuántos routers y clientes activos hay, y cuánto crece hoy la base por día? (la Fase 0 lo responde).
 2. ¿Sirve el diseño de `lb_interface_samples` (crudo 7 d + resumen horario 365 d) como plantilla para `traffic_samples`? Es la propuesta de la Fase 3, ajustando los plazos.
