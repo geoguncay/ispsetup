@@ -23,7 +23,7 @@ SELECT c.relname AS partition,
        pg_total_relation_size(c.oid) AS total_bytes,
        pg_relation_size(c.oid) AS heap_bytes,
        pg_indexes_size(c.oid) AS index_bytes,
-       c.reltuples::bigint AS est_rows
+       GREATEST(c.reltuples, 0)::bigint AS est_rows
 FROM pg_inherits i
 JOIN pg_class c ON c.oid = i.inhrelid
 JOIN pg_class p ON p.oid = i.inhparent
@@ -97,7 +97,7 @@ def main() -> int:
         section("Crecimiento diario (traffic_samples, últimos 7 días)")
         for r in conn.execute(text(
             "SELECT date_trunc('day', timestamp) AS d, count(*) AS n FROM traffic_samples "
-            "WHERE timestamp >= date_trunc('day', now()) - interval '7 days' GROUP BY 1 ORDER BY 1"
+            "WHERE timestamp >= date_trunc('day', now()) - interval '7 days' AND timestamp <= now() GROUP BY 1 ORDER BY 1"
         )):
             print(f"  {r.d:%Y-%m-%d}  {r.n:>14,}")
 

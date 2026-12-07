@@ -49,7 +49,8 @@ Resultado: línea base para comprobar cada fase siguiente y decidir cuánto de l
 - Pasar a particiones **diarias o semanales** si la Fase 0 muestra particiones mensuales de más de ~50 GB: acotan lo que se borra y lo que escanea cada consulta.
 - `lb_interface_samples` ya tiene retención (7 días de crudo por `DELETE` y 365 de resumen horario). Opcional: cambiar el `DELETE` por borrado de particiones (más barato y sin bloat) cuando el crudo se parta en particiones diarias/semanales. No hace falta muestrear a 60 s: la retención de 7 días ya acota su tamaño.
 
-### Fase 2 — Índices y escritura (1–2 días)
+### Fase 2 — Índices y escritura (1–2 días) · **parcial 2026-12-07**
+**Hecho:** índices compuestos + BRIN (migración `0002_traffic_indexes`, probada en PostgreSQL 15 con particiones y 200 000 filas: sube, baja y se repite sin dejar índices inválidos; construye por partición con `CONCURRENTLY`) e inserción por lotes con `executemany` en `traffic.py` y el colector (`app/services/bulk_insert.py`). `lb_traffic.py` queda con el ORM porque su lista mezcla muestras y eventos de puerto, y su volumen es bajo. **Pendiente:** cambio de PK y dejar de guardar deltas 0 (ver abajo).
 - Índices por partición: `(client_id, timestamp)` y `(router_id, timestamp)`; `BRIN` sobre `timestamp` (muy barato en datos que entran ordenados). Eliminar los índices sueltos de `router_id`/`client_id`.
 - Quitar el UUID aleatorio del PK: usar `(timestamp, router_id, client_id, interface_name)` como clave natural o prescindir de PK y usar `bigint identity`. Menos escritura de índice y mejor localidad.
 - **Transición del esquema:** es la parte más arriesgada (reescribir tablas particionadas). No migrar en caliente: crear las particiones nuevas con el esquema nuevo y dejar expirar las antiguas. Durante la transición los lectores deben tolerar ambos esquemas (no dependen de `id`, pero hay que verificarlo en cada consulta, incluidas las de huecos y reportes).

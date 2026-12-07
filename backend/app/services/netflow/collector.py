@@ -29,6 +29,7 @@ from app.models.router import Router
 from app.models.static_ip import StaticIP
 from app.models.traffic_sample import TrafficSample
 from app.services.netflow.parser import TemplateFields, TemplateKey, parse_packet
+from app.services.bulk_insert import bulk_insert
 from app.services.partitions import ensure_partition_exists
 
 logger = logging.getLogger(__name__)
@@ -130,7 +131,7 @@ async def _flush(protocol: NetflowCollectorProtocol, redis_conn, client_names: C
     try:
         ensure_partition_exists(db, now)
 
-        db_records: list[TrafficSample] = []
+        db_records: list[dict] = []
         by_router: dict[uuid.UUID, list[dict]] = {}
 
         for (router_id, client_id), deltas in snapshot.items():
@@ -157,18 +158,18 @@ async def _flush(protocol: NetflowCollectorProtocol, redis_conn, client_names: C
             rx_rate = int((rx_delta * 8) / interval)
             tx_rate = int((tx_delta * 8) / interval)
 
-            db_records.append(TrafficSample(
-                id=uuid.uuid4(),
-                router_id=router_id,
-                client_id=client_id,
-                rx_bytes=rx_bytes,
-                tx_bytes=tx_bytes,
-                rx_delta_bytes=rx_delta,
-                tx_delta_bytes=tx_delta,
-                rx_rate=rx_rate,
-                tx_rate=tx_rate,
-                timestamp=now,
-            ))
+            db_records.append({
+                "router_id": router_id,
+                "client_id": client_id,
+                "interface_name": None,
+                "rx_bytes": rx_bytes,
+                "tx_bytes": tx_bytes,
+                "rx_delta_bytes": rx_delta,
+                "tx_delta_bytes": tx_delta,
+                "rx_rate": rx_rate,
+                "tx_rate": tx_rate,
+                "timestamp": now,
+            })
 
             by_router.setdefault(router_id, []).append({
                 "client_id": str(client_id),
@@ -182,7 +183,7 @@ async def _flush(protocol: NetflowCollectorProtocol, redis_conn, client_names: C
             })
 
         if db_records:
-            db.bulk_save_objects(db_records)
+            bulk_insert(db, TrafficSample, db_records)
             db.commit()
             logger.info("NetFlow: %s muestras de tráfico guardadas.", len(db_records))
 

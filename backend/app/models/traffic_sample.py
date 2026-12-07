@@ -4,7 +4,7 @@ Modelo SQLAlchemy: TrafficSample
 import uuid
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, PrimaryKeyConstraint, String, Uuid
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, PrimaryKeyConstraint, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -17,10 +17,10 @@ class TrafficSample(Base):
         Uuid(native_uuid=False), default=uuid.uuid4, nullable=False
     )
     router_id: Mapped[uuid.UUID] = mapped_column(
-        Uuid(native_uuid=False), ForeignKey("routers.id", ondelete="CASCADE"), nullable=False, index=True
+        Uuid(native_uuid=False), ForeignKey("routers.id", ondelete="CASCADE"), nullable=False
     )
     client_id: Mapped[uuid.UUID | None] = mapped_column(
-        Uuid(native_uuid=False), ForeignKey("clients.id", ondelete="CASCADE"), nullable=True, index=True
+        Uuid(native_uuid=False), ForeignKey("clients.id", ondelete="CASCADE"), nullable=True
     )
     interface_name: Mapped[str | None] = mapped_column(
         String(100), nullable=True
@@ -41,6 +41,10 @@ class TrafficSample(Base):
     # forme parte de la clave primaria.
     __table_args__ = (
         PrimaryKeyConstraint("id", "timestamp"),
+        # Consultas por cliente/router + rango de tiempo (migración 0002_traffic_indexes).
+        Index("ix_traffic_samples_client_ts", "client_id", "timestamp"),
+        Index("ix_traffic_samples_router_ts", "router_id", "timestamp"),
+        Index("ix_traffic_samples_ts_brin", "timestamp", postgresql_using="brin"),
         {
             "postgresql_partition_by": "RANGE (timestamp)",
         }

@@ -17,6 +17,7 @@ from app.models.traffic_sample import TrafficSample
 from app.core.redis import new_cache_client
 from app.workers.celery_app import celery_app
 from app.workers.locks import single_instance
+from app.services.bulk_insert import bulk_insert
 from app.services.partitions import ensure_partition_exists, ensure_partitions_ahead  # noqa: F401  (re-export)
 from app.services.router.router_pool import router_pool
 
@@ -302,30 +303,32 @@ def poll_traffic():
 
                     # Guardar en base de datos
                     for cs in client_samples:
-                        db_records.append(TrafficSample(
-                            id=uuid.uuid4(),
-                            router_id=cs["router_id"],
-                            client_id=cs["client_id"],
-                            rx_bytes=cs["rx_bytes"],
-                            tx_bytes=cs["tx_bytes"],
-                            rx_delta_bytes=cs["rx_delta_bytes"],
-                            tx_delta_bytes=cs["tx_delta_bytes"],
-                            rx_rate=cs["rx_rate"],
-                            tx_rate=cs["tx_rate"],
-                            timestamp=now,
-                        ))
+                        db_records.append({
+                            "router_id": cs["router_id"],
+                            "client_id": cs["client_id"],
+                            "interface_name": None,
+                            "rx_bytes": cs["rx_bytes"],
+                            "tx_bytes": cs["tx_bytes"],
+                            "rx_delta_bytes": cs["rx_delta_bytes"],
+                            "tx_delta_bytes": cs["tx_delta_bytes"],
+                            "rx_rate": cs["rx_rate"],
+                            "tx_rate": cs["tx_rate"],
+                            "timestamp": now,
+                        })
 
                     for ifs in enriched_ifaces:
-                        db_records.append(TrafficSample(
-                            id=uuid.uuid4(),
-                            router_id=ifs["router_id"],
-                            interface_name=ifs["interface_name"],
-                            rx_bytes=ifs["rx_bytes"],
-                            tx_bytes=ifs["tx_bytes"],
-                            rx_rate=ifs["rx_rate"],
-                            tx_rate=ifs["tx_rate"],
-                            timestamp=now,
-                        ))
+                        db_records.append({
+                            "router_id": ifs["router_id"],
+                            "client_id": None,
+                            "interface_name": ifs["interface_name"],
+                            "rx_bytes": ifs["rx_bytes"],
+                            "tx_bytes": ifs["tx_bytes"],
+                            "rx_delta_bytes": 0,
+                            "tx_delta_bytes": 0,
+                            "rx_rate": ifs["rx_rate"],
+                            "tx_rate": ifs["tx_rate"],
+                            "timestamp": now,
+                        })
 
                     # Publicar actualización en vivo a Redis Pub/Sub por router
                     pub_payload = {
@@ -366,7 +369,7 @@ def poll_traffic():
 
                 # Insertar todas las muestras recolectadas de una sola vez
                 if db_records:
-                    db.bulk_save_objects(db_records)
+                    bulk_insert(db, TrafficSample, db_records)
                     db.commit()
                     logger.info(f"Muestras de tráfico guardadas: {len(db_records)} registros.")
 
