@@ -17,6 +17,7 @@ from app.models.user import User
 from app.models.router import Router
 from app.models.client import Client
 from app.models.static_ip import StaticIP
+from app.models.router_poll_tick import RouterPollTick
 from app.models.traffic_sample import TrafficSample
 from app.workers.traffic import (
     calculate_client_deltas,
@@ -742,3 +743,89 @@ def test_huecos_sin_latido_usa_las_filas_del_cliente():
     gaps = _find_client_traffic_gaps(db, c.id, start, end, end + timedelta(seconds=5))
     assert len(gaps) == 1
     db.close()
+
+
+# ── Lectura desde agregados (TRAFFIC_ROLLUP_READS) ──────────────────────────
+
+def _login(client: TestClient) -> dict:
+    token = client.post("/api/auth/login", json={"email": "admin@test.com", "password": "adminpass123"}).json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _seed_12h(db, router_id, client_id):
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    for minutes in range(0, 12 * 60, 1):
+        ts = now - timedelta(minutes=minutes, seconds=7)
+        db.add(TrafficSample(router_id=router_id, client_id=client_id, rx_bytes=0, tx_bytes=0,
+                             rx_delta_bytes=100, tx_delta_bytes=50, rx_rate=4000, tx_rate=2000, timestamp=ts))
+        db.add(RouterPollTick(timestamp=ts, router_id=router_id, ok=True, flow_ok=None, duration_ms=3))
+    db.commit()
+    return now
+
+
+def test_historial_de_cliente_con_rollups_coincide_con_el_crudo(client: TestClient, monkeypatch):
+    from app.core.config import settings
+    from app.models.router_poll_tick import RouterPollTick  # noqa: F401
+    from app.services import traffic_rollups as tr
+
+    headers = _login(client)
+    db = TestingSessionLocal()
+    router = db.query(Router).first()
+    c = _make_client(db, router.id, cedula="1724024877")
+    now = _seed_12h(db, router.id, c.id)
+    client_id = c.id
+    db.commit()
+
+    tr.run_rollup(db, now)               # rollup hasta ~hace 1-6 min; lo posterior sale del crudo
+    assert tr.get_watermark(db, tr.KEY_5M) is not None
+    db.close()
+
+    params = {"range": "24h", "period_mode": "rolling"}
+    raw = client.get(f"/api/traffic/client/{client_id}", params=params, headers=headers).json()
+    monkeypatch.setattr(settings, "TRAFFIC_ROLLUP_READS", True)
+    rolled = client.get(f"/api/traffic/client/{client_id}", params=params, headers=headers).json()
+
+    assert raw["totals"] == {"download_bytes": 720 * 100, "upload_bytes": 720 * 50, "total_bytes": 720 * 150}
+    assert rolled["totals"] == raw["totals"]
+    assert sum(p["total_bytes"] for p in rolled["samples"]) == raw["totals"]["total_bytes"]
+    assert len(rolled["samples"]) < len(raw["samples"])      # 5 min en vez de 1 min
+
+
+def test_historial_de_router_con_rollups_da_la_misma_tasa(client: TestClient, monkeypatch):
+    from app.core.config import settings
+    from app.services import traffic_rollups as tr
+
+    headers = _login(client)
+    db = TestingSessionLocal()
+    router = db.query(Router).first()
+    c = _make_client(db, router.id, cedula="1724024866")
+    now = _seed_12h(db, router.id, c.id)
+    router_id = router.id
+    tr.run_rollup(db, now)
+    db.close()
+
+    raw = client.get(f"/api/traffic/router/{router_id}", params={"range": "24h"}, headers=headers).json()
+    monkeypatch.setattr(settings, "TRAFFIC_ROLLUP_READS", True)
+    rolled = client.get(f"/api/traffic/router/{router_id}", params={"range": "24h"}, headers=headers).json()
+
+    assert raw and rolled
+    assert {p["rx_rate"] for p in raw} == {4000.0}
+    assert {p["rx_rate"] for p in rolled} == {4000.0}
+    assert {p["tx_rate"] for p in rolled} == {2000.0}
+
+
+def test_sin_rollups_la_bandera_activa_sigue_leyendo_el_crudo(client: TestClient, monkeypatch):
+    from app.core.config import settings
+
+    headers = _login(client)
+    db = TestingSessionLocal()
+    router = db.query(Router).first()
+    c = _make_client(db, router.id, cedula="1724024855")
+    _seed_12h(db, router.id, c.id)
+    client_id = c.id
+    db.close()
+
+    monkeypatch.setattr(settings, "TRAFFIC_ROLLUP_READS", True)   # pero nunca se corrió run_rollup
+    data = client.get(f"/api/traffic/client/{client_id}", params={"range": "24h", "period_mode": "rolling"},
+                      headers=headers).json()
+    assert data["totals"]["total_bytes"] == 720 * 150

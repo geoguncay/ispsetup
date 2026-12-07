@@ -1,0 +1,517 @@
+"""
+Agregados (rollups) de tráfico: cálculo incremental y lectura. Fase 3 de
+docs/PLAN_ALMACENAMIENTO_TRAFICO.md.
+
+Cálculo (`run_rollup`, tarea Celery cada 5 min):
+  crudo (traffic_samples + router_poll_ticks) -> 5 min -> 1 h.
+Cada nivel avanza con una marca de agua (`traffic_rollup_state`) y es idempotente
+(INSERT ... ON CONFLICT DO UPDATE), de modo que se puede repetir o recalcular un tramo sin
+duplicar nada. Los buckets recientes se recalculan en cada pasada (solapamiento) por si
+llegaron muestras tardías.
+
+Lectura: los lectores combinan los buckets ya calculados (anteriores a la marca de agua) con
+los del crudo posterior a ella, calculados al vuelo con la misma consulta, así el resultado no
+queda desfasado el retraso del rollup.
+
+Funciona en PostgreSQL y SQLite (las pruebas). El bucket se calcula con aritmética de epoch,
+no con date_bin, para que sea la misma expresión en ambos motores.
+"""
+import logging
+import time
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import Integer, and_, case, cast, func, literal, select
+from sqlalchemy.dialects import postgresql, sqlite
+from sqlalchemy.orm import Session
+
+from app.models.router_poll_tick import RouterPollTick
+from app.models.traffic_rollup import RES_1H, RES_5M, TrafficClientRollup, TrafficRollupState, TrafficRouterRollup
+from app.models.traffic_sample import TrafficSample
+
+logger = logging.getLogger(__name__)
+
+# Un bucket se considera cerrado cuando pasó este margen desde su fin (muestras tardías).
+LATE_SECONDS = 60
+# Cuánto se recalcula hacia atrás en cada pasada.
+OVERLAP_5M = timedelta(minutes=10)
+OVERLAP_1H = timedelta(hours=1)
+# Ventana máxima por sentencia (acota el trabajo de cada commit en un backfill grande).
+CHUNK_5M = timedelta(hours=6)
+CHUNK_1H = timedelta(days=2)
+
+KEY_5M = "5m"
+KEY_1H = "1h"
+
+TS = TrafficSample
+CR = TrafficClientRollup.__table__.c
+RR = TrafficRouterRollup.__table__.c
+
+CLIENT_COLS = ["resolution", "bucket", "client_id", "rx_bytes", "tx_bytes", "rx_rate_sum", "tx_rate_sum",
+               "rx_rate_max", "tx_rate_max", "samples"]
+CLIENT_PK = ["resolution", "bucket", "client_id"]
+ROUTER_DATA_COLS = ["resolution", "bucket", "router_id", "rx_bytes", "tx_bytes", "rx_rate_sum", "tx_rate_sum",
+                    "rx_rate_max", "tx_rate_max", "ticks_with_data"]
+ROUTER_TICK_COLS = ["resolution", "bucket", "router_id", "ticks_ok"]
+ROUTER_PK = ["resolution", "bucket", "router_id"]
+
+
+# ── utilidades de tiempo ─────────────────────────────────────────────────────
+
+def aware(dt: datetime | None) -> datetime | None:
+    return dt if dt is None or dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def floor_to(dt: datetime, seconds: int) -> datetime:
+    epoch = int(aware(dt).timestamp())
+    return datetime.fromtimestamp(epoch - epoch % seconds, tz=timezone.utc)
+
+
+def bucket_expr(db: Session, column, seconds: int):
+    """Inicio (UTC) del intervalo de `seconds` que contiene `column`; mismo resultado en PG y SQLite."""
+    if db.bind.dialect.name == "sqlite":
+        epoch = cast(func.strftime("%s", column), Integer)
+        # Mismo formato que guarda SQLAlchemy ('... HH:MM:SS.ffffff'): las comparaciones en SQLite
+        # son de texto y '00:00:00' < '00:00:00.000000' haría fallar los límites inclusivos.
+        return func.datetime(epoch - epoch % seconds, "unixepoch").op("||")(literal(".000000"))
+    epoch = func.extract("epoch", column)
+    return func.to_timestamp(func.floor(epoch / seconds) * seconds)
+
+
+def _upsert(db: Session, model, select_stmt, columns: list[str], pk: list[str], update: list[str]) -> None:
+    dialect_insert = sqlite.insert if db.bind.dialect.name == "sqlite" else postgresql.insert
+    stmt = dialect_insert(model.__table__).from_select(columns, select_stmt)
+    stmt = stmt.on_conflict_do_update(index_elements=pk, set_={c: stmt.excluded[c] for c in update})
+    db.execute(stmt)
+
+
+# ── consultas de agregación (las usan el cálculo y los lectores) ─────────────
+
+def client_raw_select(db: Session, seconds: int, a: datetime, b: datetime):
+    """Filas de cliente por bucket, calculadas desde el crudo en [a, b). Columnas = CLIENT_COLS."""
+    bucket = bucket_expr(db, TS.timestamp, seconds)
+    return (
+        select(
+            literal(seconds).label("resolution"), bucket.label("bucket"), TS.client_id,
+            func.sum(TS.rx_delta_bytes), func.sum(TS.tx_delta_bytes),
+            func.sum(TS.rx_rate), func.sum(TS.tx_rate), func.max(TS.rx_rate), func.max(TS.tx_rate),
+            func.count(),
+        )
+        .where(TS.client_id.is_not(None), TS.timestamp >= a, TS.timestamp < b)
+        .group_by(bucket, TS.client_id)
+    )
+
+
+def client_from_5m_select(db: Session, seconds: int, a: datetime, b: datetime):
+    """Reagrupa buckets de 5 min en `seconds` (más gruesos). Columnas = CLIENT_COLS."""
+    bucket = bucket_expr(db, CR.bucket, seconds)
+    return (
+        select(
+            literal(seconds).label("resolution"), bucket.label("bucket"), CR.client_id,
+            func.sum(CR.rx_bytes), func.sum(CR.tx_bytes), func.sum(CR.rx_rate_sum), func.sum(CR.tx_rate_sum),
+            func.max(CR.rx_rate_max), func.max(CR.tx_rate_max), func.sum(CR.samples),
+        )
+        .where(CR.resolution == RES_5M, CR.bucket >= a, CR.bucket < b)
+        .group_by(bucket, CR.client_id)
+    )
+
+
+def router_raw_data_select(db: Session, seconds: int, a: datetime, b: datetime,
+                           router_id: uuid.UUID | None = None):
+    """Suma de clientes por router y bucket desde el crudo. Columnas = ROUTER_DATA_COLS."""
+    per_tick_q = (
+        select(
+            TS.router_id.label("router_id"), TS.timestamp.label("ts"),
+            func.sum(TS.rx_delta_bytes).label("rxb"), func.sum(TS.tx_delta_bytes).label("txb"),
+            func.sum(TS.rx_rate).label("rxr"), func.sum(TS.tx_rate).label("txr"),
+        )
+        .where(TS.client_id.is_not(None), TS.timestamp >= a, TS.timestamp < b)
+        .group_by(TS.router_id, TS.timestamp)
+    )
+    if router_id is not None:
+        per_tick_q = per_tick_q.where(TS.router_id == router_id)
+    per_tick = per_tick_q.subquery()
+    bucket = bucket_expr(db, per_tick.c.ts, seconds)
+    return (
+        select(
+            literal(seconds).label("resolution"), bucket.label("bucket"), per_tick.c.router_id,
+            func.sum(per_tick.c.rxb), func.sum(per_tick.c.txb), func.sum(per_tick.c.rxr), func.sum(per_tick.c.txr),
+            func.max(per_tick.c.rxr), func.max(per_tick.c.txr), func.count(),
+        )
+        .group_by(bucket, per_tick.c.router_id)
+    )
+
+
+def router_raw_ticks_select(db: Session, seconds: int, a: datetime, b: datetime,
+                            router_id: uuid.UUID | None = None):
+    """Ticks con cobertura por router y bucket. Columnas = ROUTER_TICK_COLS."""
+    bucket = bucket_expr(db, RouterPollTick.timestamp, seconds)
+    covered = case((and_(RouterPollTick.ok.is_(True), RouterPollTick.flow_ok.is_not(False)), 1), else_=0)
+    stmt = (
+        select(literal(seconds).label("resolution"), bucket.label("bucket"), RouterPollTick.router_id, func.sum(covered))
+        .where(RouterPollTick.timestamp >= a, RouterPollTick.timestamp < b)
+        .group_by(bucket, RouterPollTick.router_id)
+    )
+    if router_id is not None:
+        stmt = stmt.where(RouterPollTick.router_id == router_id)
+    return stmt
+
+
+def router_from_5m_select(db: Session, seconds: int, a: datetime, b: datetime):
+    """Reagrupa los buckets de 5 min de router. Columnas = ROUTER_DATA_COLS + ticks_ok."""
+    bucket = bucket_expr(db, RR.bucket, seconds)
+    return (
+        select(
+            literal(seconds).label("resolution"), bucket.label("bucket"), RR.router_id,
+            func.sum(RR.rx_bytes), func.sum(RR.tx_bytes), func.sum(RR.rx_rate_sum), func.sum(RR.tx_rate_sum),
+            func.max(RR.rx_rate_max), func.max(RR.tx_rate_max), func.sum(RR.ticks_with_data), func.sum(RR.ticks_ok),
+        )
+        .where(RR.resolution == RES_5M, RR.bucket >= a, RR.bucket < b)
+        .group_by(bucket, RR.router_id)
+    )
+
+
+# ── marca de agua ─────────────────────────────────────────────────────────────
+
+def get_watermark(db: Session, key: str) -> datetime | None:
+    row = db.get(TrafficRollupState, key)
+    return aware(row.watermark) if row else None
+
+
+def set_watermark(db: Session, key: str, value: datetime) -> None:
+    row = db.get(TrafficRollupState, key)
+    if row is None:
+        db.add(TrafficRollupState(key=key, watermark=value))
+    else:
+        row.watermark = value
+
+
+# ── cálculo ───────────────────────────────────────────────────────────────────
+
+def _rollup_5m_window(db: Session, a: datetime, b: datetime) -> None:
+    _upsert(db, TrafficClientRollup, client_raw_select(db, RES_5M, a, b), CLIENT_COLS, CLIENT_PK, CLIENT_COLS[3:])
+    _upsert(db, TrafficRouterRollup, router_raw_data_select(db, RES_5M, a, b), ROUTER_DATA_COLS, ROUTER_PK,
+            ROUTER_DATA_COLS[3:])
+    # Los ticks van aparte: un router inactivo tiene ticks pero ninguna fila de cliente.
+    _upsert(db, TrafficRouterRollup, router_raw_ticks_select(db, RES_5M, a, b), ROUTER_TICK_COLS, ROUTER_PK,
+            ["ticks_ok"])
+
+
+def _rollup_1h_window(db: Session, a: datetime, b: datetime) -> None:
+    _upsert(db, TrafficClientRollup, client_from_5m_select(db, RES_1H, a, b), CLIENT_COLS, CLIENT_PK, CLIENT_COLS[3:])
+    _upsert(db, TrafficRouterRollup, router_from_5m_select(db, RES_1H, a, b), ROUTER_DATA_COLS + ["ticks_ok"],
+            ROUTER_PK, ROUTER_DATA_COLS[3:] + ["ticks_ok"])
+
+
+@dataclass
+class RollupReport:
+    windows_5m: int = 0
+    windows_1h: int = 0
+    watermark_5m: datetime | None = None
+    watermark_1h: datetime | None = None
+    timed_out: bool = False
+    notes: list[str] = field(default_factory=list)
+
+
+def _first_data_time(db: Session) -> datetime | None:
+    candidates = [
+        aware(db.scalar(select(func.min(TS.timestamp)).where(TS.client_id.is_not(None)))),
+        aware(db.scalar(select(func.min(RouterPollTick.timestamp)))),
+    ]
+    candidates = [c for c in candidates if c is not None]
+    return min(candidates) if candidates else None
+
+
+def run_rollup(db: Session, now: datetime | None = None, budget_seconds: float | None = None) -> RollupReport:
+    """
+    Calcula los buckets cerrados que falten (5 min y luego 1 h). Se puede interrumpir en
+    cualquier momento (`budget_seconds`): cada ventana confirma su marca de agua y la
+    siguiente pasada continúa donde quedó.
+    """
+    now = aware(now) or datetime.now(timezone.utc)
+    deadline = time.monotonic() + budget_seconds if budget_seconds else None
+    report = RollupReport()
+
+    end_5m = floor_to(now - timedelta(seconds=LATE_SECONDS), RES_5M)
+    wm_5m = get_watermark(db, KEY_5M)
+    if wm_5m is None:
+        first = _first_data_time(db)
+        if first is None:
+            return report
+        start = floor_to(first, RES_5M)
+    else:
+        start = wm_5m - OVERLAP_5M
+
+    while start < end_5m:
+        if deadline and time.monotonic() > deadline:
+            report.timed_out = True
+            break
+        stop = min(start + CHUNK_5M, end_5m)
+        _rollup_5m_window(db, start, stop)
+        set_watermark(db, KEY_5M, stop)
+        db.commit()
+        report.windows_5m += 1
+        start = stop
+    report.watermark_5m = get_watermark(db, KEY_5M)
+    if report.watermark_5m is None:
+        return report
+
+    # 1 h: solo horas completas cuyos 5 min ya estén calculados.
+    end_1h = floor_to(report.watermark_5m, RES_1H)
+    wm_1h = get_watermark(db, KEY_1H)
+    start_1h = floor_to(_first_data_time(db) or end_1h, RES_1H) if wm_1h is None else wm_1h - OVERLAP_1H
+    start_1h = floor_to(start_1h, RES_1H)
+    while start_1h < end_1h and not report.timed_out:
+        if deadline and time.monotonic() > deadline:
+            report.timed_out = True
+            break
+        stop = min(start_1h + CHUNK_1H, end_1h)
+        _rollup_1h_window(db, start_1h, stop)
+        set_watermark(db, KEY_1H, stop)
+        db.commit()
+        report.windows_1h += 1
+        start_1h = stop
+    report.watermark_1h = get_watermark(db, KEY_1H)
+    return report
+
+
+# ── verificación contra el crudo ──────────────────────────────────────────────
+
+def verify_rollups(db: Session, a: datetime, b: datetime) -> dict:
+    """
+    Compara las sumas de bytes del rollup con las del crudo en [a, b) (alineado a 1 h). Debe
+    dar cero diferencias antes de activar la lectura desde rollups.
+    """
+    a, b = floor_to(a, RES_1H), floor_to(b, RES_1H)
+    raw = dict(db.execute(
+        select(TS.client_id, func.sum(TS.rx_delta_bytes + TS.tx_delta_bytes))
+        .where(TS.client_id.is_not(None), TS.timestamp >= a, TS.timestamp < b).group_by(TS.client_id)
+    ).all())
+    result: dict = {"window": (a, b), "raw_total": int(sum(v or 0 for v in raw.values()))}
+    for label, res in (("5m", RES_5M), ("1h", RES_1H)):
+        rolled = dict(db.execute(
+            select(CR.client_id, func.sum(CR.rx_bytes + CR.tx_bytes))
+            .where(CR.resolution == res, CR.bucket >= a, CR.bucket < b).group_by(CR.client_id)
+        ).all())
+        bad = {c: (int(raw.get(c) or 0), int(rolled.get(c) or 0))
+               for c in set(raw) | set(rolled) if int(raw.get(c) or 0) != int(rolled.get(c) or 0)}
+        result[label] = {"rollup_total": int(sum(v or 0 for v in rolled.values())), "mismatched_clients": bad}
+    router_raw = int(db.scalar(select(func.sum(TS.rx_delta_bytes + TS.tx_delta_bytes))
+                               .where(TS.client_id.is_not(None), TS.timestamp >= a, TS.timestamp < b)) or 0)
+    for label, res in (("5m", RES_5M), ("1h", RES_1H)):
+        total = int(db.scalar(select(func.sum(RR.rx_bytes + RR.tx_bytes))
+                              .where(RR.resolution == res, RR.bucket >= a, RR.bucket < b)) or 0)
+        result[f"router_{label}_total"] = total
+        result[f"router_{label}_matches"] = total == router_raw
+    result["ok"] = (not result["5m"]["mismatched_clients"] and not result["1h"]["mismatched_clients"]
+                    and result["router_5m_matches"] and result["router_1h_matches"])
+    return result
+
+
+# ── lectura ───────────────────────────────────────────────────────────────────
+
+def rollups_available(db: Session, resolution: int) -> datetime | None:
+    """Marca de agua de la resolución, o None si todavía no hay rollup calculado."""
+    return get_watermark(db, KEY_5M if resolution == RES_5M else KEY_1H)
+
+
+def read_client_series(db: Session, client_id: uuid.UUID, start: datetime, end: datetime,
+                       resolution: int) -> list[tuple[datetime, int, int]] | None:
+    """
+    (bucket, rx_bytes, tx_bytes) del cliente en [start, end): rollup hasta la marca de agua y
+    crudo desde ella. None si no hay rollup (el llamador usa el crudo). El primer bucket
+    puede incluir bytes anteriores a `start` (se alinea al inicio del intervalo).
+    """
+    wm = rollups_available(db, resolution)
+    if wm is None:
+        return None
+    a = floor_to(start, resolution)
+    rows: dict[datetime, list[int]] = {}
+    if a < wm:
+        stored = db.execute(
+            select(CR.bucket, CR.rx_bytes, CR.tx_bytes)
+            .where(CR.client_id == client_id, CR.resolution == resolution, CR.bucket >= a,
+                   CR.bucket < min(end, wm))
+        ).all()
+        for bucket, rx, tx in stored:
+            rows[aware(_to_dt(bucket))] = [int(rx or 0), int(tx or 0)]
+    tail_from = max(a, wm)
+    if tail_from < end:
+        tail = db.execute(
+            select(bucket_expr(db, TS.timestamp, resolution), func.sum(TS.rx_delta_bytes), func.sum(TS.tx_delta_bytes))
+            .where(TS.client_id == client_id, TS.timestamp >= tail_from, TS.timestamp < end)
+            .group_by(bucket_expr(db, TS.timestamp, resolution))
+        ).all()
+        for bucket, rx, tx in tail:
+            cur = rows.setdefault(aware(_to_dt(bucket)), [0, 0])
+            cur[0] += int(rx or 0)
+            cur[1] += int(tx or 0)
+    return sorted((b, v[0], v[1]) for b, v in rows.items())
+
+
+def read_router_series(db: Session, router_id: uuid.UUID, start: datetime, end: datetime,
+                       resolution: int) -> list[dict] | None:
+    """
+    Por bucket: sumas de tasa y denominadores del promedio. Mismas reglas que
+    `read_client_series`. Cada elemento: {bucket, rx_rate_sum, tx_rate_sum, ticks_ok, ticks_with_data}.
+    """
+    wm = rollups_available(db, resolution)
+    if wm is None:
+        return None
+    a = floor_to(start, resolution)
+    rows: dict[datetime, dict] = {}
+
+    def slot(bucket) -> dict:
+        return rows.setdefault(aware(_to_dt(bucket)),
+                               {"rx_rate_sum": 0, "tx_rate_sum": 0, "ticks_ok": 0, "ticks_with_data": 0})
+
+    if a < wm:
+        for bucket, rxs, txs, ok, data in db.execute(
+            select(RR.bucket, RR.rx_rate_sum, RR.tx_rate_sum, RR.ticks_ok, RR.ticks_with_data)
+            .where(RR.router_id == router_id, RR.resolution == resolution, RR.bucket >= a, RR.bucket < min(end, wm))
+        ).all():
+            cur = slot(bucket)
+            cur["rx_rate_sum"] += int(rxs or 0)
+            cur["tx_rate_sum"] += int(txs or 0)
+            cur["ticks_ok"] += int(ok or 0)
+            cur["ticks_with_data"] += int(data or 0)
+    tail_from = max(a, wm)
+    if tail_from < end:
+        for row in db.execute(router_raw_data_select(db, resolution, tail_from, end, router_id)).all():
+            cur = slot(row[1])
+            cur["rx_rate_sum"] += int(row[5] or 0)
+            cur["tx_rate_sum"] += int(row[6] or 0)
+            cur["ticks_with_data"] += int(row[9] or 0)
+        for row in db.execute(router_raw_ticks_select(db, resolution, tail_from, end, router_id)).all():
+            slot(row[1])["ticks_ok"] += int(row[3] or 0)
+    return [{"bucket": b, **v} for b, v in sorted(rows.items())]
+
+
+def _to_dt(value) -> datetime:
+    """Los buckets calculados con func.datetime() (SQLite) llegan como texto."""
+    if isinstance(value, str):
+        return datetime.fromisoformat(value)
+    return value
+
+
+# ── agrupación para gráficas ──────────────────────────────────────────────────
+
+def bin_start(bucket: datetime, seconds: int) -> datetime:
+    """Inicio del grupo de `seconds` (múltiplo de la resolución) que contiene `bucket`."""
+    return floor_to(bucket, seconds)
+
+
+def client_volume_points(series: list[tuple[datetime, int, int]], bin_seconds: int) -> list[tuple[datetime, int, int]]:
+    """Reagrupa (bucket, rx, tx) en grupos de `bin_seconds`. El 4 h parte de epoch, igual que date_bin('2000-01-01')."""
+    grouped: dict[datetime, list[int]] = {}
+    for bucket, rx, tx in series:
+        cur = grouped.setdefault(bin_start(bucket, bin_seconds), [0, 0])
+        cur[0] += rx
+        cur[1] += tx
+    return sorted((b, v[0], v[1]) for b, v in grouped.items())
+
+
+def router_rate_points(series: list[dict], bin_seconds: int) -> list[tuple[datetime, float, float]]:
+    """
+    Tasa promedio del router por grupo: suma de tasas / ticks. El denominador son los ticks con
+    cobertura del latido; antes de que existiera, los ticks con filas de clientes.
+    """
+    grouped: dict[datetime, list[int]] = {}
+    for point in series:
+        cur = grouped.setdefault(bin_start(point["bucket"], bin_seconds), [0, 0, 0, 0])
+        cur[0] += point["rx_rate_sum"]
+        cur[1] += point["tx_rate_sum"]
+        cur[2] += point["ticks_ok"]
+        cur[3] += point["ticks_with_data"]
+    out = []
+    for b, (rx, tx, ok, data) in sorted(grouped.items()):
+        denom = ok or data
+        out.append((b, rx / denom if denom else 0.0, tx / denom if denom else 0.0))
+    return out
+
+
+# ── totales exactos por rango (reportes) ──────────────────────────────────────
+
+def ceil_to(dt: datetime, seconds: int) -> datetime:
+    f = floor_to(dt, seconds)
+    return f if f == aware(dt) else f + timedelta(seconds=seconds)
+
+
+def segments(a: datetime, b: datetime, wm_1h: datetime | None, wm_5m: datetime | None) -> list[tuple[int, datetime, datetime]]:
+    """
+    Parte [a, b] en tramos (resolución, x, y), con 0 = crudo, de modo que ningún dato se cuente
+    dos veces ni quede fuera: horas completas desde el rollup de 1 h, 5 min completos desde el de
+    5 min y solo los bordes (y lo posterior a la marca de agua) desde el crudo. Todos son [x, y)
+    salvo el último tramo crudo, que incluye `b`; por eso un tramo crudo puede ser x == y.
+    """
+    a, b = aware(a), aware(b)
+    out: list[tuple[int, datetime, datetime]] = []
+
+    def carve(x: datetime, y: datetime) -> None:
+        # [x, y) por rollup de 5 min dentro de lo calculado, bordes por crudo.
+        if wm_5m is not None:
+            m0, m1 = ceil_to(x, RES_5M), floor_to(min(y, wm_5m), RES_5M)
+            if m0 < m1:
+                if x < m0:
+                    out.append((0, x, m0))
+                out.append((RES_5M, m0, m1))
+                out.append((0, m1, y))
+                return
+        out.append((0, x, y))
+
+    if wm_1h is not None:
+        h0, h1 = ceil_to(a, RES_1H), floor_to(min(b, wm_1h), RES_1H)
+        if h0 < h1:
+            if a < h0:
+                carve(a, h0)
+            out.append((RES_1H, h0, h1))
+            carve(h1, b)
+            return out
+    carve(a, b)
+    return out
+
+
+def totals_by_client(db: Session, a: datetime, b: datetime) -> dict[uuid.UUID, int] | None:
+    """Bytes (rx + tx) por cliente en [a, b], exactos. None si todavía no hay rollup."""
+    wm_1h, wm_5m = get_watermark(db, KEY_1H), get_watermark(db, KEY_5M)
+    if wm_5m is None:
+        return None
+    totals: dict[uuid.UUID, int] = {}
+    parts = segments(a, b, wm_1h, wm_5m)
+    for index, (res, x, y) in enumerate(parts):
+        last_raw = res == 0 and index == len(parts) - 1
+        if res == 0:
+            upper = TS.timestamp <= y if last_raw else TS.timestamp < y
+            stmt = (select(TS.client_id, func.sum(TS.rx_delta_bytes + TS.tx_delta_bytes))
+                    .where(TS.client_id.is_not(None), TS.timestamp >= x, upper).group_by(TS.client_id))
+        else:
+            stmt = (select(CR.client_id, func.sum(CR.rx_bytes + CR.tx_bytes))
+                    .where(CR.resolution == res, CR.bucket >= x, CR.bucket < y).group_by(CR.client_id))
+        for client_id, total in db.execute(stmt).all():
+            key = client_id if isinstance(client_id, uuid.UUID) else uuid.UUID(str(client_id))
+            totals[key] = totals.get(key, 0) + int(total or 0)
+    return totals
+
+
+def totals_by_hour_of_day(db: Session, a: datetime, b: datetime) -> dict[int, int] | None:
+    """Bytes (rx + tx) por hora del día (UTC) en [a, b], exactos. None si todavía no hay rollup."""
+    wm_1h, wm_5m = get_watermark(db, KEY_1H), get_watermark(db, KEY_5M)
+    if wm_5m is None:
+        return None
+    totals: dict[int, int] = {}
+    parts = segments(a, b, wm_1h, wm_5m)
+    for index, (res, x, y) in enumerate(parts):
+        last_raw = res == 0 and index == len(parts) - 1
+        if res == 0:
+            bucket = bucket_expr(db, TS.timestamp, RES_5M)
+            upper = TS.timestamp <= y if last_raw else TS.timestamp < y
+            stmt = (select(bucket, func.sum(TS.rx_delta_bytes + TS.tx_delta_bytes))
+                    .where(TS.client_id.is_not(None), TS.timestamp >= x, upper).group_by(bucket))
+        else:
+            stmt = (select(RR.bucket, func.sum(RR.rx_bytes + RR.tx_bytes))
+                    .where(RR.resolution == res, RR.bucket >= x, RR.bucket < y).group_by(RR.bucket))
+        for bucket_value, total in db.execute(stmt).all():
+            hour = aware(_to_dt(bucket_value)).astimezone(timezone.utc).hour
+            totals[hour] = totals.get(hour, 0) + int(total or 0)
+    return totals

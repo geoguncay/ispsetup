@@ -52,6 +52,11 @@ class Settings(BaseSettings):
     # Ver SystemSettings.ispsetup_server_ip.
     TRAFFIC_FLOW_PORT: int = 2055
 
+    # ── Agregados de tráfico (Fase 3 de docs/PLAN_ALMACENAMIENTO_TRAFICO.md) ─
+    # Los lectores usan los rollups solo con esto en true. Activar DESPUÉS de verificar los
+    # rollups contra el crudo (`python -m scripts.verify_traffic_rollups`).
+    TRAFFIC_ROLLUP_READS: bool = False
+
     # ── Colector NetFlow v9 (recibe lo que el modo Traffic Flow envía) ─
     NETFLOW_COLLECTOR_HOST: str = "0.0.0.0"
     NETFLOW_FLUSH_INTERVAL_SECONDS: int = 5

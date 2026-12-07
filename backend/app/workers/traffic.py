@@ -22,12 +22,15 @@ from app.workers.celery_app import celery_app
 from app.workers.locks import single_instance
 from app.services.bulk_insert import bulk_insert
 from app.services.netflow.keys import NETFLOW_SEEN_KEY
+from app.services.traffic_rollups import run_rollup
 from app.services.partitions import ensure_partition_exists, ensure_partitions_ahead  # noqa: F401  (re-export)
 from app.services.router.router_pool import router_pool
 
 logger = logging.getLogger(__name__)
 
 POLL_TRAFFIC_GATEWAY_TIMEOUT_SECONDS = 4.5
+# Presupuesto de rollup_traffic: por debajo del soft_time_limit (240 s) de su política.
+ROLLUP_BUDGET_SECONDS = 200
 
 
 @dataclass
@@ -461,5 +464,29 @@ def ensure_traffic_partitions():
     try:
         created = ensure_partitions_ahead(db, datetime.now(timezone.utc))
         logger.info("Particiones verificadas: %s", created)
+    finally:
+        db.close()
+
+
+@celery_app.task(name="app.workers.traffic.rollup_traffic")
+@single_instance("app.workers.traffic.rollup_traffic")
+def rollup_traffic():
+    """
+    Cada 5 min: calcula los agregados de tráfico (5 min y 1 h) que falten. Idempotente y
+    reanudable: si se agota el presupuesto de tiempo (primer backfill grande), la siguiente
+    pasada continúa desde la marca de agua.
+    """
+    db = database.SessionLocal()
+    try:
+        report = run_rollup(db, budget_seconds=ROLLUP_BUDGET_SECONDS)
+        logger.info(
+            "Rollup de tráfico: %s ventanas de 5 min, %s de 1 h (marcas %s / %s)%s",
+            report.windows_5m, report.windows_1h, report.watermark_5m, report.watermark_1h,
+            " — interrumpido por tiempo" if report.timed_out else "",
+        )
+    except Exception:
+        db.rollback()
+        logger.error("Error calculando los agregados de tráfico", exc_info=True)
+        raise
     finally:
         db.close()

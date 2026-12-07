@@ -95,6 +95,11 @@ celery_app.conf.update(
             "task": "app.workers.lb_traffic.rollup_lb_samples",
             "schedule": 300.0,  # segundos
         },
+        # Agregados de tráfico (5 min y 1 h) a partir del crudo
+        "rollup-traffic-5m": {
+            "task": "app.workers.traffic.rollup_traffic",
+            "schedule": 300.0,  # segundos
+        },
         # Particiones mensuales de tráfico creadas por adelantado (sin DDL en cada tick)
         "ensure-traffic-partitions": {
             "task": "app.workers.traffic.ensure_traffic_partitions",

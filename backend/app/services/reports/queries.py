@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.models.client import Client
 from app.models.client_plan import ClientPlan
 from app.models.invoice import Invoice
@@ -23,6 +24,7 @@ from app.models.router import Router
 from app.models.site import Site
 from app.models.suspension_log import SuspensionLog
 from app.models.traffic_sample import TrafficSample
+from app.services import traffic_rollups
 from app.schemas.reports import (
     ClientsMonthPoint,
     ClientsReport,
@@ -283,9 +285,80 @@ def get_clients_report(db: Session, date_from: datetime, date_to: datetime) -> C
 
 
 # ── Reporte de consumo ────────────────────────────────────────────────────────
+def _consumption_from_rollups(
+    db: Session, date_from: datetime, date_to: datetime, limit: int
+) -> ConsumptionReport | None:
+    """
+    Mismo informe, calculado desde los agregados (horas completas de 1 h, 5 min en los bordes
+    y crudo en lo último), con totales exactos. None si todavía no hay rollup.
+    """
+    totals = traffic_rollups.totals_by_client(db, date_from, date_to)
+    by_hour = traffic_rollups.totals_by_hour_of_day(db, date_from, date_to)
+    if totals is None or by_hour is None:
+        return None
+
+    top = sorted(totals.items(), key=lambda item: item[1], reverse=True)[:limit]
+    names_and_plans: dict = {}
+    if top:
+        client_rows = (
+            db.query(Client.id, Client.full_name, Plan.name)
+            .outerjoin(ClientPlan, (ClientPlan.cliente_id == Client.id) & (ClientPlan.estado == "activo"))
+            .outerjoin(Plan, Plan.id == ClientPlan.plan_id)
+            .filter(Client.id.in_([client_id for client_id, _ in top]))
+            .all()
+        )
+        names_and_plans = {cid: (name, plan_name) for cid, name, plan_name in client_rows}
+    top_consumers = [
+        TopConsumerPoint(
+            client_id=client_id,
+            client_name=names_and_plans.get(client_id, ("Cliente eliminado", None))[0],
+            plan_name=names_and_plans.get(client_id, (None, None))[1],
+            total_bytes=total,
+        )
+        for client_id, total in top
+    ]
+
+    by_plan_totals: dict = defaultdict(lambda: [0, 0])  # plan_id -> [bytes, clientes]
+    plan_names: dict = {}
+    if totals:
+        plan_rows = (
+            db.query(ClientPlan.cliente_id, ClientPlan.plan_id, Plan.name)
+            .join(Plan, Plan.id == ClientPlan.plan_id)
+            .filter(ClientPlan.estado == "activo", ClientPlan.cliente_id.in_(list(totals)))
+            .all()
+        )
+        for client_id, plan_id, name in plan_rows:
+            plan_names[plan_id] = name
+            by_plan_totals[plan_id][0] += totals[client_id]
+            by_plan_totals[plan_id][1] += 1
+    by_plan = [
+        PlanAveragePoint(
+            plan_id=plan_id,
+            plan_name=plan_names[plan_id],
+            avg_bytes_per_client=int(total_bytes / clients_count) if clients_count else 0,
+            clients_count=clients_count,
+        )
+        for plan_id, (total_bytes, clients_count) in by_plan_totals.items()
+    ]
+    by_plan.sort(key=lambda p: p.avg_bytes_per_client, reverse=True)
+
+    peak_hours = [
+        PeakHourPoint(hour=hour, total_bytes=total)
+        for hour, total in sorted(by_hour.items(), key=lambda item: item[1], reverse=True)
+    ]
+    return ConsumptionReport(
+        date_from=date_from, date_to=date_to, top_consumers=top_consumers, by_plan=by_plan, peak_hours=peak_hours
+    )
+
+
 def get_consumption_report(
     db: Session, date_from: datetime, date_to: datetime, limit: int = 10
 ) -> ConsumptionReport:
+    if settings.TRAFFIC_ROLLUP_READS:
+        report = _consumption_from_rollups(db, date_from, date_to, limit)
+        if report is not None:
+            return report
+
     total_expr = func.sum(TrafficSample.rx_delta_bytes + TrafficSample.tx_delta_bytes)
 
     top_rows = (

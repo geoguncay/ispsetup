@@ -59,6 +59,15 @@ Resultado: línea base para comprobar cada fase siguiente y decidir cuánto de l
 - Las migraciones van como revisiones de Alembic (ya disponible en esta rama).
 
 ### Fase 3 — Agregados (rollups) (3–4 días) · **resuelve las lecturas**
+**Estado (2026-12-07): implementada, con la lectura detrás de una bandera apagada.** Lo hecho y las diferencias con el diseño de abajo:
+- Dos tablas con `resolution` (300 / 3600 s) en la PK, en lugar de tres tablas por resolución: `traffic_client_rollups` y `traffic_router_rollups` (suma de los clientes de un router + `ticks_ok` y `ticks_with_data`), más `traffic_rollup_state` (marcas de agua). Migración `0004_traffic_rollups`. No se particionan todavía.
+- **Falta el nivel de 1 día.** Hay que decidir la zona horaria de los días (Ecuador no tiene horario de verano, pero `loc_timezone` es configurable). Los reportes de rango largo usan el de 1 h.
+- No se agregan las filas de interfaces (`client_id` nulo): ningún lector las usa.
+- Tarea `rollup_traffic` cada 5 min (cola `default`): idempotente, con solapamiento de 10 min / 1 h y reanudable si se agota el presupuesto de tiempo. Primer backfill: 200 000 filas en ~3 s en PostgreSQL local.
+- Lectura: los lectores combinan buckets calculados + crudo posterior a la marca de agua, así no hay desfase. **Se activa con `TRAFFIC_ROLLUP_READS=true`** y solo después de que `python -m scripts.verify_traffic_rollups` dé OK durante un periodo de prueba. Cubre: historial de cliente (> 6 h), gráfica de router (24 h, 7 d, 30 d) y el reporte de consumo (totales exactos: horas completas desde 1 h, 5 min en los bordes, crudo en lo último).
+- Diferencia conocida: las horas pico del reporte de consumo salen en UTC; el camino anterior usaba la zona de sesión de la base.
+- Pendiente: retención escalonada de los rollups (fase 1b) y el rollup diario.
+
 Tablas `traffic_rollup_5m`, `traffic_rollup_1h` y `traffic_rollup_1d`, con clave `(bucket, router_id, client_id|interface)` y columnas:
 - `rx_bytes`, `tx_bytes`: suma de deltas.
 - `rx_rate_max`, `tx_rate_max`: máximo (se agrega bien entre buckets).

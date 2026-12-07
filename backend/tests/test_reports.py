@@ -269,6 +269,42 @@ def test_consumption_report_top_consumers_and_peak_hours():
     db.close()
 
 
+def test_consumption_report_desde_rollups_coincide_con_el_crudo(monkeypatch):
+    from app.core.config import settings
+    from app.services import traffic_rollups
+
+    db = TestingSessionLocal()
+    router = Router(name="R1", ip="10.0.0.1", api_port=8728, api_username="a", password_enc="x")
+    db.add(router)
+    db.flush()
+    plan = Plan(name="Plan A", speed_down_mbps=10, speed_up_mbps=5, price=20.0)
+    db.add(plan)
+    db.flush()
+    c1 = _client(db, router, "Cliente Grande", "1710000040")
+    c2 = _client(db, router, "Cliente Chico", "1710000041")
+    db.add(ClientPlan(cliente_id=c1.id, plan_id=plan.id, estado="activo"))
+    db.add(ClientPlan(cliente_id=c2.id, plan_id=plan.id, estado="activo"))
+    db.flush()
+    # Muestras en bordes de hora y de bucket, y otra pasada la marca de agua.
+    for client, minute, rx in ((c1, 0, 1000), (c1, 7, 300), (c1, 59, 40), (c2, 5, 100),
+                               (c1, 600, 5000), (c2, 1200, 70)):
+        db.add(TrafficSample(id=uuid.uuid4(), router_id=router.id, client_id=client.id, rx_delta_bytes=rx,
+                             tx_delta_bytes=rx, timestamp=datetime(2026, 3, 1, 0, 0, tzinfo=timezone.utc)
+                             + timedelta(minutes=minute)))
+    db.commit()
+    date_from = datetime(2026, 3, 1, 0, 7, tzinfo=timezone.utc)
+    date_to = datetime(2026, 3, 1, 20, 0, tzinfo=timezone.utc)
+
+    expected = get_consumption_report(db, date_from, date_to, limit=5)
+    traffic_rollups.run_rollup(db, datetime(2026, 3, 1, 21, 0, tzinfo=timezone.utc))
+    monkeypatch.setattr(settings, "TRAFFIC_ROLLUP_READS", True)
+    actual = get_consumption_report(db, date_from, date_to, limit=5)
+
+    assert actual.model_dump() == expected.model_dump()
+    assert actual.top_consumers[0].total_bytes == 2 * (300 + 40 + 5000)
+    db.close()
+
+
 # ── Reporte de mora ────────────────────────────────────────────────────────────
 def test_overdue_report_computes_days_overdue_and_totals():
     db = TestingSessionLocal()

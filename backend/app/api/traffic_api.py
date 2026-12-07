@@ -5,13 +5,17 @@ import asyncio
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect, status
 from sqlalchemy import func, and_, text
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.database import SessionLocal
+from app.models.traffic_rollup import RES_1H, RES_5M
+from app.services import traffic_rollups as rollups
 from app.core.deps import get_db, AdminOrTechnician, DBSession
 from app.core.security import decode_token
 from app.core.redis import redis_client
@@ -33,6 +37,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/traffic", tags=["traffic"])
 
 TRAFFIC_GAP_THRESHOLD = timedelta(seconds=15)
+# Por debajo de esta duración se sigue leyendo el crudo (hay pocas filas y da el detalle de 1 min).
+ROLLUP_MIN_RANGE = timedelta(hours=6)
 
 
 def _find_gaps(
@@ -338,7 +344,19 @@ def get_client_traffic_history(
         .order_by(text("interval_time"))
     )
 
-    results = query.all()
+    results = None
+    if settings.TRAFFIC_ROLLUP_READS and duration > ROLLUP_MIN_RANGE:
+        # Rangos largos: agregados de 5 min (hasta 2 d) o 1 h, con el crudo posterior a su marca.
+        resolution = RES_5M if duration <= timedelta(days=2) else RES_1H
+        series = rollups.read_client_series(db, client_id, start_time, end_time, resolution)
+        if series is not None:
+            bin_seconds = 300 if duration <= timedelta(days=2) else 3600 if duration <= timedelta(days=14) else 14400
+            results = [
+                SimpleNamespace(interval_time=b, download_bytes=rx, upload_bytes=tx)
+                for b, rx, tx in rollups.client_volume_points(series, bin_seconds)
+            ]
+    if results is None:
+        results = query.all()
     samples = []
     
     for row in results:
@@ -462,7 +480,18 @@ def get_router_traffic_history(
         .order_by(text("interval_time"))
     )
 
-    results = query.all()
+    results = None
+    if settings.TRAFFIC_ROLLUP_READS and range != "1h":
+        resolution = RES_5M if range == "24h" else RES_1H
+        series = rollups.read_router_series(db, router_id, start_time, now, resolution)
+        if series is not None:
+            bin_seconds = {"24h": 300, "7d": 3600}.get(range, 14400)
+            results = [
+                SimpleNamespace(interval_time=b, rx_rate=rx, tx_rate=tx)
+                for b, rx, tx in rollups.router_rate_points(series, bin_seconds)
+            ]
+    if results is None:
+        results = query.all()
     samples = []
     
     for row in results:
