@@ -7,7 +7,6 @@ from datetime import datetime, timezone
 import json
 import uuid
 
-from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core import database
@@ -18,45 +17,12 @@ from app.models.traffic_sample import TrafficSample
 from app.core.redis import new_cache_client
 from app.workers.celery_app import celery_app
 from app.workers.locks import single_instance
+from app.services.partitions import ensure_partition_exists, ensure_partitions_ahead  # noqa: F401  (re-export)
 from app.services.router.router_pool import router_pool
 
 logger = logging.getLogger(__name__)
 
 POLL_TRAFFIC_GATEWAY_TIMEOUT_SECONDS = 4.5
-
-
-def ensure_partition_exists(db: Session, dt: datetime) -> str:
-    """
-    Asegura que exista la partición de PostgreSQL para el mes correspondiente.
-    Retorna el nombre de la partición. En SQLite no realiza ninguna acción.
-    """
-    if db.bind.dialect.name == "sqlite":
-        return "traffic_samples"
-
-    partition_name = f"traffic_samples_y{dt.year}m{dt.month:02d}"
-    start_date = f"{dt.year}-{dt.month:02d}-01"
-    
-    # Calcular siguiente mes
-    next_month = dt.month + 1
-    next_year = dt.year
-    if next_month > 12:
-        next_month = 1
-        next_year += 1
-    end_date = f"{next_year}-{next_month:02d}-01"
-
-    query = f"""
-    CREATE TABLE IF NOT EXISTS {partition_name} 
-    PARTITION OF traffic_samples 
-    FOR VALUES FROM ('{start_date}') TO ('{end_date}');
-    """
-    try:
-        db.execute(text(query))
-        db.commit()
-        logger.debug(f"Partición de base de datos verificada: {partition_name}")
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Error al crear partición {partition_name}: {e}")
-    return partition_name
 
 
 def sync_poll_router(router: Router, static_ips_map: dict, now: datetime) -> tuple[list[dict], list[dict]]:
@@ -415,5 +381,21 @@ def poll_traffic():
 
     except Exception as e:
         logger.error(f"Error general en poll_traffic: {e}", exc_info=True)
+    finally:
+        db.close()
+
+
+@celery_app.task(name="app.workers.traffic.ensure_traffic_partitions")
+@single_instance("app.workers.traffic.ensure_traffic_partitions")
+def ensure_traffic_partitions():
+    """
+    Tarea diaria: crea el mes actual y los siguientes de traffic_samples y lb_interface_samples,
+    para que el camino de escritura no tenga que hacer DDL. Los errores se registran (nivel
+    ERROR) y la tarea se reintenta al día siguiente; el camino caliente cubre el mes en curso.
+    """
+    db = database.SessionLocal()
+    try:
+        created = ensure_partitions_ahead(db, datetime.now(timezone.utc))
+        logger.info("Particiones verificadas: %s", created)
     finally:
         db.close()

@@ -29,7 +29,7 @@ from app.models.router import Router
 from app.models.static_ip import StaticIP
 from app.models.traffic_sample import TrafficSample
 from app.services.netflow.parser import TemplateFields, TemplateKey, parse_packet
-from app.workers.traffic import ensure_partition_exists
+from app.services.partitions import ensure_partition_exists
 
 logger = logging.getLogger(__name__)
 

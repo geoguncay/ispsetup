@@ -95,6 +95,11 @@ celery_app.conf.update(
             "task": "app.workers.lb_traffic.rollup_lb_samples",
             "schedule": 300.0,  # segundos
         },
+        # Particiones mensuales de tráfico creadas por adelantado (sin DDL en cada tick)
+        "ensure-traffic-partitions": {
+            "task": "app.workers.traffic.ensure_traffic_partitions",
+            "schedule": crontab(hour=0, minute=30),
+        },
         # Generación de facturas: se evalúa cada hora; el día y la hora reales
         # de generación de cada cliente se resuelven en la tarea según
         # Ajustes > Facturación (día fijo o día de corte del cliente).
