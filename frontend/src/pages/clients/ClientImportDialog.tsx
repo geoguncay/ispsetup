@@ -135,9 +135,9 @@ function randomCoordNear(lat: number, lng: number, radiusM = 1000) {
 
 const downloadTemplate = () =>
   downloadCsv('plantilla_clientes.csv', [
-    ['apellidos', 'nombres', 'cedula', 'telefono', 'direccion', 'email', 'plan', 'tipo', 'ip', 'usuario_ppp', 'contraseña_ppp'],
-    ['Perez Garcia', 'Juan Andres', '1710034065', '0998887766', 'Av. Amazonas 123 y Colon, Quito', 'juan@example.com', 'Plan Hogar 50Mbps', 'static', '192.168.10.50', '', ''],
-    ['Lopez Lopez', 'Maria', '1710034065', '0991112233', 'Av. 12 de Octubre, Quito', 'maria@example.com', 'Plan Hogar 50Mbps', 'pppoe', '', 'maria_ppp', 'clave456'],
+    ['apellidos', 'nombres', 'cedula', 'telefono', 'direccion', 'email', 'plan', 'tipo', 'medio', 'ip', 'usuario_ppp', 'contraseña_ppp'],
+    ['Perez Garcia', 'Juan Andres', '1710034065', '0998887766', 'Av. Amazonas 123 y Colon, Quito', 'juan@example.com', 'Plan Hogar 50Mbps', 'static', 'radio', '192.168.10.50', '', ''],
+    ['Lopez Lopez', 'Maria', '1710034065', '0991112233', 'Av. 12 de Octubre, Quito', 'maria@example.com', 'Plan Hogar 50Mbps', 'pppoe', 'fibra', '', 'maria_ppp', 'clave456'],
   ])
 
 const mappingStorageKey = (headers: string[]) =>
@@ -157,6 +157,8 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess, embedded = fals
   const [showMapping, setShowMapping] = useState(false)
 
   const [selectedRouterId, setSelectedRouterId] = useState('')
+  // Medio para las filas cuyo archivo no lo trae ('' = sin especificar)
+  const [defaultMedium, setDefaultMedium] = useState<'' | 'radio' | 'fiber'>('')
   const [assignCoordinates, setAssignCoordinates] = useState(true)
   const [planMappings, setPlanMappings] = useState<Record<string, string>>({})
   const [overrides, setOverrides] = useState<Record<number, Record<string, string>>>({})
@@ -207,6 +209,7 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess, embedded = fals
     setColumnMapping({})
     setShowMapping(false)
     setSelectedRouterId(fixedRouterId ?? '')
+    setDefaultMedium('')
     setAssignCoordinates(true)
     setPlanMappings({})
     setOverrides({})
@@ -322,7 +325,7 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess, embedded = fals
       obj.telefono = normalizePhone(obj.telefono)
       obj.mac = normalizeMac(obj.mac)
       obj.tipo = normalizeAccess(obj.tipo, obj.ppp_username ? 'pppoe' : 'static')
-      obj.medio = normalizeMedium(obj.medio)
+      obj.medio = obj.medio ? normalizeMedium(obj.medio) : (defaultMedium || 'unspecified')
 
       const planRaw = obj.plan
       obj.plan = resolvePlan(planRaw)
@@ -331,7 +334,8 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess, embedded = fals
       return obj
     })
     return { payloadRows: rows, unresolvedPlans: Array.from(unresolved).sort() }
-  }, [csvRows, columnMapping, overrides, planMappings, dbPlans, selectedRouterId])
+  }, [csvRows, columnMapping, overrides, planMappings, dbPlans, selectedRouterId, defaultMedium])
+  const unspecifiedMediumCount = payloadRows.filter(r => r.medio === 'unspecified').length
 
   // Validación automática (con debounce) cada vez que cambian los datos
   useEffect(() => {
@@ -592,6 +596,17 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess, embedded = fals
                     <option value="">-- Seleccionar router --</option>
                     {dbMikroTiks.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
                   </select>
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-foreground">Medio de los clientes sin medio en el archivo</label>
+                  <select value={defaultMedium} onChange={e => setDefaultMedium(e.target.value as '' | 'radio' | 'fiber')} className="input-field cursor-pointer text-sm">
+                    <option value="">Sin especificar</option>
+                    <option value="radio">Radio</option>
+                    <option value="fiber">Fibra</option>
+                  </select>
+                  {unspecifiedMediumCount > 0 && (
+                    <p className="text-[11px] text-amber-400">{unspecifiedMediumCount} cliente(s) quedarán con medio «sin especificar».</p>
+                  )}
                 </div>
                 <label className={`flex items-start gap-2.5 p-3 rounded-lg border text-xs select-none ${routerHasCoords ? 'cursor-pointer bg-secondary/30 border-border/40' : 'opacity-50 cursor-not-allowed bg-secondary/10 border-border/20'}`}>
                   <input
