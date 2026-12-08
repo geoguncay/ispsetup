@@ -25,14 +25,11 @@ interface Plan {
   speed_down_kbps?: number
   speed_up_kbps?: number
   description?: string
-  limit_at_down_kbps?: number | null
-  limit_at_up_kbps?: number | null
   burst_threshold_down_kbps?: number | null
   burst_threshold_up_kbps?: number | null
   burst_limit_down_kbps?: number | null
   burst_limit_up_kbps?: number | null
   burst_time_seconds?: number | null
-  priority?: number | null
   address_list?: string | null
   parent?: string | null
   fup_enabled?: boolean
@@ -59,14 +56,11 @@ const planSchema = z.object({
   price: z.coerce.number().min(0.01, 'Mínimo $0.01'),
   speed_down_kbps: z.coerce.number().min(1, 'Mínimo 1 Kbps'),
   speed_up_kbps: z.coerce.number().min(1, 'Mínimo 1 Kbps'),
-  limit_at_down_kbps: optionalNumber,
-  limit_at_up_kbps: optionalNumber,
   burst_threshold_down_kbps: optionalNumber,
   burst_threshold_up_kbps: optionalNumber,
   burst_limit_down_kbps: burstNumber,
   burst_limit_up_kbps: burstNumber,
   burst_time_seconds: burstNumber,
-  priority: z.coerce.number().min(1).max(8).default(8).optional().nullable(),
   fup_enabled: z.boolean().default(false),
   fup_threshold_gb: optionalNumber,
   fup_reduction_type: z.enum(['percentage', 'fixed']).optional().nullable(),
@@ -203,14 +197,11 @@ export function PlansPage() {
       price: 15.0,
       speed_down_kbps: 20000,
       speed_up_kbps: 10000,
-      limit_at_down_kbps: null,
-      limit_at_up_kbps: null,
       burst_threshold_down_kbps: null,
       burst_threshold_up_kbps: null,
       burst_limit_down_kbps: null,
       burst_limit_up_kbps: null,
       burst_time_seconds: null,
-      priority: 8,
       fup_enabled: false,
       fup_threshold_gb: null,
       fup_reduction_type: null,
@@ -230,14 +221,11 @@ export function PlansPage() {
       price: plan.price,
       speed_down_kbps: plan.speed_down_kbps || (plan.speed_down_mbps * 1000),
       speed_up_kbps: plan.speed_up_kbps || (plan.speed_up_mbps * 1000),
-      limit_at_down_kbps: plan.limit_at_down_kbps,
-      limit_at_up_kbps: plan.limit_at_up_kbps,
       burst_threshold_down_kbps: plan.burst_threshold_down_kbps,
       burst_threshold_up_kbps: plan.burst_threshold_up_kbps,
       burst_limit_down_kbps: plan.burst_limit_down_kbps ?? null,
       burst_limit_up_kbps: plan.burst_limit_up_kbps ?? null,
       burst_time_seconds: plan.burst_time_seconds ?? null,
-      priority: plan.priority || 8,
       fup_enabled: plan.fup_enabled || false,
       fup_threshold_gb: plan.fup_threshold_gb ?? null,
       fup_reduction_type: plan.fup_reduction_type ?? null,
@@ -248,14 +236,12 @@ export function PlansPage() {
     setDialogOpen(true)
   }
 
-  const hasAdvancedConfig = (values: Pick<Plan, 'limit_at_down_kbps' | 'limit_at_up_kbps' | 'burst_threshold_down_kbps' | 'burst_threshold_up_kbps' | 'burst_limit_down_kbps' | 'burst_limit_up_kbps' | 'burst_time_seconds' | 'priority'> | null) => {
+  const hasAdvancedConfig = (values: Pick<Plan, 'burst_threshold_down_kbps' | 'burst_threshold_up_kbps' | 'burst_limit_down_kbps' | 'burst_limit_up_kbps' | 'burst_time_seconds'> | null) => {
     if (!values) return false
     const isPositive = (v: unknown) => { const n = Number(v); return !isNaN(n) && n > 0 }
     return Boolean(
-      isPositive(values.limit_at_down_kbps) || isPositive(values.limit_at_up_kbps) ||
       isPositive(values.burst_threshold_down_kbps) || isPositive(values.burst_threshold_up_kbps) ||
-      isPositive(values.burst_limit_down_kbps) || isPositive(values.burst_limit_up_kbps) || isPositive(values.burst_time_seconds) ||
-      (values.priority && Number(values.priority) !== 8)
+      isPositive(values.burst_limit_down_kbps) || isPositive(values.burst_limit_up_kbps) || isPositive(values.burst_time_seconds)
     )
   }
 
@@ -337,7 +323,7 @@ export function PlansPage() {
                       {(hasAdvancedConfig(plan) || plan.fup_enabled) && (
                         <div className="flex items-center gap-1 mt-1">
                           {hasAdvancedConfig(plan) && (
-                            <span className="text-[10px] font-medium px-1.5 py-[1px] rounded border border-brand-500/25 text-brand-400" title="Limit At, Burst Threshold o Prioridad configurados">
+                            <span className="text-[10px] font-medium px-1.5 py-[1px] rounded border border-brand-500/25 text-brand-400" title="Ráfaga (burst) configurada">
                               Avanzado
                             </span>
                           )}
@@ -552,7 +538,7 @@ export function PlansPage() {
                     </div>
                   </div>
 
-                  {/* Botón Avanzado: Limit At, Burst Threshold, Prioridad */}
+                  {/* Botón Avanzado: ráfaga (burst) */}
                   <button
                     type="button"
                     onClick={() => setAdvancedModalOpen(true)}
@@ -685,7 +671,7 @@ export function PlansPage() {
         document.body
       )}
 
-      {/* Modal Avanzado: Limit At / Burst Threshold / Prioridad */}
+      {/* Modal Avanzado: ráfaga (burst) */}
       {dialogOpen && advancedModalOpen && createPortal(
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm overflow-y-auto py-10">
           <div className="glass-card w-full max-w-2xl mx-4 animate-fade-in my-auto">
@@ -706,34 +692,8 @@ export function PlansPage() {
             <div className="p-5 space-y-6">
               <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-400">
                 La ráfaga se aplica a los clientes con IP estática (colas simples) y a los PPPoE (perfil PPP).
-                Límite garantizado y prioridad solo aplican a colas simples. Con PCQ o sin control de velocidad
-                en el router no se aplican.
+                Con PCQ o sin control de velocidad en el router no se aplica.
               </p>
-              {/* Limit At */}
-              <div>
-                <label className="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">Limit At</label>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-foreground mb-1.5">Descarga (Kbps)</label>
-                    <input
-                      type="number"
-                      placeholder="Opcional"
-                      {...register('limit_at_down_kbps')}
-                      className="input-field font-mono text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-foreground mb-1.5">Subida (Kbps)</label>
-                    <input
-                      type="number"
-                      placeholder="Opcional"
-                      {...register('limit_at_up_kbps')}
-                      className="input-field font-mono text-sm"
-                    />
-                  </div>
-                </div>
-              </div>
-
               <BurstEditor
                 register={register}
                 setValue={setValue}
@@ -744,21 +704,6 @@ export function PlansPage() {
               {errors.burst_time_seconds?.message && (
                 <p className="text-xs text-destructive">{String(errors.burst_time_seconds.message)}</p>
               )}
-
-              {/* Prioridad */}
-              <div>
-                <label className="block text-xs font-medium text-foreground mb-1.5">Prioridad</label>
-                <select
-                  {...register('priority')}
-                  className="input-field text-sm"
-                >
-                  {[1, 2, 3, 4, 5, 6, 7, 8].map((prio) => (
-                    <option key={prio} value={prio} className="bg-background text-foreground">
-                      {prio} {prio === 8 ? '(Mín)' : prio === 1 ? '(Máx)' : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
             </div>
 
             <div className="flex gap-3 border-t border-border/50 p-5">

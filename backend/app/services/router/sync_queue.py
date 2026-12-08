@@ -126,14 +126,11 @@ def _dispatch(router: Router, item: RouterSyncQueue, db: Session) -> None:
             speed_up=p["speed_up"],
             speed_down=p["speed_down"],
             plan_name=p["plan_name"],
-            limit_at_up=p.get("limit_at_up"),
-            limit_at_down=p.get("limit_at_down"),
             burst_threshold_up=p.get("burst_threshold_up"),
             burst_threshold_down=p.get("burst_threshold_down"),
             burst_limit_up=p.get("burst_limit_up"),
             burst_limit_down=p.get("burst_limit_down"),
             burst_time=p.get("burst_time"),
-            priority=p.get("priority"),
             parent=p.get("parent"),
         )
 

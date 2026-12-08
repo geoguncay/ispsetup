@@ -66,12 +66,9 @@ def sync_router_clients(db: Session, router: Router) -> dict:
                 speed_up=p.speed_up_kbps,
                 speed_down=p.speed_down_kbps,
                 plan_name=p.name,
-                limit_at_up=p.limit_at_up_kbps,
-                limit_at_down=p.limit_at_down_kbps,
                 burst_threshold_up=p.burst_threshold_up_kbps,
                 burst_threshold_down=p.burst_threshold_down_kbps,
                 **plan_burst_kwargs(p),
-                priority=p.priority,
                 parent=parent,
             )
             synced += 1
@@ -82,12 +79,9 @@ def sync_router_clients(db: Session, router: Router) -> dict:
                 "speed_up": p.speed_up_kbps,
                 "speed_down": p.speed_down_kbps,
                 "plan_name": p.name,
-                "limit_at_up": p.limit_at_up_kbps,
-                "limit_at_down": p.limit_at_down_kbps,
                 "burst_threshold_up": p.burst_threshold_up_kbps,
                 "burst_threshold_down": p.burst_threshold_down_kbps,
                 **plan_burst_kwargs(p),
-                "priority": p.priority,
                 "parent": parent,
             })
             pending += 1

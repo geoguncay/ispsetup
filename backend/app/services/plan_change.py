@@ -57,12 +57,9 @@ def apply_plan_change(db: Session, client: Client, new_plan: Plan, commit: bool 
             speed_up=new_plan.speed_up_kbps,
             speed_down=new_plan.speed_down_kbps,
             plan_name=new_plan.name,
-            limit_at_up=new_plan.limit_at_up_kbps,
-            limit_at_down=new_plan.limit_at_down_kbps,
             burst_threshold_up=new_plan.burst_threshold_up_kbps,
             burst_threshold_down=new_plan.burst_threshold_down_kbps,
             **plan_burst_kwargs(new_plan),
-            priority=new_plan.priority,
             parent=get_clean_parent_name(client.router.parent_queue or new_plan.parent),
         )
     elif client.access_method == "pppoe" and client.pppoe_secret:

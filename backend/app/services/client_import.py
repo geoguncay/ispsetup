@@ -236,12 +236,9 @@ def import_clients(
                             speed_up=p.speed_up_kbps,
                             speed_down=p.speed_down_kbps,
                             plan_name=p.name,
-                            limit_at_up=p.limit_at_up_kbps,
-                            limit_at_down=p.limit_at_down_kbps,
                             burst_threshold_up=p.burst_threshold_up_kbps,
                             burst_threshold_down=p.burst_threshold_down_kbps,
                             **plan_burst_kwargs(p),
-                            priority=p.priority,
                             parent=get_clean_parent_name(r.parent_queue or p.parent),
                         )
                     except Exception as _e:
@@ -251,12 +248,9 @@ def import_clients(
                             "speed_up": p.speed_up_kbps,
                             "speed_down": p.speed_down_kbps,
                             "plan_name": p.name,
-                            "limit_at_up": p.limit_at_up_kbps,
-                            "limit_at_down": p.limit_at_down_kbps,
                             "burst_threshold_up": p.burst_threshold_up_kbps,
                             "burst_threshold_down": p.burst_threshold_down_kbps,
                             **plan_burst_kwargs(p),
-                            "priority": p.priority,
                             "parent": get_clean_parent_name(r.parent_queue or p.parent),
                         })
                         _sync_pending = True

@@ -88,14 +88,11 @@ def sync_client_queue(
     speed_up: int,  # in Kbps
     speed_down: int,  # in Kbps
     plan_name: str,
-    limit_at_up: int | None = None,
-    limit_at_down: int | None = None,
     burst_threshold_up: int | None = None,
     burst_threshold_down: int | None = None,
     burst_limit_up: int | None = None,
     burst_limit_down: int | None = None,
     burst_time: int | None = None,
-    priority: int | None = None,
     parent: str | None = None,
 ) -> None:
     """
@@ -177,11 +174,10 @@ def sync_client_queue(
             if parent_name and parent_name != 'none':
                 params["parent"] = parent_name
 
-            # Parámetros avanzados
-            if limit_at_up and limit_at_down:
-                params["limit-at"] = f"{limit_at_up}k/{limit_at_down}k"
-            else:
-                params["limit-at"] = "0/0"
+            # Sin limit-at ni prioridad por plan: se fijan valores neutros para que una cola
+            # que los tuviera configurados desde antes los pierda al sincronizarse.
+            params["limit-at"] = "0/0"
+            params["priority"] = "8/8"
 
             if burst_is_configured(burst_limit_up, burst_limit_down, burst_threshold_up, burst_threshold_down, burst_time):
                 params["burst-limit"] = f"{burst_limit_up}k/{burst_limit_down}k"
@@ -192,11 +188,6 @@ def sync_client_queue(
                 params["burst-limit"] = "0/0"
                 params["burst-threshold"] = "0/0"
                 params["burst-time"] = "0s/0s"
-
-            if priority:
-                params["priority"] = f"{priority}/{priority}"
-            else:
-                params["priority"] = "8/8"
 
             if existing:
                 entry = existing[0]

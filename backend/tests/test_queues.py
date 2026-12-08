@@ -132,14 +132,11 @@ def test_create_client_creates_queue(mock_sync_queue, mock_sync_ip, client: Test
         speed_up=10000,
         speed_down=20000,
         plan_name="Plan Fibra 20M",
-        limit_at_up=None,
-        limit_at_down=None,
         burst_threshold_up=None,
         burst_threshold_down=None,
         burst_limit_up=None,
         burst_limit_down=None,
         burst_time=None,
-        priority=8,
         parent="isp_padre"
     )
 
