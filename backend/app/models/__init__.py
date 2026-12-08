@@ -2,7 +2,9 @@ from app.models.user import User
 from app.models.router import Router
 from app.models.load_balancer import LoadBalancer
 from app.models.load_balancer_script_run import LoadBalancerScriptRun
+from app.models.load_balancer_port_event import LoadBalancerPortEvent
 from app.models.load_balancer_interface_sample import LoadBalancerInterfaceSample
+from app.models.load_balancer_interface_hourly import LoadBalancerInterfaceHourly
 from app.models.company import Company
 from app.models.plan import Plan
 from app.models.client import Client

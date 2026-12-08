@@ -25,4 +25,4 @@ class AuditLog(Base):
         DateTime(timezone=True), server_default=func.now(), index=True
     )
 
-    user: Mapped["User"] = relationship("User", foreign_keys=[user_id], lazy="select")  # type: ignore[name-defined]
+    user: Mapped["User"] = relationship("User", foreign_keys=[user_id], lazy="select")  # type: ignore[name-defined]  # noqa: F821

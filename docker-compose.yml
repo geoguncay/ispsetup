@@ -1,98 +1,119 @@
+x-backend: &backend
+  build:
+    context: ./backend
+    dockerfile: Dockerfile
+    target: development
+  restart: unless-stopped
+  env_file: .env
+  volumes:
+    - ./backend:/app
+  networks:
+    - isp_net
+
+x-role-deps: &role_deps
+  postgres:
+    condition: service_healthy
+  redis:
+    condition: service_healthy
+  migrate:
+    condition: service_completed_successfully
+
 services:
   # ─────────────────────────────────────────────
-  # API FastAPI
+  # Una sola imagen, varios roles: `python -m app.run <rol>`
+  # (api | worker | beat | collector | migrate). Ver docs/ARQUITECTURA_ROLES.md
   # ─────────────────────────────────────────────
+
+  # Migra el esquema y siembra el admin; termina y el resto arranca después.
+  migrate:
+    <<: *backend
+    container_name: migrate
+    restart: "no"
+    command: python -m app.run migrate
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   api:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-      target: development
+    <<: *backend
     container_name: api
-    restart: unless-stopped
-    env_file: .env
-    volumes:
-      - ./backend:/app
+    command: python -m app.run api
     ports:
       - '8000:8000'
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    networks:
-      - isp_net
+    healthcheck:
+      test: ['CMD', 'python', '-c', "import urllib.request as u; u.urlopen('http://localhost:8000/api/ready', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    depends_on: *role_deps
 
-  # ─────────────────────────────────────────────
-  # Celery Worker
-  # ─────────────────────────────────────────────
-  celery-worker:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-      target: development
-    container_name: celery_worker
-    restart: unless-stopped
-    env_file: .env
-    command: celery -A app.workers.celery_app worker --loglevel=info --concurrency=2
+  # Workers Celery por cola (app/workers/policy.py). Cada uno escala con
+  # `docker compose up -d --scale worker-poll=N` (sin container_name).
+  #   worker-poll    health checks y tráfico (cada 5–30 s); aislado para que
+  #                  un router lento no retrase facturación ni suspensiones.
+  #   worker-default facturación, suspensiones y resúmenes en BD.
+  # La cola `device` (acciones interactivas sobre equipos) se activa en la Fase 4.
+  worker-poll:
+    <<: *backend
+    command: python -m app.run worker
+    environment:
+      CELERY_QUEUES: poll
+      CELERY_CONCURRENCY: "4"
+    healthcheck: &worker_health
+      test: ['CMD-SHELL', 'celery -A app.workers.celery_app inspect ping -d celery@$$HOSTNAME -t 5']
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    depends_on: *role_deps
+
+  worker-default:
+    <<: *backend
+    command: python -m app.run worker
+    environment:
+      CELERY_QUEUES: default
+      CELERY_CONCURRENCY: "2"
+      BACKUP_DIR: /backups          # respaldos de BD (pg_dump); carpeta ./backups del host
     volumes:
       - ./backend:/app
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    networks:
-      - isp_net
+      - ./backups:/backups
+    healthcheck: *worker_health
+    depends_on: *role_deps
 
-  # ─────────────────────────────────────────────
-  # Celery Beat (scheduler)
-  # ─────────────────────────────────────────────
-  celery-beat:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-      target: development
+  # Planificador: DEBE ser una sola instancia (no escalar).
+  beat:
+    <<: *backend
     container_name: celery_beat
-    restart: unless-stopped
-    env_file: .env
-    command: celery -A app.workers.celery_app beat --loglevel=info --scheduler celery.beat.PersistentScheduler -s /app/celerybeat/celerybeat-schedule
+    command: python -m app.run beat
     volumes:
       - ./backend:/app
       - celery_beat_data:/app/celerybeat
-    depends_on:
-      redis:
-        condition: service_healthy
-      postgres:
-        condition: service_healthy
-    networks:
-      - isp_net
+    healthcheck:
+      test: ['CMD-SHELL', 'test -n "$$(find /app/celerybeat -name celerybeat-schedule* -mmin -5)"']
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    depends_on: *role_deps
 
-  # ─────────────────────────────────────────────
   # Colector NetFlow v9 — recibe lo que los routers en modo "Traffic Flow"
   # envían (ver app/services/router/router_configuration.py) y alimenta
-  # traffic_samples / el pub-sub de tráfico en vivo. Ver
-  # app/services/netflow/collector.py.
-  # ─────────────────────────────────────────────
-  netflow-collector:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-      target: development
+  # traffic_samples / el pub-sub de tráfico en vivo.
+  collector:
+    <<: *backend
     container_name: netflow_collector
-    restart: unless-stopped
-    env_file: .env
-    command: python -m app.services.netflow.collector
-    volumes:
-      - ./backend:/app
+    command: python -m app.run collector
     ports:
       - '${TRAFFIC_FLOW_PORT:-2055}:${TRAFFIC_FLOW_PORT:-2055}/udp'
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    networks:
-      - isp_net
+    # El colector toca /tmp/collector.heartbeat en cada vaciado (cada 5 s), haya o no tráfico UDP.
+    healthcheck:
+      test: ['CMD', 'python', '-c', "import os,sys,time; sys.exit(0 if time.time()-os.path.getmtime('/tmp/collector.heartbeat')<30 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    depends_on: *role_deps
 
   # ─────────────────────────────────────────────
   # PostgreSQL
@@ -125,7 +146,9 @@ services:
     image: redis:7-alpine
     container_name: redis
     restart: unless-stopped
-    command: redis-server --appendonly yes
+    # noeviction: Redis es el broker de Celery y guarda las sesiones; nunca debe descartar claves.
+    # Bases lógicas: 0 broker/locks, 1 caché y pub/sub, 2 sesiones (ver Settings.redis_*_url).
+    command: redis-server --appendonly yes --maxmemory-policy noeviction
     volumes:
       - redis_data:/data
     ports:

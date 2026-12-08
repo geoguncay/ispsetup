@@ -21,6 +21,7 @@ interface AuthState {
   isLoading: boolean
 
   login: (email: string, password: string) => Promise<void>
+  completeFirstRun: (accessToken: string, refreshToken: string) => Promise<void>
   logout: () => Promise<void>
   fetchMe: () => Promise<void>
 }
@@ -43,6 +44,13 @@ export const useAuthStore = create<AuthState>((set) => ({
     } finally {
       set({ isLoading: false })
     }
+  },
+
+  completeFirstRun: async (accessToken, refreshToken) => {
+    localStorage.setItem('access_token', accessToken)
+    localStorage.setItem('refresh_token', refreshToken)
+    const { data: me } = await api.get('/auth/me')
+    set({ user: me, isAuthenticated: true })
   },
 
   logout: async () => {

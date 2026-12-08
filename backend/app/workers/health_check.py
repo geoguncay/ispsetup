@@ -8,11 +8,13 @@ from app.core.database import SessionLocal
 from app.models.router import Router
 from app.services.router.health import check_router_health
 from app.workers.celery_app import celery_app
+from app.workers.locks import single_instance
 
 logger = logging.getLogger(__name__)
 
 
 @celery_app.task(name="app.workers.health_check.check_all_routers", bind=True, max_retries=0)
+@single_instance("app.workers.health_check.check_all_routers")
 def check_all_routers(self):
     """
     Recorre todos los routers activos y actualiza su estado en Redis.

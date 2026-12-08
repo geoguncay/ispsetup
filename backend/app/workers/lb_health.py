@@ -8,11 +8,13 @@ from app.core.database import SessionLocal
 from app.models.load_balancer import LoadBalancer
 from app.services.load_balancer.health import check_load_balancer_health
 from app.workers.celery_app import celery_app
+from app.workers.locks import single_instance
 
 logger = logging.getLogger(__name__)
 
 
 @celery_app.task(name="app.workers.lb_health.check_all_load_balancers", bind=True, max_retries=0)
+@single_instance("app.workers.lb_health.check_all_load_balancers")
 def check_all_load_balancers(self):
     """
     Recorre todos los balanceadores activos y actualiza su estado en Redis.

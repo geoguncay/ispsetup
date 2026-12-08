@@ -27,7 +27,92 @@ os.environ.setdefault(
     "SECRET_KEY",
     "0000000000000000000000000000000000000000000000000000000000000000",
 )
+os.environ.setdefault("ADMIN_SEED_PASSWORD", "test-admin-password")
 os.environ.setdefault(
     "FERNET_KEY",
     "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
 )
+
+
+# ── Redis síncrono en memoria (locks de tareas, circuit breaker) ──────────────────
+import pytest  # noqa: E402
+
+
+class FakeSyncRedis:
+    """Subconjunto de redis.Redis con TTL y reloj controlable (`now`)."""
+
+    def __init__(self):
+        self.store: dict[str, str] = {}
+        self.expiry: dict[str, float] = {}
+        self.now = 0.0
+
+    def _purge(self):
+        for key in [k for k, t in self.expiry.items() if t <= self.now]:
+            self.store.pop(key, None)
+            self.expiry.pop(key, None)
+
+    def set(self, key, value, nx=False, ex=None):
+        self._purge()
+        if nx and key in self.store:
+            return None
+        self.store[key] = str(value)
+        if ex:
+            self.expiry[key] = self.now + ex
+        else:
+            self.expiry.pop(key, None)
+        return True
+
+    def get(self, key):
+        self._purge()
+        return self.store.get(key)
+
+    def incr(self, key):
+        self._purge()
+        self.store[key] = str(int(self.store.get(key, 0)) + 1)
+        return int(self.store[key])
+
+    def expire(self, key, seconds):
+        self.expiry[key] = self.now + seconds
+
+    def ttl(self, key):
+        self._purge()
+        if key not in self.store:
+            return -2
+        if key not in self.expiry:
+            return -1
+        return int(self.expiry[key] - self.now)
+
+    def delete(self, *keys):
+        self._purge()
+        removed = 0
+        for k in keys:
+            removed += self.store.pop(k, None) is not None
+            self.expiry.pop(k, None)
+        return removed
+
+    def llen(self, key):
+        return int(self.store.get(f"{key}:__len__", 0))
+
+    def scan_iter(self, match=None, count=None):
+        import fnmatch
+
+        self._purge()
+        return iter([k for k in list(self.store) if match is None or fnmatch.fnmatch(k, match)])
+
+    def eval(self, script, numkeys, key, token):
+        self._purge()
+        if self.store.get(key) == token:
+            self.delete(key)
+            return 1
+        return 0
+
+
+@pytest.fixture(autouse=True)
+def fake_task_lock_redis(monkeypatch):
+    from app.services.router import circuit_breaker
+    from app.workers import locks
+
+    fake = FakeSyncRedis()
+    monkeypatch.setattr(locks, "_get_client", lambda: fake)
+    monkeypatch.setattr(circuit_breaker, "_get_client", lambda: fake)
+    return fake

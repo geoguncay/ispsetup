@@ -7,7 +7,7 @@ facturación/consumo por cliente).
 import uuid
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, PrimaryKeyConstraint, String, Uuid
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, PrimaryKeyConstraint, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -35,6 +35,7 @@ class LoadBalancerInterfaceSample(Base):
     # (timestamp) forme parte de la clave primaria (igual que TrafficSample).
     __table_args__ = (
         PrimaryKeyConstraint("id", "timestamp"),
+        Index("ix_lb_samples_lb_iface_ts", "load_balancer_id", "interface_name", "timestamp"),
         {
             "postgresql_partition_by": "RANGE (timestamp)",
         }

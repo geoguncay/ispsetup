@@ -1,13 +1,15 @@
 /**
  * App.tsx — Router principal de la aplicación.
  */
-import { useEffect } from 'react'
-import { BrowserRouter, Routes, Route, Navigate, useSearchParams } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { BrowserRouter, Routes, Route, Navigate, useSearchParams, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useAuthStore } from '@/stores/authStore'
 import { ProtectedRoute } from '@/components/ProtectedRoute'
 import { AppLayout } from '@/components/AppLayout'
 import { LoginPage } from '@/pages/LoginPage'
+import { SetupPage } from '@/pages/SetupPage'
+import axios from 'axios'
 import { DashboardPage } from '@/pages/dashboard/DashboardPage'
 import { Router } from '@/pages/devices/routers/RouterPage'
 import { LoadBalancerPage } from '@/pages/devices/load-balancers/LoadBalancerPage'
@@ -52,6 +54,20 @@ function ReportsRedirect() {
 
 function AppContent() {
   const { fetchMe, isAuthenticated } = useAuthStore()
+  const location = useLocation()
+  // null = consultando; true = sin usuarios (primer arranque)
+  const [needsSetup, setNeedsSetup] = useState<boolean | null>(isAuthenticated ? false : null)
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      setNeedsSetup(false)
+      return
+    }
+    axios
+      .get<{ needs_setup: boolean }>('/api/auth/setup-status')
+      .then(({ data }) => setNeedsSetup(data.needs_setup))
+      .catch(() => setNeedsSetup(false))
+  }, [isAuthenticated])
 
   useEffect(() => {
     // Carga el perfil del usuario si hay token al iniciar la app
@@ -60,10 +76,14 @@ function AppContent() {
     }
   }, [])
 
+  if (needsSetup === null) return null
+  if (needsSetup && location.pathname !== '/setup') return <Navigate to="/setup" replace />
+
   return (
     <Routes>
-      {/* Ruta pública */}
+      {/* Rutas públicas */}
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/setup" element={needsSetup ? <SetupPage /> : <Navigate to="/login" replace />} />
 
       {/* Rutas protegidas */}
       <Route element={<ProtectedRoute />}>

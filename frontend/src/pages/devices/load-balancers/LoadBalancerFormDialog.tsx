@@ -13,6 +13,8 @@ import { MapContainer, TileLayer, Marker, useMapEvents, useMap } from 'react-lea
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import api from '@/services/api'
+import { ApiOptionsFields } from '@/pages/devices/shared/ApiOptionsFields'
+import { DEFAULT_API_OPTIONS, portForSsl, type ApiOptions } from '@/pages/devices/shared/apiOptions'
 import { getZeroTierSettings, getZeroTierMembers } from '@/services/zerotier'
 
 // Icono personalizado SVG de Leaflet (color ámbar para distinguir del marcador violeta de Router)
@@ -39,6 +41,10 @@ const loadBalancerSchema = z.object({
   api_port: z.coerce.number().min(1).max(65535),
   api_username: z.string().min(1, 'Requerido').max(120),
   password_api: z.string().optional(),
+  api_timeout: z.coerce.number().int().min(1).max(120),
+  api_attempts: z.coerce.number().int().min(1).max(10),
+  api_ssl: z.boolean(),
+  api_debug: z.boolean(),
   hw_model: z.string().max(120).optional(),
   notes: z.string().optional(),
   latitude: z.coerce.number().optional().nullable(),
@@ -76,6 +82,10 @@ interface LoadBalancerFormDialogProps {
     ip: string;
     api_port: number;
     api_username: string;
+    api_timeout?: number;
+    api_attempts?: number;
+    api_ssl?: boolean;
+    api_debug?: boolean;
     hw_model: string | null;
     notes: string | null;
     latitude?: number | null;
@@ -151,6 +161,7 @@ export function LoadBalancerFormDialog({ open, onClose, loadBalancer, onSuccess,
     resolver: zodResolver(loadBalancerSchema) as unknown as Resolver<LoadBalancerFormData>,
     defaultValues: {
       api_port: 8728,
+      ...DEFAULT_API_OPTIONS,
     },
   })
 
@@ -194,6 +205,10 @@ export function LoadBalancerFormDialog({ open, onClose, loadBalancer, onSuccess,
           ip: loadBalancer.ip,
           api_port: loadBalancer.api_port,
           api_username: loadBalancer.api_username,
+          api_timeout: loadBalancer.api_timeout ?? DEFAULT_API_OPTIONS.api_timeout,
+          api_attempts: loadBalancer.api_attempts ?? DEFAULT_API_OPTIONS.api_attempts,
+          api_ssl: loadBalancer.api_ssl ?? false,
+          api_debug: loadBalancer.api_debug ?? false,
           password_api: '',
           hw_model: loadBalancer.hw_model ?? '',
           notes: loadBalancer.notes ?? '',
@@ -206,6 +221,7 @@ export function LoadBalancerFormDialog({ open, onClose, loadBalancer, onSuccess,
       } else {
         reset({
           id: undefined,
+          ...DEFAULT_API_OPTIONS,
           api_port: 8728,
           name: '',
           ip: '',
@@ -300,7 +316,7 @@ export function LoadBalancerFormDialog({ open, onClose, loadBalancer, onSuccess,
   })
 
   const handleTest = async () => {
-    const isValid = await trigger(['ip', 'api_port', 'api_username', 'password_api'])
+    const isValid = await trigger(['ip', 'api_port', 'api_username', 'password_api', 'api_timeout', 'api_attempts'])
     if (!isValid) return
 
     setIsTesting(true)
@@ -312,6 +328,9 @@ export function LoadBalancerFormDialog({ open, onClose, loadBalancer, onSuccess,
       api_port: formValues.api_port,
       api_username: formValues.api_username,
       password_api: formValues.password_api || undefined,
+      api_timeout: formValues.api_timeout,
+      api_attempts: formValues.api_attempts,
+      api_ssl: formValues.api_ssl,
       load_balancer_id: loadBalancer?.id || undefined,
     }
 
@@ -366,12 +385,31 @@ export function LoadBalancerFormDialog({ open, onClose, loadBalancer, onSuccess,
       setTab('info')
       return
     }
-    const credentialFields = ['ip', 'api_port', 'api_username', 'password_api']
+    const credentialFields = ['ip', 'api_port', 'api_username', 'password_api', 'api_timeout', 'api_attempts']
     const hasCredentialError = errorKeys.some((key) => credentialFields.includes(key))
     if (hasCredentialError) {
       setTab('credentials')
       return
     }
+  }
+
+  const apiOptions: ApiOptions = {
+    api_timeout: watch('api_timeout'),
+    api_attempts: watch('api_attempts'),
+    api_ssl: watch('api_ssl'),
+    api_debug: watch('api_debug'),
+  }
+
+  const handleApiOptions = (patch: Partial<ApiOptions>) => {
+    if (patch.api_timeout !== undefined) setValue('api_timeout', patch.api_timeout)
+    if (patch.api_attempts !== undefined) setValue('api_attempts', patch.api_attempts)
+    if (patch.api_debug !== undefined) setValue('api_debug', patch.api_debug)
+    if (patch.api_ssl !== undefined) {
+      setValue('api_ssl', patch.api_ssl)
+      setValue('api_port', portForSsl(Number(getValues('api_port')), patch.api_ssl))
+    }
+    // Debug no afecta a la conexión; lo demás invalida la prueba anterior.
+    if (patch.api_debug === undefined) setTestResult(null)
   }
 
   if (!open) return null
@@ -743,6 +781,8 @@ export function LoadBalancerFormDialog({ open, onClose, loadBalancer, onSuccess,
                       )}
                     </div>
                   </div>
+
+                  <ApiOptionsFields values={apiOptions} onChange={handleApiOptions} />
                 </div>
 
                 {/* Panel de prueba de conexión */}

@@ -2,15 +2,15 @@
  * LoadBalancerPage — Gestión de balanceadores de carga (clonado de RouterPage).
  */
 import { useState } from 'react'
-import { createPortal } from 'react-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
-import { RefreshCw, Shuffle, PlusCircle, Pencil, Trash2 } from 'lucide-react'
+import { RefreshCw, Shuffle, PlusCircle} from 'lucide-react'
 import api from '@/services/api'
 import { LoadBalancerFormDialog } from '@/pages/devices/load-balancers/LoadBalancerFormDialog'
 import { RouterStatusBadge } from '@/pages/devices/shared/RouterStatusBadge'
 import { useAuthStore } from '@/stores/authStore'
 import { formatUptime } from '@/lib/utils'
+import { DeactivateDeviceDialog } from '@/pages/devices/shared/DeactivateDeviceDialog'
 
 interface LoadBalancer {
   id: string
@@ -211,39 +211,14 @@ export function LoadBalancerPage() {
       />
 
       {/* ── Confirmación de eliminación ── */}
-      {confirmDelete && createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-          <div className="glass-card p-6 w-full max-w-sm mx-4 animate-fade-in">
-            <h3 className="text-lg font-semibold text-foreground mb-2">¿Eliminar balanceador?</h3>
-            <p className="text-muted-foreground text-sm mb-4">
-              El balanceador quedará desactivado y dejará de aparecer en el listado.
-            </p>
-
-            {deleteErrorMessage && (
-              <div className="p-3 mb-4 rounded bg-destructive/10 border border-destructive/20 text-destructive text-xs animate-fade-in">
-                {deleteErrorMessage}
-              </div>
-            )}
-
-            <div className="flex gap-3">
-              <button
-                onClick={() => { setConfirmDelete(null); setDeleteErrorMessage(null) }}
-                className="btn-secondary flex-1 justify-center"
-              >
-                Cancelar
-              </button>
-              <button
-                onClick={() => deleteMutation.mutate(confirmDelete)}
-                disabled={deleteMutation.isPending}
-                className="btn-destructive flex-1 justify-center"
-              >
-                {deleteMutation.isPending ? 'Eliminando...' : 'Eliminar'}
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body
-      )}
+      <DeactivateDeviceDialog
+        open={Boolean(confirmDelete)}
+        kind="balanceador"
+        error={deleteErrorMessage}
+        isPending={deleteMutation.isPending}
+        onCancel={() => { setConfirmDelete(null); setDeleteErrorMessage(null) }}
+        onConfirm={() => { if (confirmDelete) deleteMutation.mutate(confirmDelete) }}
+      />
     </div>
   )
 }

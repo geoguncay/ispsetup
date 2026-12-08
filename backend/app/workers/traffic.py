@@ -15,8 +15,9 @@ from app.models.router import Router
 from app.models.static_ip import StaticIP
 from app.models.client import Client
 from app.models.traffic_sample import TrafficSample
-from app.core.redis import redis_client
+from app.core.redis import new_cache_client
 from app.workers.celery_app import celery_app
+from app.workers.locks import single_instance
 from app.services.router.router_pool import router_pool
 
 logger = logging.getLogger(__name__)
@@ -252,6 +253,7 @@ async def calculate_client_deltas(
 
 
 @celery_app.task(name="app.workers.traffic.poll_traffic")
+@single_instance("app.workers.traffic.poll_traffic")
 def poll_traffic():
     """
     Tarea Celery periódica ejecutada cada 5 segundos.
@@ -290,14 +292,7 @@ def poll_traffic():
 
         # Ejecutar recolección en paralelo usando subprocesos/hilos
         async def _run_async_gathering():
-            import redis.asyncio as aioredis
-            from app.core.config import settings
-
-            local_redis = aioredis.from_url(
-                settings.REDIS_URL,
-                encoding="utf-8",
-                decode_responses=True,
-            )
+            local_redis = new_cache_client()
 
             try:
                 loop = asyncio.get_running_loop()

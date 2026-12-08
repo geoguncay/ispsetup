@@ -17,6 +17,7 @@ from app.services.billing_cycle import (
 )
 from app.services.plan_change import apply_plan_change
 from app.workers.celery_app import celery_app
+from app.workers.locks import single_instance
 from app.services.audit_service import AuditAction, audit_detail, log_event
 
 logger = logging.getLogger(__name__)
@@ -51,6 +52,7 @@ def _should_generate_today(now: datetime, client: Client, cfg: SystemSettings) -
 
 
 @celery_app.task(name="app.workers.billing.generate_monthly_invoices")
+@single_instance("app.workers.billing.generate_monthly_invoices")
 def generate_monthly_invoices(
     force: bool = False,
     audit_user_id: str | None = None,
@@ -177,6 +179,7 @@ def generate_monthly_invoices(
 
 
 @celery_app.task(name="app.workers.billing.check_overdue_invoices")
+@single_instance("app.workers.billing.check_overdue_invoices")
 def check_overdue_invoices():
     """
     Tarea diaria que busca facturas en estado 'pendiente' cuyo vencimiento

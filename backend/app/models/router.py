@@ -23,6 +23,11 @@ class Router(Base):
     api_port: Mapped[int] = mapped_column(Integer, nullable=False, default=8728)
     api_username: Mapped[str] = mapped_column(String(120), nullable=False)
     password_enc: Mapped[str] = mapped_column(String(512), nullable=False)  # Fernet cifrado
+    # Opciones de conexión a la API de RouterOS, propias de cada equipo.
+    api_timeout: Mapped[int] = mapped_column(Integer, nullable=False, default=10, server_default="10")
+    api_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    api_ssl: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    api_debug: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     hw_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)

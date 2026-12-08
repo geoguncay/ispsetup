@@ -68,9 +68,8 @@ def make_redis_mock() -> AsyncMock:
 def setup_db(monkeypatch):
     monkeypatch.setattr(db_module, "engine", engine_test)
     monkeypatch.setattr(db_module, "SessionLocal", TestingSessionLocal)
-    monkeypatch.setattr("app.api.auth.redis_client", make_redis_mock())
+    monkeypatch.setattr("app.api.auth.sessions_client", make_redis_mock())
     monkeypatch.setattr("app.api.traffic_api.redis_client", make_redis_mock())
-    monkeypatch.setattr("app.workers.traffic.redis_client", make_redis_mock())
     # poll_traffic crea un cliente Redis ligado a su propio event loop.
     monkeypatch.setattr("redis.asyncio.from_url", lambda *args, **kwargs: make_redis_mock())
 

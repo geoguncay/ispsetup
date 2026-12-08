@@ -62,8 +62,11 @@ def _enrich_with_status(r: Router, cached: RouterStatus | None) -> dict:
 
 
 @router.get("", response_model=list[RouterRead])
-async def list_routers(db: DBSession, _: CurrentUser) -> list:
-    routers = db.query(Router).filter(Router.active == True).order_by(Router.name).all()
+async def list_routers(db: DBSession, _: CurrentUser, include_inactive: bool = False) -> list:
+    query = db.query(Router)
+    if not include_inactive:
+        query = query.filter(Router.active == True)
+    routers = query.order_by(Router.name).all()
     result = []
     for r in routers:
         cached = await get_cached_router_status(str(r.id))
@@ -92,6 +95,10 @@ def create_router(payload: RouterCreate, db: DBSession, current_user: AdminOnly)
         api_port=payload.api_port,
         api_username=payload.api_username,
         password_enc=encrypt_secret(payload.password_api),
+        api_timeout=payload.api_timeout,
+        api_attempts=payload.api_attempts,
+        api_ssl=payload.api_ssl,
+        api_debug=payload.api_debug,
         active=payload.active,
         hw_model=payload.hw_model,
         notes=payload.notes,
@@ -164,10 +171,13 @@ def test_unsaved_router_connection(
         api_port=payload.api_port,
         api_username=payload.api_username,
         password_enc=encrypt_secret(password),
+        api_timeout=payload.api_timeout,
+        api_attempts=payload.api_attempts,
+        api_ssl=payload.api_ssl,
     )
 
     try:
-        with router_pool.connect_to(temp_router) as api_conn:
+        with router_pool.connect_to(temp_router, bypass_breaker=True) as api_conn:
             sys_res = list(api_conn("/system/resource/print"))
             ros_version = sys_res[0].get("version") if sys_res else None
             uptime = sys_res[0].get("uptime") if sys_res else None
@@ -406,6 +416,14 @@ def delete_router(
 
     cleanup_summary = None
     if cleanup_routeros:
+        twin = db.query(Router).filter(
+            Router.id != router.id, Router.ip == router.ip, Router.active == True
+        ).first()
+        if twin:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"El router activo {twin.name} usa el mismo equipo ({router.ip}): limpiarlo afectaría su configuración.",
+            )
         client_ips = [
             row.ip for row in db.query(StaticIP).filter(StaticIP.router_id == router_id).all()
         ]
@@ -464,6 +482,22 @@ def delete_router(
     )
 
 
+@router.post("/{router_id}/reactivate", status_code=status.HTTP_204_NO_CONTENT)
+def reactivate_router(router_id: uuid.UUID, db: DBSession, current_user: AdminOnly) -> None:
+    """Vuelve a activar un router desactivado. No modifica el equipo."""
+    r = db.get(Router, router_id)
+    if not r:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
+    r.active = True
+    db.commit()
+    log_event(
+        db, AuditAction.UPDATE_GATEWAY,
+        entity_type="Router", entity_id=str(r.id), entity_name=r.name,
+        user_id=current_user.id, user_name=current_user.name,
+        detail=audit_detail("Router reactivado"),
+    )
+
+
 @router.get("/{router_id}/status", response_model=RouterStatus)
 async def get_router_status(router_id: uuid.UUID, db: DBSession, _: AdminOrTechnician) -> RouterStatus:
     """
@@ -487,7 +521,7 @@ def test_router_connection(router_id: uuid.UUID, db: DBSession, current_user: Ad
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
     try:
-        with router_pool.connect_to(r) as api:
+        with router_pool.connect_to(r, bypass_breaker=True) as api:
             sys_res = list(api("/system/resource/print"))
             ros_version = sys_res[0].get("version") if sys_res else None
             uptime = sys_res[0].get("uptime") if sys_res else None
@@ -529,11 +563,13 @@ def get_router_logs(
 ) -> dict:
     """
     Obtiene las últimas entradas del log del sistema RouterOS.
-    Solo disponible cuando Debug está activo en Ajustes → API del router.
+    Solo disponible cuando el router tiene Debug activo en sus credenciales API.
     """
     r = db.get(Router, router_id)
     if not r or not r.active:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
+    if not r.api_debug:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="El router no tiene Debug activo")
 
     try:
         with router_pool.connect_to(r) as api_conn:

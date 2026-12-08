@@ -255,5 +255,6 @@ migraciones retengan bloqueos entre sentencias; si aun así ocurre, termina la s
 ## 🔒 Seguridad y Configuración Clave
 
 - **Cifrado Fernet:** Las contraseñas de las APIs de Routers y los API Tokens de la integración de ZeroTier se almacenan cifrados en la base de datos PostgreSQL utilizando una clave AES Fernet única declarada en la variable `FERNET_KEY`. Nunca compartas ni pierdas esta variable en entornos de producción.
-- **Seed de Administrador:** En el primer arranque, la aplicación autogenerará un usuario administrador inicial utilizando las credenciales provistas en el archivo `.env` (`ADMIN_SEED_EMAIL`, `ADMIN_SEED_PASSWORD`).
+- **Primer arranque:** si el sistema no tiene usuarios, la interfaz redirige a `/setup`, donde se crea el administrador inicial (nombre, email, contraseña y nombre del ISP). El endpoint `POST /api/auth/first-run` se cierra con 409 en cuanto existe cualquier usuario.
+- **Seed opcional:** si defines `ADMIN_SEED_EMAIL` y `ADMIN_SEED_PASSWORD` en `.env`, el rol `migrate` crea ese administrador (sin sobrescribir contraseñas existentes) y se omite el sign-up.
 - **Endpoints de Auto-Configuración:** El sistema expone el endpoint `POST /api/auth/setup` para inicializar el administrador principal en instalaciones nuevas donde no exista ningún usuario en base de datos.

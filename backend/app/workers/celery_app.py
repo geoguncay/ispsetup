@@ -2,23 +2,34 @@
 Celery application y tareas programadas (Beat).
 """
 from celery import Celery
+from celery.signals import setup_logging
+from kombu import Queue
 from celery.schedules import crontab
 
 from app.core.config import settings
+from app.core.logging_config import configure_logging
+from app.workers.policy import QUEUE_DEFAULT, QUEUE_DEVICE, QUEUE_POLL, TASK_POLICY
 
 celery_app = Celery(
     "isp_platform",
-    broker=settings.REDIS_URL,
-    backend=settings.REDIS_URL,
+    broker=settings.redis_broker_url,
+    backend=settings.redis_broker_url,
     include=[
         "app.workers.health_check",
         "app.workers.lb_health",
         "app.workers.suspension",
         "app.workers.traffic",
         "app.workers.lb_traffic",
-        "app.workers.billing"
+        "app.workers.billing",
+        "app.workers.backup",
     ],
 )
+
+@setup_logging.connect
+def _configure_worker_logging(**_kwargs):
+    # Evita que Celery reemplace el formato común (JSON con role/task_id) de logging_config.
+    configure_logging()
+
 
 celery_app.conf.update(
     task_serializer="json",
@@ -26,7 +37,22 @@ celery_app.conf.update(
     result_serializer="json",
     timezone="America/Guayaquil",
     enable_utc=True,
-    task_track_started=True,
+    # Las tareas periódicas no devuelven nada útil: no guardar un resultado por tick (eran ~70k
+    # claves/día en Redis). Las que se esperan con .get() (backup) lo activan con ignore_result=False.
+    task_ignore_result=True,
+    task_track_started=False,
+    # ── Aislamiento por colas (app/workers/policy.py) ──
+    task_default_queue=QUEUE_DEFAULT,
+    task_create_missing_queues=False,
+    task_queues=[Queue(q) for q in (QUEUE_DEFAULT, QUEUE_POLL, QUEUE_DEVICE)],
+    task_routes={name: {"queue": p.queue} for name, p in TASK_POLICY.items()},
+    task_annotations={
+        name: {"soft_time_limit": p.soft_time_limit, "time_limit": p.time_limit}
+        for name, p in TASK_POLICY.items()
+    },
+    # Un mensaje por proceso a la vez: un tick lento no deja tareas "reservadas" detrás.
+    worker_prefetch_multiplier=1,
+    task_acks_late=True,
     worker_redirect_stdouts_level="INFO",
     beat_schedule={
         # Health check de todos los routers cada 30 segundos
@@ -64,6 +90,11 @@ celery_app.conf.update(
             "task": "app.workers.lb_traffic.poll_lb_interfaces",
             "schedule": 5.0,  # segundos
         },
+        # Resumen por hora de las interfaces de balanceadores y retención del detalle
+        "rollup-lb-samples-5m": {
+            "task": "app.workers.lb_traffic.rollup_lb_samples",
+            "schedule": 300.0,  # segundos
+        },
         # Generación de facturas: se evalúa cada hora; el día y la hora reales
         # de generación de cada cliente se resuelven en la tarea según
         # Ajustes > Facturación (día fijo o día de corte del cliente).
@@ -78,3 +109,9 @@ celery_app.conf.update(
         },
     },
 )
+
+# Caducidad de cada tick periódico: si nadie lo consume a tiempo se descarta, no se acumula.
+for _entry in celery_app.conf.beat_schedule.values():
+    _policy = TASK_POLICY[_entry["task"]]
+    if _policy.expires is not None:
+        _entry.setdefault("options", {})["expires"] = _policy.expires

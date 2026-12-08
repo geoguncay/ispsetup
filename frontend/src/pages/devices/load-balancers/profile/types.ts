@@ -1,4 +1,40 @@
-import type { WanLink } from '@/pages/devices/load-balancers/WanLinkFormDialog'
+export interface WanLink {
+  interface: string
+  name?: string | null
+  mode?: 'static' | 'dhcp' // ausente en enlaces guardados antes de existir el modo = 'static'
+  gateway: string | null
+  address?: string | null
+  speed_mbps?: number | null
+  weight: number
+  priority: number
+}
+
+export interface LanConfig {
+  name: string | null
+  interfaces: string[]
+  use_bridge: boolean
+  bridge_name: string
+  vlan_id: number | null
+  address: string
+  dhcp: { range_start: string; range_end: string; lease_hours: number } | null
+  /** Vacío = los clientes usan el router. */
+  client_dns: string[]
+  isolated: boolean
+  download_limit_mbps: number | null
+  upload_limit_mbps: number | null
+  client_download_limit_mbps: number | null
+  client_upload_limit_mbps: number | null
+}
+
+/** Parte de la configuración del asistente que no son los enlaces WAN ni el algoritmo. */
+export interface NetworkConfig {
+  classifier: 'both-addresses' | 'both-addresses-and-ports'
+  failover_interval: number
+  /** DNS que usa el router. */
+  dns_servers: string[]
+  lans: LanConfig[]
+  routes: Array<{ destination: string; gateway: string }>
+}
 
 export interface LoadBalancer {
   id: string
@@ -6,6 +42,10 @@ export interface LoadBalancer {
   ip: string
   api_port: number
   api_username: string
+  api_timeout: number
+  api_attempts: number
+  api_ssl: boolean
+  api_debug: boolean
   hw_model: string | null
   notes: string | null
   latitude: number | null
@@ -15,6 +55,14 @@ export interface LoadBalancer {
   zerotier_node_id?: string | null
   algorithm: 'pcc' | 'failover'
   wan_links: WanLink[] | null
+  lan_links?: LanLink[] | null
+  network_config?: NetworkConfig | null
+  last_applied_config?: {
+    algorithm: 'pcc' | 'failover'
+    wan_links: WanLink[]
+    lan_links?: LanLink[]
+    network_config?: NetworkConfig
+  } | null
   last_script_source: string | null
   last_script_applied_at: string | null
   last_script_status: string | null
@@ -31,6 +79,8 @@ export interface LbInterface {
   tx_bytes: number
   rx_rate: number
   tx_rate: number
+  address?: string | null
+  gateway?: string | null
 }
 
 export interface ScriptRun {
@@ -51,4 +101,52 @@ export interface ApplyResult {
   output?: string | null
 }
 
-export type LbProfileTab = 'info' | 'balanceo' | 'script' | 'puertos' | 'trafico' | 'historial'
+export type LbProfileTab = 'info' | 'balanceo' | 'topologia' | 'estadisticas' | 'logs' | 'historial'
+
+export type PortEventType =
+  | 'link_down' | 'link_up' | 'disabled' | 'enabled'
+  | 'ip_changed' | 'gateway_changed'
+  | 'link_added' | 'link_removed' | 'link_updated' | 'algorithm_changed'
+  | 'lan_added' | 'lan_removed' | 'lan_updated'
+
+export interface PortEvent {
+  id: string
+  interface_name: string
+  event_type: PortEventType
+  duration_seconds: number | null
+  detail: string | null
+  actor_name: string | null
+  created_at: string
+}
+
+export interface LanLink {
+  interface: string
+  name?: string | null
+}
+
+export interface LanClient {
+  address: string | null
+  mac: string | null
+  hostname: string | null
+  status: string | null
+}
+
+export interface LanDetails {
+  interface: string
+  addresses: string[]
+  dhcp: {
+    server: string
+    pool: string | null
+    pool_ranges: string | null
+    pool_size: number
+    in_use: number
+    clients: LanClient[]
+  } | null
+  top_clients: Array<{ address: string; rate_bps: number; connections: number }>
+}
+
+/** Interfaz donde quedan la IP, el DHCP y las reglas PCC de una LAN. */
+export function lanInterface(lan: LanConfig): string {
+  if (lan.use_bridge) return lan.bridge_name
+  return lan.vlan_id ? `vlan${lan.vlan_id}` : lan.interfaces[0]
+}

@@ -5,11 +5,19 @@ import redis.asyncio as aioredis
 
 from app.core.config import settings
 
-redis_client: aioredis.Redis = aioredis.from_url(
-    settings.REDIS_URL,
-    encoding="utf-8",
-    decode_responses=True,
-)
+def _client(url: str) -> aioredis.Redis:
+    return aioredis.from_url(url, encoding="utf-8", decode_responses=True)
+
+
+# Caché de estado + pub/sub de tráfico en vivo (descartable).
+redis_client: aioredis.Redis = _client(settings.redis_cache_url)
+# Refresh tokens (deben sobrevivir a un vaciado de la caché).
+sessions_client: aioredis.Redis = _client(settings.redis_sessions_url)
+
+
+def new_cache_client() -> aioredis.Redis:
+    """Cliente nuevo hacia la caché; para código que vive dentro de su propio event loop (asyncio.run)."""
+    return _client(settings.redis_cache_url)
 
 # ── Claves Redis ──────────────────────────────────────────────────────────────
 REFRESH_TOKEN_PREFIX = "refresh_token:"      # refresh_token:{user_id} → token

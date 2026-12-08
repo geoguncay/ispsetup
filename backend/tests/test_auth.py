@@ -70,7 +70,7 @@ def setup_db(monkeypatch):
     db.close()
 
     # Mock de Redis en el módulo auth
-    monkeypatch.setattr("app.api.auth.redis_client", make_redis_mock())
+    monkeypatch.setattr("app.api.auth.sessions_client", make_redis_mock())
 
     yield
 
@@ -197,7 +197,7 @@ def test_setup_creates_admin_when_no_admin_exists(monkeypatch):
             db.close()
 
     monkeypatch.setattr("app.api.auth.settings.ADMIN_SEED_KEY", "test-key")
-    monkeypatch.setattr("app.api.auth.redis_client", make_redis_mock())
+    monkeypatch.setattr("app.api.auth.sessions_client", make_redis_mock())
 
     app.dependency_overrides[get_db] = empty_db  # type: ignore
     with TestClient(app) as c:
@@ -256,3 +256,51 @@ def test_inactivity_timeout_flow(client: TestClient):
     )
     assert response_me.status_code == 200
     assert response_me.json()["inactivity_timeout"] == 15
+
+
+# ── Sign-up del primer arranque ───────────────────────────────────────────────
+def _empty_users():
+    db = TestingSessionLocal()
+    db.query(User).delete()
+    db.commit()
+    db.close()
+
+
+def test_setup_status_with_users(client: TestClient):
+    r = client.get("/api/auth/setup-status")
+    assert r.status_code == 200
+    assert r.json() == {"needs_setup": False}
+
+
+def test_first_run_creates_admin_once(client: TestClient):
+    _empty_users()
+    assert client.get("/api/auth/setup-status").json() == {"needs_setup": True}
+
+    body = {"name": "Dueño ISP", "email": "owner@isp.com", "password": "supersecret1", "company_name": "Mi Red"}
+    r = client.post("/api/auth/first-run", json=body)
+    assert r.status_code == 201
+    assert "access_token" in r.json()
+
+    me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {r.json()['access_token']}"})
+    assert me.status_code == 200 and me.json()["role"] == "admin"
+
+    assert client.get("/api/auth/setup-status").json() == {"needs_setup": False}
+    again = client.post("/api/auth/first-run", json={**body, "email": "otro@isp.com"})
+    assert again.status_code == 409
+
+
+def test_first_run_rejected_when_users_exist(client: TestClient):
+    r = client.post(
+        "/api/auth/first-run",
+        json={"name": "Intruso", "email": "x@isp.com", "password": "supersecret1"},
+    )
+    assert r.status_code == 409
+
+
+def test_first_run_short_password(client: TestClient):
+    _empty_users()
+    r = client.post(
+        "/api/auth/first-run",
+        json={"name": "Dueño", "email": "owner@isp.com", "password": "short"},
+    )
+    assert r.status_code == 422

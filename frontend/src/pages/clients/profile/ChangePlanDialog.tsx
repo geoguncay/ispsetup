@@ -96,7 +96,8 @@ export function ChangePlanDialog({ clientId: id, client, addToast, onClose }: Ch
                 </div>
               )}
 
-              <div>
+              <div className="grid grid-cols-1 gap-4" >
+                <div>
                 <label className="block text-sm font-medium text-foreground mb-1.5">Seleccionar plan de velocidad *</label>
                 <select
                   value={selectedPlanId}
@@ -109,6 +110,15 @@ export function ChangePlanDialog({ clientId: id, client, addToast, onClose }: Ch
                     <option key={p.id} value={p.id}>{p.name} (${Number(p.price).toFixed(2)})</option>
                   ))}
                 </select>
+                </div>
+
+                <div>
+                <label className="block text-sm font-medium text-foreground mb-1.5">Inicio Facturación</label>
+                <input
+                  type="date"
+                  className="input-field font-sans text-xs cursor-pointer"
+                />
+                </div>
               </div>
 
               {selectedPlanId && (!client.plan_activo || selectedPlanId === client.plan_activo.id) && (() => {
@@ -122,9 +132,11 @@ export function ChangePlanDialog({ clientId: id, client, addToast, onClose }: Ch
                       <span className="font-mono font-bold text-brand-400">${Number(selectedPlanObj.price).toFixed(2)}/mes</span>
                     </div>
                     {(selectedPlanObj.speed_down_mbps !== undefined || selectedPlanObj.speed_up_mbps !== undefined) && (
-                      <div className="text-[10px] text-muted-foreground flex gap-3 font-medium">
-                        <span>📥 Down: {selectedPlanObj.speed_down_mbps || 0} Mbps</span>
-                        <span>📤 Up: {selectedPlanObj.speed_up_mbps || 0} Mbps</span>
+                      <div className="flex flex-col gap-3">
+                        <div className="text-[10px] text-muted-foreground flex gap-3 font-medium">
+                          <span>📥 Down: {selectedPlanObj.speed_down_mbps || 0} Mbps</span>
+                          <span>📤 Up: {selectedPlanObj.speed_up_mbps || 0} Mbps</span>
+                        </div>
                       </div>
                     )}
                   </div>

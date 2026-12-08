@@ -8,19 +8,6 @@ from typing import Literal
 from pydantic import BaseModel, EmailStr, Field
 
 
-class MikrotikApiConfig(BaseModel):
-    mikrotik_timeout: int = Field(default=10, ge=1, le=120)
-    mikrotik_attempts: int = Field(default=1, ge=1, le=10)
-    mikrotik_debug: bool = False
-    mikrotik_ssl: bool = False
-
-
-class MikrotikApiConfigRead(MikrotikApiConfig):
-    updated_at: datetime
-
-    model_config = {"from_attributes": True}
-
-
 # ── Localización ────────────────────────────────────────────────────────────
 class LocalizationSettings(BaseModel):
     loc_timezone: str | None = Field(default=None, max_length=60)

@@ -48,7 +48,7 @@ def make_redis_mock() -> AsyncMock:
 def setup_db(monkeypatch):
     monkeypatch.setattr(db_module, "engine", engine_test)
     monkeypatch.setattr(db_module, "SessionLocal", TestingSessionLocal)
-    monkeypatch.setattr("app.api.auth.redis_client", make_redis_mock())
+    monkeypatch.setattr("app.api.auth.sessions_client", make_redis_mock())
 
     Base.metadata.create_all(bind=engine_test)
 
@@ -233,6 +233,8 @@ def test_apply_template_failure_records_history(client: TestClient, monkeypatch)
         },
     )
 
+    client.put(f"/api/load-balancers/{lb['id']}/lan", headers=headers, json={"lan_links": [{"interface": "bridge-lan"}]})
+
     monkeypatch.setattr(router_pool, "connect_to", _fake_connect_failure)
 
     response = client.post(f"/api/load-balancers/{lb['id']}/apply-template", headers=headers)
@@ -243,3 +245,146 @@ def test_apply_template_failure_records_history(client: TestClient, monkeypatch)
 
     history = client.get(f"/api/load-balancers/{lb['id']}/script-runs", headers=headers)
     assert history.json()[0]["success"] is False
+
+
+# ── LAN ──────────────────────────────────────────────────────────────────────
+
+def test_put_lan_saves_links_and_records_events(client: TestClient):
+    headers = _admin_headers(client)
+    lb = _create_load_balancer(client, headers)
+
+    response = client.put(
+        f"/api/load-balancers/{lb['id']}/lan", headers=headers,
+        json={"lan_links": [{"interface": "bridge-lan", "name": "  Red clientes "}, {"interface": "vlan10"}]},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["lan_links"] == [
+        {"interface": "bridge-lan", "name": "Red clientes"},
+        {"interface": "vlan10", "name": None},
+    ]
+    events = client.get(f"/api/load-balancers/{lb['id']}/port-events", headers=headers).json()
+    assert {(e["interface_name"], e["event_type"]) for e in events} == {
+        ("bridge-lan", "lan_added"), ("vlan10", "lan_added"),
+    }
+    assert all(e["actor_name"] == "Test Admin" for e in events)
+
+
+def test_put_lan_rejects_interface_already_used_as_wan(client: TestClient):
+    headers = _admin_headers(client)
+    lb = _create_load_balancer(client, headers)
+    client.put(
+        f"/api/load-balancers/{lb['id']}/balancing", headers=headers,
+        json={"algorithm": "failover", "wan_links": [{"interface": "ether1", "gateway": "192.168.1.1"}]},
+    )
+
+    response = client.put(
+        f"/api/load-balancers/{lb['id']}/lan", headers=headers, json={"lan_links": [{"interface": "ether1"}]},
+    )
+
+    assert response.status_code == 422
+    assert "ya es un enlace WAN" in response.json()["detail"]
+
+
+def test_put_balancing_rejects_wan_that_is_already_lan(client: TestClient):
+    headers = _admin_headers(client)
+    lb = _create_load_balancer(client, headers)
+    client.put(f"/api/load-balancers/{lb['id']}/lan", headers=headers, json={"lan_links": [{"interface": "bridge-lan"}]})
+
+    response = client.put(
+        f"/api/load-balancers/{lb['id']}/balancing", headers=headers,
+        json={"algorithm": "failover", "wan_links": [{"interface": "bridge-lan", "gateway": "192.168.1.1"}]},
+    )
+
+    assert response.status_code == 422
+    assert "ya está definida como LAN" in response.json()["detail"]
+
+
+def test_put_lan_rejects_duplicates(client: TestClient):
+    headers = _admin_headers(client)
+    lb = _create_load_balancer(client, headers)
+
+    response = client.put(
+        f"/api/load-balancers/{lb['id']}/lan", headers=headers,
+        json={"lan_links": [{"interface": "bridge-lan"}, {"interface": "bridge-lan"}]},
+    )
+
+    assert response.status_code == 422
+
+
+def test_apply_pcc_without_lan_is_rejected_with_clear_message(client: TestClient):
+    headers = _admin_headers(client)
+    lb = _create_load_balancer(client, headers)
+    client.put(
+        f"/api/load-balancers/{lb['id']}/balancing", headers=headers,
+        json={"algorithm": "pcc", "wan_links": [
+            {"interface": "ether1", "gateway": "192.168.1.1"}, {"interface": "ether2", "gateway": "192.168.2.1"},
+        ]},
+    )
+
+    response = client.post(f"/api/load-balancers/{lb['id']}/apply-template", headers=headers)
+
+    assert response.status_code == 422
+    assert "al menos una interfaz LAN" in response.json()["detail"]
+
+
+def test_lan_details_returns_empty_without_lan_and_reads_dhcp_with_lan(client: TestClient, monkeypatch):
+    headers = _admin_headers(client)
+    lb = _create_load_balancer(client, headers)
+    assert client.get(f"/api/load-balancers/{lb['id']}/lan-details", headers=headers).json() == []
+
+    client.put(
+        f"/api/load-balancers/{lb['id']}/lan", headers=headers,
+        json={"lan_links": [{"interface": "bridge-lan"}, {"interface": "vlan10"}]},
+    )
+
+    @contextmanager
+    def _connect(_device):
+        data = {
+            "/ip/address/print": [
+                {"interface": "bridge-lan", "address": "192.168.88.1/24"},
+                {"interface": "vlan10", "address": "10.10.0.1/24"},
+            ],
+            "/ip/dhcp-server/print": [
+                {"name": "dhcp1", "interface": "bridge-lan", "address-pool": "pool1", "disabled": "false"},
+            ],
+            "/ip/pool/print": [{"name": "pool1", "ranges": "192.168.88.10-192.168.88.19"}],
+            "/ip/dhcp-server/lease/print": [
+                {"server": "dhcp1", "address": "192.168.88.10", "mac-address": "AA:BB", "host-name": "pc1", "status": "bound"},
+                {"server": "dhcp1", "address": "192.168.88.11", "mac-address": "CC:DD", "status": "waiting"},
+            ],
+            "/ip/firewall/connection/print": [
+                {"src-address": "192.168.88.10:4000", "orig-rate": "8000", "repl-rate": "2000"},
+                {"src-address": "192.168.88.10:4001", "orig-rate": "1000", "repl-rate": "0"},
+                {"src-address": "192.168.88.11:5000", "orig-rate": "500", "repl-rate": "0"},
+                {"src-address": "10.10.0.7:1", "orig-rate": "9999", "repl-rate": "0"},
+            ],
+        }
+        yield lambda path, **_kw: data.get(path, [])
+
+    monkeypatch.setattr(router_pool, "connect_to", _connect)
+
+    details = client.get(f"/api/load-balancers/{lb['id']}/lan-details", headers=headers).json()
+    by_iface = {d["interface"]: d for d in details}
+
+    lan = by_iface["bridge-lan"]
+    assert lan["addresses"] == ["192.168.88.1/24"]
+    assert lan["dhcp"]["pool_size"] == 10 and lan["dhcp"]["in_use"] == 1
+    assert [c["address"] for c in lan["dhcp"]["clients"]] == ["192.168.88.10", "192.168.88.11"]
+    # El cliente .10 suma sus dos conexiones; el de otra LAN no se mezcla.
+    assert lan["top_clients"][0] == {"address": "192.168.88.10", "rate_bps": 11000, "connections": 2}
+    assert all(c["address"].startswith("192.168.88.") for c in lan["top_clients"])
+    # Sin servidor DHCP en esa interfaz, la sección DHCP no aplica.
+    assert by_iface["vlan10"]["dhcp"] is None
+    assert by_iface["vlan10"]["top_clients"][0]["address"] == "10.10.0.7"
+
+
+def test_lan_details_returns_502_when_router_unreachable(client: TestClient, monkeypatch):
+    headers = _admin_headers(client)
+    lb = _create_load_balancer(client, headers)
+    client.put(f"/api/load-balancers/{lb['id']}/lan", headers=headers, json={"lan_links": [{"interface": "bridge-lan"}]})
+    monkeypatch.setattr(router_pool, "connect_to", _fake_connect_failure)
+
+    response = client.get(f"/api/load-balancers/{lb['id']}/lan-details", headers=headers)
+
+    assert response.status_code == 502

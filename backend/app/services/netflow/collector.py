@@ -18,9 +18,12 @@ import logging
 import signal
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
 from app.core import database
 from app.core.config import settings
+from app.core.logging_config import configure_logging
+from app.core.redis import new_cache_client
 from app.models.client import Client
 from app.models.router import Router
 from app.models.static_ip import StaticIP
@@ -201,17 +204,24 @@ async def _flush(protocol: NetflowCollectorProtocol, redis_conn, client_names: C
         db.close()
 
 
+def _touch_heartbeat() -> None:
+    """Marca de vida para el healthcheck del contenedor (el UDP puede estar legítimamente en silencio)."""
+    try:
+        Path(settings.HEARTBEAT_FILE).touch()
+    except OSError:
+        logger.warning("No se pudo escribir el heartbeat en %s", settings.HEARTBEAT_FILE)
+
+
 async def _flush_loop(protocol: NetflowCollectorProtocol, redis_conn, client_names: ClientNames) -> None:
     interval = settings.NETFLOW_FLUSH_INTERVAL_SECONDS
     while True:
         await asyncio.sleep(interval)
         await _flush(protocol, redis_conn, client_names, interval)
+        _touch_heartbeat()
 
 
 async def run() -> None:
-    import redis.asyncio as aioredis
-
-    redis_conn = aioredis.from_url(settings.REDIS_URL, encoding="utf-8", decode_responses=True)
+    redis_conn = new_cache_client()
     protocol = NetflowCollectorProtocol()
     client_names: ClientNames = {}
 
@@ -248,7 +258,7 @@ async def run() -> None:
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO)
+    configure_logging("collector")
     asyncio.run(run())
 
 

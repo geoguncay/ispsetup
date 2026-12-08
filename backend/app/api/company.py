@@ -2,10 +2,9 @@
 Endpoints de configuración de la empresa.
 """
 import os
-import shutil
-import uuid
-from fastapi import APIRouter, UploadFile, File, HTTPException, status
+from fastapi import APIRouter, UploadFile, File
 
+from app.core import storage
 from app.core.deps import AdminOnly, CurrentUser, DBSession
 from app.models.company import Company
 from app.schemas.company import CompanyPublic, CompanyRead, CompanyUpdate
@@ -77,25 +76,9 @@ def update_company(
 
 
 def _upload_image(file: UploadFile, prefix: str) -> str:
-    ext = os.path.splitext(file.filename or "")[1].lower()
-    if ext not in (".png", ".jpg", ".jpeg", ".webp", ".svg"):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Formato de imagen no soportado. Use PNG, JPG, JPEG, WEBP o SVG."
-        )
-    upload_dir = "static/uploads"
-    os.makedirs(upload_dir, exist_ok=True)
-    filename = f"{prefix}_{uuid.uuid4().hex}{ext}"
-    file_path = os.path.join(upload_dir, filename)
-    try:
-        with open(file_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"No se pudo guardar la imagen: {str(e)}"
-        )
-    return f"/static/uploads/{filename}"
+    return storage.save_image(
+        file.file, file.filename, prefix=prefix, allowed_ext=(".png", ".jpg", ".jpeg", ".webp", ".svg")
+    )
 
 
 @router.post("/logo", response_model=dict)
