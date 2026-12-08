@@ -1874,7 +1874,8 @@ async def parse_import_file(_: AdminOrTechnician, file: UploadFile = File(...)) 
 def validate_import_data(
     payload: list[dict],
     db: DBSession,
-    _: AdminOrTechnician
+    _: AdminOrTechnician,
+    on_duplicate: str = "skip",
 ) -> ImportValidationResponse:
     """
     Valida un listado de filas JSON provenientes del CSV mapeado en el frontend.
@@ -1916,6 +1917,7 @@ def validate_import_data(
     for idx, row in enumerate(payload):
         errors = []
         warnings = []
+        is_update = False
         
         last_name = row.get("apellidos", "").strip() if row.get("apellidos") else ""
         first_name = row.get("nombres", "").strip() if row.get("nombres") else ""
@@ -1979,7 +1981,11 @@ def validate_import_data(
             else:
                 seen_cedulas.add(cedula)
                 exists_cedula = db.query(Client).filter(Client.cedula == cedula).first()
-                if exists_cedula:
+                if exists_cedula and on_duplicate == "update":
+                    is_update = True
+                    row["accion"] = "actualizar"
+                    warnings.append(f"Ya existe ({exists_cedula.full_name}): se actualizarán sus datos de contacto.")
+                elif exists_cedula:
                     errors.append(f"La cédula '{cedula}' ya está registrada en el sistema (pertenece a {exists_cedula.full_name}).")
 
         router_raw = row.get("router", "").strip() if row.get("router") else ""
@@ -2017,7 +2023,7 @@ def validate_import_data(
             if not plan:
                 warnings.append(f"El plan '{plan_raw}' no fue encontrado. Se requerirá mapeo.")
 
-        if router and access_method == "static":
+        if router and not is_update and access_method == "static":
             ip = row.get("ip", "").strip() if row.get("ip") else ""
             mac = row.get("mac", "").strip() if row.get("mac") else ""
             if not ip:
@@ -2045,7 +2051,7 @@ def validate_import_data(
             if mac and not re.fullmatch(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", mac):
                 errors.append("La dirección MAC debe tener formato XX:XX:XX:XX:XX:XX.")
 
-        elif router and access_method == "pppoe":
+        elif router and not is_update and access_method == "pppoe":
             ppp_username = row.get("ppp_username", "").strip() if row.get("ppp_username") else ""
             ppp_password = row.get("ppp_password", "").strip() if row.get("ppp_password") else ""
 
@@ -2103,6 +2109,7 @@ def _import_job_dict(job) -> dict:
         "total": job.total,
         "processed": job.processed,
         "imported_count": job.imported_count,
+        "updated_count": job.updated_count,
         "failed_count": job.failed_count,
         "sync_pending_count": job.sync_pending_count,
         "failures": job.failures if job.status in ("done", "failed") else [],
@@ -2120,7 +2127,9 @@ def create_import_job(payload: BulkImportPayload, db: DBSession, current_user: A
         raise HTTPException(status_code=400, detail="No hay clientes para importar.")
     if len(payload.clients) > MAX_IMPORT_JOB_ROWS:
         raise HTTPException(status_code=413, detail=f"Máximo {MAX_IMPORT_JOB_ROWS} clientes por importación.")
-    job = ClientImportJob(user_id=current_user.id, total=len(payload.clients), payload=payload.clients)
+    job = ClientImportJob(
+        user_id=current_user.id, total=len(payload.clients), payload=payload.clients, on_duplicate=payload.on_duplicate,
+    )
     db.add(job)
     db.commit()
     try:
@@ -2155,7 +2164,8 @@ def commit_import_clients(
     """
     from app.services.client_import import import_clients
 
-    successes, failures = import_clients(db, payload.clients)
+    successes, failures = import_clients(db, payload.clients, on_duplicate=payload.on_duplicate)
+    updated_count = sum(1 for s in successes if s.get("updated"))
 
     sync_pending_count = sum(1 for s in successes if s.get("sync_pending"))
     log_event(
@@ -2165,14 +2175,16 @@ def commit_import_clients(
         user_id=current_user.id, user_name=current_user.name,
         detail=audit_detail(
             "Importación masiva de clientes finalizada",
-            total=len(payload.clients), imported_count=len(successes),
+            total=len(payload.clients), imported_count=len(successes) - updated_count,
+            updated_count=updated_count,
             failed_count=len(failures), sync_pending_count=sync_pending_count,
         ),
     )
     return {
         "success": len(failures) == 0,
         "total": len(payload.clients),
-        "imported_count": len(successes),
+        "imported_count": len(successes) - updated_count,
+        "updated_count": updated_count,
         "failed_count": len(failures),
         "sync_pending_count": sync_pending_count,
         "successes": successes,

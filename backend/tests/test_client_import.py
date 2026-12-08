@@ -170,3 +170,32 @@ def test_import_job_not_visible_to_other_technician(client):
     import uuid as _uuid
     res = client.get(f"/api/clients/import/jobs/{_uuid.uuid4()}", headers=_token(client))
     assert res.status_code == 404
+
+
+def test_duplicate_update_mode_updates_contact_data_only(client):
+    h = _token(client)
+    rid = _router_id()
+    with patch("app.services.router.address_list.sync_ip_in_address_list"), \
+         patch("app.services.router.queue.sync_client_queue"):
+        first = client.post("/api/clients/import/commit", headers=h, json={"clients": [_commit_row(rid)]}).json()
+    assert first["imported_count"] == 1
+
+    row = {"apellidos": "Perez", "nombres": "Juan", "cedula": VALID_CEDULA, "telefono": "0991234567",
+           "direccion": "Nueva direccion 456", "router": rid, "tipo": "static", "ip": "192.168.10.50"}
+    # skip (por defecto): el existente es un error
+    skip = client.post("/api/clients/import/validate", headers=h, json=[row]).json()
+    assert skip["rows"][0]["valid"] is False
+    # update: es válido aunque la IP ya esté asignada (no se toca la red) y se marca como actualización
+    upd = client.post("/api/clients/import/validate?on_duplicate=update", headers=h, json=[dict(row)]).json()
+    assert upd["rows"][0]["valid"] is True and upd["rows"][0]["data"]["accion"] == "actualizar"
+
+    commit = dict(_commit_row(rid), phone="0991234567", address="Nueva direccion 456", email="nuevo@example.com")
+    out = client.post("/api/clients/import/commit", headers=h,
+                      json={"clients": [commit], "on_duplicate": "update"}).json()
+    assert out["updated_count"] == 1 and out["imported_count"] == 0 and out["failed_count"] == 0
+
+    db = TestingSessionLocal()
+    c = db.query(Client).filter(Client.cedula == VALID_CEDULA).one()
+    assert (c.phone, c.address, c.email) == ("0991234567", "Nueva direccion 456", "nuevo@example.com")
+    assert db.query(Client).count() == 1
+    db.close()

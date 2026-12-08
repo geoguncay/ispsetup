@@ -23,6 +23,8 @@ class ClientImportJob(Base):
     total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     processed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     imported_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    updated_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    on_duplicate: Mapped[str] = mapped_column(String(10), nullable=False, default="skip")
     failed_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     sync_pending_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     # Filas a importar. Contiene contraseñas PPPoE: se vacía al terminar (éxito o fallo).

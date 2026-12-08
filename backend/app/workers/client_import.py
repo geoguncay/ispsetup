@@ -33,9 +33,10 @@ def process_import_job(db, job_id: uuid.UUID) -> None:
         db.commit()
 
     try:
-        successes, failures = import_clients(db, rows, on_progress=on_progress)
+        successes, failures = import_clients(db, rows, on_progress=on_progress, on_duplicate=job.on_duplicate)
         job.processed = len(rows)
-        job.imported_count = len(successes)
+        job.updated_count = sum(1 for s in successes if s.get("updated"))
+        job.imported_count = len(successes) - job.updated_count
         job.failed_count = len(failures)
         job.sync_pending_count = sum(1 for s in successes if s.get("sync_pending"))
         job.failures = failures
@@ -58,7 +59,7 @@ def process_import_job(db, job_id: uuid.UUID) -> None:
         user_id=job.user_id, user_name=user.name if user else None,
         detail=audit_detail(
             "Importación masiva de clientes finalizada",
-            total=job.total, imported_count=job.imported_count,
+            total=job.total, imported_count=job.imported_count, updated_count=job.updated_count,
             failed_count=job.failed_count, sync_pending_count=job.sync_pending_count,
         ),
     )

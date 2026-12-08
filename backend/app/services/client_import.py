@@ -23,10 +23,14 @@ def import_clients(
     db: Session,
     rows: list[dict],
     on_progress: Callable[[int, int, int], None] | None = None,
+    on_duplicate: str = "skip",
 ) -> tuple[list[dict], list[dict]]:
     """Importa `rows` (dicts con forma de ClientCreate). Devuelve (successes, failures).
 
     `on_progress(procesadas, importadas, fallidas)` se invoca tras cada fila.
+    Con `on_duplicate="update"`, un cliente existente (misma cédula) recibe los datos de contacto
+    no vacíos del archivo (nombres, teléfono, dirección, correo); no se tocan plan, IP ni PPPoE.
+    Esas filas se devuelven en `successes` con `"updated": True`.
     """
     from pydantic import ValidationError
     from app.models.router import Router
@@ -57,6 +61,32 @@ def import_clients(
                     for err in ve.errors()
                 )
                 raise Exception(f"Datos inválidos: {_msgs}")
+            if on_duplicate == "update":
+                existing = db.query(Client).filter(Client.cedula == client_data.cedula).first()
+                if existing:
+                    with db.begin_nested():
+                        if client_data.last_name:
+                            existing.last_name = client_data.last_name
+                        if client_data.first_name:
+                            existing.first_name = client_data.first_name
+                        if client_data.last_name or client_data.first_name:
+                            existing.full_name = f"{existing.last_name or ''} {existing.first_name or ''}".strip() or existing.full_name
+                        if client_data.phone:
+                            existing.phone = client_data.phone
+                        if client_data.address:
+                            existing.address = client_data.address
+                        if client_data.email:
+                            existing.email = client_data.email
+                    db.commit()
+                    successes.append({
+                        "name": existing.full_name,
+                        "cedula": client_data.cedula,
+                        "sync_pending": False,
+                        "updated": True,
+                    })
+                    if on_progress:
+                        on_progress(idx + 1, len(successes), len(failures))
+                    continue
             with db.begin_nested():
                 r = db.get(Router, client_data.router_id)
                 if not r or not r.active:

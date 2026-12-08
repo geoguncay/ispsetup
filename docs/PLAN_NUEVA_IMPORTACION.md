@@ -57,7 +57,7 @@
 
 1. **Fase 1 (hecha):** asistente de 3 pasos (Subir, Revisar, Resultado), validación automática, corrección en línea, descarga de filas con error y soporte `.xlsx` (`POST /clients/import/parse`). Sin cambios de modelo.
 2. **Fase 2 (hecha, salvo el reintento de sync desde el asistente):** importación como trabajo de Celery (`client_import_jobs`, `POST /clients/import/jobs`, `GET /clients/import/jobs/{id}`) con barra de progreso. El servicio compartido está en `services/client_import.py`. Las filas con contraseñas PPPoE se borran del trabajo al terminar. El asistente no se puede cerrar mientras importa: el seguimiento por `job_id` tras cerrar queda para después.
-3. **Fase 3:** actualizar existentes, crear planes al vuelo y mapeos guardados.
+3. **Fase 3 (hecha):** «Si la cédula ya existe: omitir / actualizar datos de contacto» (`on_duplicate`; actualiza nombres, teléfono, dirección y correo, sin tocar plan, IP ni PPPoE), crear planes al vuelo desde el asistente (nombre, bajada, subida y precio; usa `POST /plans`) y mapeo de columnas, planes y router recordados en `localStorage` por conjunto de encabezados.
 
 ## Decisiones que necesito de ti
 

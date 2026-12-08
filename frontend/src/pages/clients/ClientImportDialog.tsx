@@ -12,7 +12,7 @@ import {
   X, Loader2, Upload, FileSpreadsheet, ArrowRight, AlertTriangle, CheckCircle,
   Download, MapPin, Pencil, ChevronDown, ChevronUp,
 } from 'lucide-react'
-import { useQuery, useMutation } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 
 interface ClientImportDialogProps {
@@ -172,6 +172,9 @@ const downloadTemplate = () =>
     ['Lopez Lopez', 'Maria', '1710034065', '0991112233', 'Av. 12 de Octubre, Quito', 'maria@example.com', 'Plan Hogar 50Mbps', 'pppoe', '', 'maria_ppp', 'clave456'],
   ])
 
+const mappingStorageKey = (headers: string[]) =>
+  `isp-import-mapping:v1:${headers.map(normalizeText).sort().join('|')}`
+
 const isDuplicateError = (e: string) => e.includes('ya está registrad') || e.includes('ya está asignad')
 
 // ── Componente ────────────────────────────────────────────────────────────────
@@ -192,6 +195,9 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess }: ClientImportD
   const [excluded, setExcluded] = useState<Set<number>>(new Set())
   const [editingRow, setEditingRow] = useState<number | null>(null)
   const [filter, setFilter] = useState<'all' | 'errors'>('all')
+  const [onDuplicate, setOnDuplicate] = useState<'skip' | 'update'>('skip')
+  const [creatingPlan, setCreatingPlan] = useState<{ name: string; down: string; up: string; price: string } | null>(null)
+  const [planBusy, setPlanBusy] = useState(false)
 
   const [validation, setValidation] = useState<any>(null)
   const [validating, setValidating] = useState(false)
@@ -199,6 +205,7 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess }: ClientImportD
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   const [progress, setProgress] = useState<{ processed: number; total: number } | null>(null)
+  const queryClient = useQueryClient()
   const openRef = useRef(isOpen)
   const validationSeq = useRef(0)
   const autoFilteredRef = useRef(false)
@@ -233,6 +240,8 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess }: ClientImportD
     setExcluded(new Set())
     setEditingRow(null)
     setFilter('all')
+    setOnDuplicate('skip')
+    setCreatingPlan(null)
     setValidation(null)
     setValidating(false)
     setImportResult(null)
@@ -269,12 +278,23 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess }: ClientImportD
       const match = headers.find(h => !used.has(h) && aliases.includes(normalizeText(h)))
       if (match) { mapping[field.key] = match; used.add(match) }
     })
+    // Mapeo guardado de una importación anterior con las mismas columnas
+    let finalMapping = mapping
+    let savedPlans: Record<string, string> = {}
+    try {
+      const saved = JSON.parse(localStorage.getItem(mappingStorageKey(headers)) ?? 'null')
+      if (saved?.mapping && Object.values<string>(saved.mapping).every(h => headers.includes(h))) {
+        finalMapping = saved.mapping
+        savedPlans = saved.planMappings ?? {}
+        if (saved.routerId && dbMikroTiks.some(r => r.id === saved.routerId)) setSelectedRouterId(saved.routerId)
+      }
+    } catch { /* almacenamiento no disponible o dato corrupto: se usa el pre-mapeo */ }
     setFileName(name)
     setCsvHeaders(headers)
     setCsvRows(rows)
-    setColumnMapping(mapping)
-    setShowMapping(FIELDS.some(f => f.required && !mapping[f.key]))
-    setPlanMappings({})
+    setColumnMapping(finalMapping)
+    setShowMapping(FIELDS.some(f => f.required && !finalMapping[f.key]))
+    setPlanMappings(savedPlans)
     setOverrides({})
     setExcluded(new Set())
     setEditingRow(null)
@@ -363,7 +383,7 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess }: ClientImportD
     setValidating(true)
     const timer = setTimeout(async () => {
       try {
-        const { data } = await api.post('/clients/import/validate', payloadRows, { timeout: 120_000 })
+        const { data } = await api.post(`/clients/import/validate?on_duplicate=${onDuplicate}`, payloadRows, { timeout: 120_000 })
         if (seq !== validationSeq.current) return
         setValidation(data)
         setErrorMsg(null)
@@ -380,12 +400,13 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess }: ClientImportD
     }, 500)
     return () => clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, payloadRows, selectedRouterId, missingRequired.length])
+  }, [step, payloadRows, selectedRouterId, missingRequired.length, onDuplicate])
 
   const rowsResult: any[] = validation?.rows ?? []
   const validIndexes = rowsResult.filter(r => r.valid).map(r => r.index as number)
   const importIndexes = validIndexes.filter(i => !excluded.has(i))
   const duplicates = rowsResult.filter(r => r.errors?.some(isDuplicateError)).length
+  const updates = rowsResult.filter(r => r.data?.accion === 'actualizar').length
   const otherErrors = (validation?.invalid_rows ?? 0) - duplicates
   const errorRows = rowsResult.filter(r => !r.valid)
   const visibleRows = (filter === 'errors' ? errorRows : rowsResult)
@@ -396,6 +417,28 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess }: ClientImportD
 
   const toggleExcluded = (i: number) =>
     setExcluded(prev => { const n = new Set(prev); if (n.has(i)) n.delete(i); else n.add(i); return n })
+
+  const createPlan = async (draft: { name: string; down: string; up: string; price: string }) => {
+    setPlanBusy(true)
+    try {
+      const down = Math.round(+draft.down)
+      const up = Math.round(+draft.up)
+      const { data } = await api.post('/plans', {
+        name: draft.name,
+        speed_down_mbps: down, speed_up_mbps: up,
+        speed_down_kbps: down * 1000, speed_up_kbps: up * 1000,
+        price: +draft.price,
+      })
+      await queryClient.invalidateQueries({ queryKey: ['plans-import-dropdown'] })
+      setPlanMappings(m => ({ ...m, [draft.name]: data.id }))
+      setCreatingPlan(null)
+      setErrorMsg(null)
+    } catch (err: any) {
+      setErrorMsg(err.response?.data?.detail ?? 'No se pudo crear el plan. Verifica que tengas permisos para crear planes.')
+    } finally {
+      setPlanBusy(false)
+    }
+  }
 
   const downloadErrors = () => {
     const rows = errorRows.map(r => [
@@ -438,7 +481,7 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess }: ClientImportD
         }
       })
       // La importación corre en segundo plano en el servidor: se encola y se consulta el avance.
-      const { data: job } = await api.post('/clients/import/jobs', { clients })
+      const { data: job } = await api.post('/clients/import/jobs', { clients, on_duplicate: onDuplicate })
       setProgress({ processed: 0, total: job.total })
       let networkFailures = 0
       for (;;) {
@@ -457,6 +500,11 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess }: ClientImportD
       }
     },
     onSuccess: (data) => {
+      try {
+        localStorage.setItem(mappingStorageKey(csvHeaders), JSON.stringify({
+          mapping: columnMapping, planMappings, routerId: selectedRouterId,
+        }))
+      } catch { /* sin almacenamiento: no se recuerda el mapeo */ }
       setImportResult(data)
       setStep(3)
       onSuccess?.()
@@ -598,6 +646,20 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess }: ClientImportD
                 </label>
               </div>
 
+              {/* Clientes que ya existen */}
+              <div className="flex flex-wrap items-center gap-3 text-xs">
+                <span className="font-bold text-foreground">Si la cédula ya existe:</span>
+                {([['skip', 'Omitir al cliente'], ['update', 'Actualizar sus datos de contacto']] as const).map(([value, label]) => (
+                  <label key={value} className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border cursor-pointer select-none ${onDuplicate === value ? 'bg-brand-500/20 border-brand-500/50 text-brand-300' : 'bg-secondary/30 border-border/40 text-muted-foreground'}`}>
+                    <input type="radio" name="on-duplicate" checked={onDuplicate === value} onChange={() => setOnDuplicate(value)} className="accent-brand-500" />
+                    {label}
+                  </label>
+                ))}
+                {onDuplicate === 'update' && (
+                  <span className="text-[11px] text-muted-foreground">Actualiza nombres, teléfono, dirección y correo (solo los que vengan con valor). No cambia plan, IP ni PPPoE.</span>
+                )}
+              </div>
+
               {/* Columnas */}
               <div className={`rounded-xl border ${missingRequired.length > 0 ? 'border-amber-500/40 bg-amber-500/5' : 'border-border/60 bg-secondary/20'}`}>
                 <button
@@ -648,16 +710,53 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess }: ClientImportD
                   </p>
                   <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
                     {unresolvedPlans.map(name => (
-                      <div key={name} className="flex items-center justify-between gap-4 text-xs">
-                        <span className="font-mono text-foreground truncate">{name}</span>
-                        <select
-                          value={planMappings[name] ?? ''}
-                          onChange={e => setPlanMappings(m => ({ ...m, [name]: e.target.value }))}
-                          className="input-field w-64 text-xs cursor-pointer"
-                        >
-                          <option value="">-- Elegir plan --</option>
-                          {dbPlans.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                        </select>
+                      <div key={name} className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-3 text-xs">
+                          <span className="font-mono text-foreground truncate">{name}</span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <select
+                              value={planMappings[name] ?? ''}
+                              onChange={e => setPlanMappings(m => ({ ...m, [name]: e.target.value }))}
+                              className="input-field w-56 text-xs cursor-pointer"
+                            >
+                              <option value="">-- Elegir plan --</option>
+                              {dbPlans.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const mb = name.match(/(\d+)\s*m(?:b|bps)?\b/i)?.[1] ?? ''
+                                setCreatingPlan(creatingPlan?.name === name ? null : { name, down: mb, up: mb, price: '' })
+                              }}
+                              className="text-brand-400 hover:underline cursor-pointer whitespace-nowrap"
+                            >
+                              Crear plan
+                            </button>
+                          </div>
+                        </div>
+                        {creatingPlan?.name === name && (
+                          <div className="flex flex-wrap items-end gap-2 p-2 rounded-lg bg-secondary/30 border border-border/40 text-[11px]">
+                            {([['down', 'Bajada (Mbps)'], ['up', 'Subida (Mbps)'], ['price', 'Precio mensual']] as const).map(([k, label]) => (
+                              <label key={k} className="flex flex-col gap-1 w-28">
+                                <span className="font-semibold text-foreground">{label}</span>
+                                <input
+                                  type="number" min="0" step={k === 'price' ? '0.01' : '1'}
+                                  value={creatingPlan[k]}
+                                  onChange={e => setCreatingPlan({ ...creatingPlan, [k]: e.target.value })}
+                                  className="input-field text-xs"
+                                />
+                              </label>
+                            ))}
+                            <button
+                              type="button"
+                              disabled={planBusy || !(+creatingPlan.down > 0 && +creatingPlan.up > 0 && +creatingPlan.price > 0)}
+                              onClick={() => void createPlan(creatingPlan)}
+                              className="btn-primary px-3 py-1.5 text-xs disabled:opacity-50 flex items-center gap-1"
+                            >
+                              {planBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : null} Crear «{name}»
+                            </button>
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -688,9 +787,11 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess }: ClientImportD
                         <span className="block text-xl font-bold text-emerald-400 font-mono">{validation.valid_rows}</span>
                         <span className="text-[11px] text-muted-foreground">Listos para importar</span>
                       </div>
-                      <div className={`p-3 border rounded-xl text-center ${duplicates > 0 ? 'bg-amber-500/5 border-amber-500/20' : 'bg-secondary/20 border-border/30'}`}>
-                        <span className={`block text-xl font-bold font-mono ${duplicates > 0 ? 'text-amber-400' : 'text-muted-foreground'}`}>{duplicates}</span>
-                        <span className="text-[11px] text-muted-foreground">Ya existen (se omiten)</span>
+                      <div className={`p-3 border rounded-xl text-center ${(onDuplicate === 'update' ? updates : duplicates) > 0 ? 'bg-amber-500/5 border-amber-500/20' : 'bg-secondary/20 border-border/30'}`}>
+                        <span className={`block text-xl font-bold font-mono ${(onDuplicate === 'update' ? updates : duplicates) > 0 ? 'text-amber-400' : 'text-muted-foreground'}`}>
+                          {onDuplicate === 'update' ? updates : duplicates}
+                        </span>
+                        <span className="text-[11px] text-muted-foreground">{onDuplicate === 'update' ? 'Existentes (se actualizan)' : 'Ya existen (se omiten)'}</span>
                       </div>
                       <div className={`p-3 border rounded-xl text-center ${otherErrors > 0 ? 'bg-red-500/5 border-red-500/20' : 'bg-secondary/20 border-border/30'}`}>
                         <span className={`block text-xl font-bold font-mono ${otherErrors > 0 ? 'text-red-400' : 'text-muted-foreground'}`}>{otherErrors}</span>
@@ -861,11 +962,17 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess }: ClientImportD
                 <h4 className="text-xl font-bold text-foreground">Importación finalizada</h4>
                 <p className="text-sm text-muted-foreground mt-1">Este es el resultado:</p>
               </div>
-              <div className={`grid gap-4 w-full max-w-md ${importResult.sync_pending_count > 0 ? 'grid-cols-3' : 'grid-cols-2'}`}>
+              <div className="grid gap-4 w-full max-w-xl grid-cols-2 sm:grid-cols-[repeat(auto-fit,minmax(110px,1fr))]">
                 <div className="p-4 bg-emerald-500/5 border border-emerald-500/20 rounded-xl">
                   <span className="block text-2xl font-bold text-emerald-400 font-mono">{importResult.imported_count}</span>
                   <span className="text-xs text-muted-foreground">Importados</span>
                 </div>
+                {importResult.updated_count > 0 && (
+                  <div className="p-4 bg-brand-500/5 border border-brand-500/20 rounded-xl">
+                    <span className="block text-2xl font-bold text-brand-300 font-mono">{importResult.updated_count}</span>
+                    <span className="text-xs text-muted-foreground">Actualizados</span>
+                  </div>
+                )}
                 {importResult.sync_pending_count > 0 && (
                   <div className="p-4 bg-amber-500/5 border border-amber-500/20 rounded-xl">
                     <span className="block text-2xl font-bold text-amber-400 font-mono">{importResult.sync_pending_count}</span>
