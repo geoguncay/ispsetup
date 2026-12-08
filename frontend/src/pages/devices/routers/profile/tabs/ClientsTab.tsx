@@ -56,19 +56,14 @@ export function ClientsTab({ routerId: id, router, isAdmin, onImportClick }: Cli
                 </div>
                 {isAdmin && (
                   <div>
-                    {router.status === 'online' ? (
-                      <button
-                        onClick={onImportClick}
-                        className="btn-secondary text-brand-400 hover:text-brand-300 text-xs py-2 px-3 flex items-center gap-1.5"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        Importar desde Address-list
-                      </button>
-                    ) : (
-                      <span className="text-xs text-muted-foreground bg-secondary/40 py-2 px-3 rounded-lg border border-border/20" title="El router debe estar En línea para permitir la importación automática de clientes.">
-                        Router fuera de línea (sin importación)
-                      </span>
-                    )}
+                    <button
+                      onClick={onImportClick}
+                      className="btn-secondary text-brand-400 hover:text-brand-300 text-xs py-2 px-3 flex items-center gap-1.5"
+                      title={router.status === 'online' ? undefined : 'El router está fuera de línea: los clientes se guardan y su configuración queda pendiente de sincronizar.'}
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Importación rápida
+                    </button>
                   </div>
                 )}
               </div>

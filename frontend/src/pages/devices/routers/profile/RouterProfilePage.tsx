@@ -19,7 +19,7 @@ import { useRouterLiveTraffic } from './useRouterLiveTraffic'
 import { RouterConnectionCard } from './RouterConnectionCard'
 import { RouterLocationCard } from './RouterLocationCard'
 import { RouterSettingsSummary } from './RouterSettingsSummary'
-import { ImportAddressListDialog } from './ImportAddressListDialog'
+import { ClientImportDialog } from '@/pages/clients/ClientImportDialog'
 import { StatsTab } from './tabs/StatsTab'
 import { ClientsTab } from './tabs/ClientsTab'
 import { QueuesTab } from './tabs/QueuesTab'
@@ -314,11 +314,15 @@ export function RouterProfilePage() {
       />
 
 
-      <ImportAddressListDialog
-        open={importingOpen}
-        routerId={id}
-        routerName={router.name}
+      <ClientImportDialog
+        isOpen={importingOpen}
+        fixedRouterId={id}
         onClose={() => setImportingOpen(false)}
+        onSuccess={() => {
+          queryClient.invalidateQueries({ queryKey: ['router-clients-paginated', id] })
+          queryClient.invalidateQueries({ queryKey: ['router-clients-all', id] })
+          queryClient.invalidateQueries({ queryKey: ['clients'] })
+        }}
       />
     </div>
   )

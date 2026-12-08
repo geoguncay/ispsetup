@@ -24,6 +24,8 @@ interface ClientImportDialogProps {
   /** Dentro de «Gestión masiva»: sin overlay propio y con enlace para volver a las acciones. */
   embedded?: boolean
   onBack?: () => void
+  /** Router fijo (p. ej. desde la ficha de un router): todos los clientes se asocian a él y no se puede cambiar. */
+  fixedRouterId?: string
 }
 
 interface RouterOption {
@@ -145,7 +147,7 @@ const isDuplicateError = (e: string) => e.includes('ya está registrad') || e.in
 
 // ── Componente ────────────────────────────────────────────────────────────────
 
-export function ClientImportDialog({ isOpen, onClose, onSuccess, embedded = false, onBack }: ClientImportDialogProps) {
+export function ClientImportDialog({ isOpen, onClose, onSuccess, embedded = false, onBack, fixedRouterId }: ClientImportDialogProps) {
   const [step, setStep] = useState<1 | 2 | 3>(1)
   const [fileName, setFileName] = useState('')
   const [uploading, setUploading] = useState(false)
@@ -204,7 +206,7 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess, embedded = fals
     setCsvRows([])
     setColumnMapping({})
     setShowMapping(false)
-    setSelectedRouterId('')
+    setSelectedRouterId(fixedRouterId ?? '')
     setAssignCoordinates(true)
     setPlanMappings({})
     setOverrides({})
@@ -222,8 +224,10 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess, embedded = fals
 
   // Un solo router: se preselecciona
   useEffect(() => {
-    if (isOpen && !selectedRouterId && dbMikroTiks.length === 1) setSelectedRouterId(dbMikroTiks[0].id)
-  }, [isOpen, dbMikroTiks, selectedRouterId])
+    if (!isOpen || selectedRouterId) return
+    if (fixedRouterId) setSelectedRouterId(fixedRouterId)
+    else if (dbMikroTiks.length === 1) setSelectedRouterId(dbMikroTiks[0].id)
+  }, [isOpen, dbMikroTiks, selectedRouterId, fixedRouterId])
 
   const selectedRouter = dbMikroTiks.find(r => r.id === selectedRouterId) ?? null
   const routerHasCoords = !!(selectedRouter?.latitude != null && selectedRouter?.longitude != null)
@@ -257,7 +261,7 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess, embedded = fals
       if (saved?.mapping && Object.values<string>(saved.mapping).every(h => headers.includes(h))) {
         finalMapping = saved.mapping
         savedPlans = saved.planMappings ?? {}
-        if (saved.routerId && dbMikroTiks.some(r => r.id === saved.routerId)) setSelectedRouterId(saved.routerId)
+        if (!fixedRouterId && saved.routerId && dbMikroTiks.some(r => r.id === saved.routerId)) setSelectedRouterId(saved.routerId)
       }
     } catch { /* almacenamiento no disponible o dato corrupto: se usa el pre-mapeo */ }
     setFileName(name)
@@ -584,7 +588,7 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess, embedded = fals
                   <label className="text-xs font-bold text-foreground">
                     Router de destino <span className="text-red-500">*</span>
                   </label>
-                  <select value={selectedRouterId} onChange={e => setSelectedRouterId(e.target.value)} className="input-field cursor-pointer text-sm">
+                  <select value={selectedRouterId} onChange={e => setSelectedRouterId(e.target.value)} disabled={!!fixedRouterId} className="input-field cursor-pointer text-sm disabled:opacity-70 disabled:cursor-not-allowed">
                     <option value="">-- Seleccionar router --</option>
                     {dbMikroTiks.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
                   </select>
