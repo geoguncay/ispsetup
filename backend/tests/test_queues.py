@@ -239,20 +239,95 @@ def test_update_router_operating_settings(mock_apply, client: TestClient):
         headers={"Authorization": f"Bearer {token}"},
         json={
             "security_mode": "ppp_api",
-            "traffic_accounting": "queue_accounting",
+            "traffic_accounting": "none",
             "speed_control_type": "pcq_addresslist",
         },
     )
 
     assert response.status_code == 200
     assert response.json()["security_mode"] == "ppp_api"
-    assert response.json()["traffic_accounting"] == "queue_accounting"
+    assert response.json()["traffic_accounting"] == "none"
     assert response.json()["speed_control_type"] == "pcq_addresslist"
     assert response.json()["settings_configured"] is True
     mock_apply.assert_called_once()
     assert mock_apply.call_args.args[1] == {
         "security_mode", "traffic_accounting", "speed_control_type"
     }
+
+
+@patch("app.api.routers_api.apply_router_configuration")
+def test_update_router_settings_rejects_incompatible_combination(mock_apply, client: TestClient):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@test.com", "password": "adminpass123"},
+    )
+    token = login.json()["access_token"]
+    db = TestingSessionLocal()
+    router_id = str(db.query(Router).first().id)
+    db.close()
+
+    response = client.put(
+        f"/api/routers/{router_id}/settings",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "security_mode": "none_api",
+            "traffic_accounting": "queue_accounting",
+            "speed_control_type": "pcq_addresslist",
+        },
+    )
+
+    assert response.status_code == 422
+    assert "PCQ" in response.json()["detail"]
+    mock_apply.assert_not_called()
+
+
+@patch("app.api.routers_api.apply_router_configuration")
+def test_accounting_v6_is_no_longer_accepted(mock_apply, client: TestClient):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@test.com", "password": "adminpass123"},
+    )
+    token = login.json()["access_token"]
+    db = TestingSessionLocal()
+    router_id = str(db.query(Router).first().id)
+    db.close()
+
+    response = client.put(
+        f"/api/routers/{router_id}/settings",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "security_mode": "none_api",
+            "traffic_accounting": "accounting_v6",
+            "speed_control_type": "simple_queues",
+        },
+    )
+
+    assert response.status_code == 422
+    mock_apply.assert_not_called()
+
+
+def test_operation_profiles_and_compatibility_endpoints(client: TestClient):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@test.com", "password": "adminpass123"},
+    )
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    profiles = client.get("/api/routers/operation-profiles", headers=headers)
+    assert profiles.status_code == 200
+    assert {p["key"] for p in profiles.json()["profiles"]} == {"static_small", "static_large", "pppoe", "mixed"}
+
+    check = client.get(
+        "/api/routers/settings-compatibility",
+        headers=headers,
+        params={
+            "security_mode": "none_api",
+            "traffic_accounting": "queue_accounting",
+            "speed_control_type": "pcq_addresslist",
+        },
+    )
+    assert check.status_code == 200
+    assert check.json()["valid"] is False
 
 
 @patch("app.services.router.router_configuration.migrate_router_resource_names")
@@ -424,7 +499,7 @@ def test_router_settings_are_rolled_back_when_mikrotik_fails(mock_apply, client:
         headers={"Authorization": f"Bearer {token}"},
         json={
             "security_mode": "ppp_api",
-            "traffic_accounting": "accounting_v6",
+            "traffic_accounting": "traffic_flow",
             "speed_control_type": "pcq_addresslist",
         },
     )

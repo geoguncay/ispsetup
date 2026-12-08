@@ -23,7 +23,7 @@ const resourceTemplate = namedResource.refine((value) => {
 }, 'Solo se permiten {client_name}, {plan_name} e {ip}')
 const settingsSchema = z.object({
   security_mode: z.enum(['none_api', 'ppp_api', 'ppp_static_api']),
-  traffic_accounting: z.enum(['traffic_flow', 'accounting_v6', 'queue_accounting', 'none']),
+  traffic_accounting: z.enum(['traffic_flow', 'queue_accounting', 'none']),
   speed_control_type: z.enum(['pcq_addresslist', 'simple_queues', 'dhcp_lease_dynamic', 'none']),
   resource_config: z.object({
     security: z.object({ suspend_list: namedResource, suspend_firewall_rule: z.boolean() }),
@@ -49,6 +49,23 @@ const settingsSchema = z.object({
 })
 
 type RouterSettingsForm = z.infer<typeof settingsSchema>
+
+interface OperationProfile {
+  key: string
+  name: string
+  description: string
+  security_mode: RouterSettingsForm['security_mode']
+  traffic_accounting: RouterSettingsForm['traffic_accounting']
+  speed_control_type: RouterSettingsForm['speed_control_type']
+  suspend_firewall_rule: boolean
+}
+
+interface Compatibility {
+  profile: string | null
+  valid: boolean
+  errors: string[]
+  warnings: string[]
+}
 
 const DEFAULT_RESOURCES: RouterSettingsForm['resource_config'] = {
   security: { suspend_list: 'Suspendidos', suspend_firewall_rule: false },
@@ -117,7 +134,7 @@ export function RouterServicesDialog({ open, onClose, router, onSuccess }: Route
     enabled: open,
   })
   const ispsetupIpMissing = open && !systemSettings?.ispsetup.ispsetup_server_ip
-  const { register, handleSubmit, reset, watch, formState: { errors } } = useForm<RouterSettingsForm>({
+  const { register, handleSubmit, reset, watch, setValue, formState: { errors } } = useForm<RouterSettingsForm>({
     resolver: zodResolver(settingsSchema),
     defaultValues: {
       security_mode: 'none_api',
@@ -148,10 +165,39 @@ export function RouterServicesDialog({ open, onClose, router, onSuccess }: Route
     },
   })
 
+  const { data: profilesData } = useQuery({
+    queryKey: ['router-operation-profiles'],
+    queryFn: async () => (await api.get<{ profiles: OperationProfile[] }>('/routers/operation-profiles')).data.profiles,
+    enabled: open,
+    staleTime: Infinity,
+  })
+  const trafficAccounting = watch('traffic_accounting')
+  const speedControlMode = watch('speed_control_type')
+  const securityModeValue = watch('security_mode')
+  const { data: compatibility } = useQuery({
+    queryKey: ['router-settings-compatibility', securityModeValue, trafficAccounting, speedControlMode],
+    queryFn: async () => (await api.get<Compatibility>('/routers/settings-compatibility', {
+      params: {
+        security_mode: securityModeValue,
+        traffic_accounting: trafficAccounting,
+        speed_control_type: speedControlMode,
+      },
+    })).data,
+    enabled: open,
+  })
+
   if (!open) return null
 
-  const trafficAccounting = watch('traffic_accounting')
-  const trafficNeedsIspsetupIp = trafficAccounting === 'traffic_flow' || trafficAccounting === 'accounting_v6'
+  const applyProfile = (key: string) => {
+    const profile = profilesData?.find((p) => p.key === key)
+    if (!profile) return
+    setValue('security_mode', profile.security_mode, { shouldDirty: true })
+    setValue('traffic_accounting', profile.traffic_accounting, { shouldDirty: true })
+    setValue('speed_control_type', profile.speed_control_type, { shouldDirty: true })
+    setValue('resource_config.security.suspend_firewall_rule', profile.suspend_firewall_rule, { shouldDirty: true })
+  }
+
+  const trafficNeedsIspsetupIp = trafficAccounting === 'traffic_flow'
   const speedMode = watch('speed_control_type')
   const securityMode = watch('security_mode')
   // La lista de suspendidos solo la usan los clientes de IP estática; los PPPoE se suspenden deshabilitando su secret.
@@ -159,7 +205,6 @@ export function RouterServicesDialog({ open, onClose, router, onSuccess }: Route
   const simpleQueueStructure = watch('resource_config.speed_control.simple_queue_structure')
   const errorDetail = (saveMutation.error as { response?: { data?: { detail?: string } } } | null)
     ?.response?.data?.detail
-  const isRouterOs7 = router.ros_version?.trim().startsWith('7.') ?? false
   const fieldError = (message?: string) => message && <p className="mt-1 text-xs text-destructive">{message}</p>
   const input = (name: Parameters<typeof register>[0], label: string, hint?: string) => (
     <div>
@@ -191,6 +236,35 @@ export function RouterServicesDialog({ open, onClose, router, onSuccess }: Route
 
         <form className="flex min-h-0 flex-1 flex-col" onSubmit={handleSubmit((values) => saveMutation.mutate(values))}>
           <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
+            <section className="rounded-xl border border-border/50 bg-secondary/10 p-4 space-y-3">
+              <div>
+                <label htmlFor="router-operation-profile" className="mb-1.5 block text-sm font-semibold text-foreground">Perfil de operación</label>
+                <select
+                  id="router-operation-profile"
+                  value={compatibility?.profile ?? 'custom'}
+                  onChange={(event) => event.target.value !== 'custom' && applyProfile(event.target.value)}
+                  className="input-field cursor-pointer"
+                >
+                  {profilesData?.map((profile) => <option key={profile.key} value={profile.key}>{profile.name}</option>)}
+                  <option value="custom">Personalizado</option>
+                </select>
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  {profilesData?.find((p) => p.key === compatibility?.profile)?.description
+                    ?? 'Combinación a medida de Seguridad, Registro de tráfico y Control de velocidad.'}
+                </p>
+              </div>
+              {compatibility?.errors.map((message) => (
+                <div key={message} className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+                  <AlertTriangle className="h-4 w-4 flex-shrink-0 mt-0.5" /><span>{message}</span>
+                </div>
+              ))}
+              {compatibility?.warnings.map((message) => (
+                <div key={message} className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-400">
+                  <AlertTriangle className="h-4 w-4 flex-shrink-0 mt-0.5" /><span>{message}</span>
+                </div>
+              ))}
+            </section>
+
             <section className="rounded-xl border border-border/50 bg-secondary/10 p-4 space-y-4">
               <div>
                 <label htmlFor="router-security-mode" className="mb-1.5 block text-sm font-semibold text-foreground">Seguridad</label>
@@ -235,8 +309,7 @@ export function RouterServicesDialog({ open, onClose, router, onSuccess }: Route
             <section className="rounded-xl border border-border/50 bg-secondary/10 p-4 space-y-3">
               <label htmlFor="router-traffic-accounting" className="block text-sm font-semibold text-foreground">Registro de tráfico</label>
               <select id="router-traffic-accounting" {...register('traffic_accounting')} className="input-field cursor-pointer">
-                <option value="traffic_flow">Traffic Flow (RouterOS V6.x, V7.x)</option>
-                <option value="accounting_v6" disabled={isRouterOs7}>Accounting (RouterOS V6.x)</option>
+                <option value="traffic_flow">Traffic Flow (RouterOS V7.x)</option>
                 <option value="queue_accounting">Colas / Queue accounting</option><option value="none">Ninguno</option>
               </select>
               <p className="text-[11px] text-muted-foreground">Este modo no crea recursos RouterOS que requieran un nombre adicional.</p>
@@ -306,7 +379,7 @@ export function RouterServicesDialog({ open, onClose, router, onSuccess }: Route
 
           <div className="flex justify-end gap-3 border-t border-border/50 px-5 py-4">
             <button type="button" onClick={onClose} className="btn-secondary">Cancelar</button>
-            <button type="submit" disabled={saveMutation.isPending} className="btn-primary">
+            <button type="submit" disabled={saveMutation.isPending || compatibility?.valid === false} className="btn-primary">
               {saveMutation.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
               {saveMutation.isPending ? 'Guardando…' : 'Guardar y aplicar'}
             </button>

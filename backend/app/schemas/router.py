@@ -8,7 +8,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator
 
 SecurityMode = Literal['none_api', 'ppp_api', 'ppp_static_api']
-TrafficAccounting = Literal['traffic_flow', 'accounting_v6', 'queue_accounting', 'none']
+TrafficAccounting = Literal['traffic_flow', 'queue_accounting', 'none']
 SpeedControlType = Literal['pcq_addresslist', 'simple_queues', 'dhcp_lease_dynamic', 'none']
 
 

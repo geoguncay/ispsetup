@@ -10,26 +10,6 @@ from app.services.router.router_configuration import (
 )
 
 
-def test_accounting_v6_uses_only_ip(monkeypatch):
-    api = MagicMock()
-    api.side_effect = lambda command, **_: (
-        [{"version": "6.49.17"}] if command == "/system/resource/print" else []
-    )
-    monkeypatch.setattr(
-        "app.services.router.router_configuration._get_ispsetup_ip",
-        lambda: "10.20.30.40",
-    )
-
-    configure_traffic_accounting(api, "accounting_v6")
-
-    api.assert_any_call("/ip/traffic-flow/set", enabled="no")
-    api.assert_any_call("/ip/accounting/set", enabled="yes")
-    api.assert_any_call(
-        "/ip/accounting/web-access/set",
-        **{"accessible-via-web": "yes", "address": "10.20.30.40/32"},
-    )
-
-
 def test_traffic_flow_does_not_call_removed_accounting_menu_on_routeros_7(monkeypatch):
     api = MagicMock()
     api.side_effect = lambda command, **_: (
@@ -71,20 +51,6 @@ def test_none_disables_traffic_flow_without_ip(monkeypatch):
 
     api.assert_any_call("/ip/traffic-flow/set", enabled="no")
     assert "/ip/traffic-flow/target/set" not in [call.args[0] for call in api.call_args_list]
-
-
-def test_accounting_v6_is_rejected_on_routeros_7(monkeypatch):
-    api = MagicMock()
-    api.side_effect = lambda command, **_: (
-        [{"version": "7.20.1"}] if command == "/system/resource/print" else []
-    )
-    monkeypatch.setattr(
-        "app.services.router.router_configuration._get_ispsetup_ip",
-        lambda: "10.20.30.40",
-    )
-
-    with pytest.raises(RouterConfigurationError, match="RouterOS 6"):
-        configure_traffic_accounting(api, "accounting_v6")
 
 
 def test_cleanup_removes_only_identified_resources(monkeypatch):

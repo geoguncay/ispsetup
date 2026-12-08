@@ -6,7 +6,6 @@ export const SECURITY_MODE_LABELS: Record<string, string> = {
 
 export const TRAFFIC_ACCOUNTING_LABELS: Record<string, string> = {
   traffic_flow: 'Traffic Flow',
-  accounting_v6: 'Accounting v6',
   queue_accounting: 'Colas / Queue accounting',
   none: 'Ninguno',
 }

@@ -149,27 +149,6 @@ def _missing_accounting_menu(exc: Exception) -> bool:
 def configure_traffic_accounting(api, traffic_accounting: str) -> None:
     """Activa el modo de accounting seleccionado y desactiva los mecanismos alternativos."""
     routeros_major = _routeros_major_version(api)
-    if traffic_accounting == 'accounting_v6':
-        ip = _ispsetup_ip()
-        if routeros_major is not None and routeros_major >= 7:
-            raise RouterConfigurationError(
-                'Accounting solamente está disponible en RouterOS 6.x. Seleccione Traffic Flow para RouterOS 7.x.'
-            )
-        list(api('/ip/traffic-flow/set', enabled='no'))
-        try:
-            list(api('/ip/accounting/set', enabled='yes'))
-            list(api('/ip/accounting/web-access/set', **{
-                'accessible-via-web': 'yes',
-                'address': f'{ip}/32',
-            }))
-        except Exception as exc:
-            if _missing_accounting_menu(exc):
-                raise RouterConfigurationError(
-                    'Este Router no soporta IP Accounting. Seleccione Traffic Flow.'
-                ) from exc
-            raise
-        return
-
     if traffic_accounting in ('queue_accounting', 'none'):
         if routeros_major is None or routeros_major < 7:
             try:

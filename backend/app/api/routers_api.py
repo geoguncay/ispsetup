@@ -28,6 +28,9 @@ from app.services.router.queue import fetch_queues, get_parent_queue_limit, upda
 from app.schemas.router import (
     RouterCreate,
     RouterRead,
+    SecurityMode,
+    SpeedControlType,
+    TrafficAccounting,
     RouterStatus,
     RouterSettingsUpdate,
     RouterTestPayload,
@@ -212,6 +215,26 @@ def test_unsaved_router_connection(
         return result
 
 
+@router.get("/operation-profiles", response_model=dict)
+def list_operation_profiles(_: CurrentUser) -> dict:
+    """Perfiles de operación predefinidos (seguridad + tráfico + velocidad)."""
+    from dataclasses import asdict
+    from app.services.router.operation_profiles import PROFILES
+    return {"profiles": [asdict(p) for p in PROFILES]}
+
+
+@router.get("/settings-compatibility", response_model=dict)
+def check_settings_compatibility(
+    security_mode: SecurityMode,
+    traffic_accounting: TrafficAccounting,
+    speed_control_type: SpeedControlType,
+    _: CurrentUser,
+) -> dict:
+    """Evalúa una combinación de modos: errores que la bloquean y advertencias."""
+    from app.services.router.operation_profiles import check_compatibility
+    return check_compatibility(security_mode, traffic_accounting, speed_control_type)
+
+
 @router.get("/{router_id}", response_model=RouterRead)
 async def get_router(router_id: uuid.UUID, db: DBSession, _: CurrentUser) -> dict:
     r = db.get(Router, router_id)
@@ -322,6 +345,16 @@ def update_router_settings(
     router = db.get(Router, router_id)
     if not router or not router.active:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
+
+    from app.services.router.operation_profiles import check_compatibility
+    compatibility = check_compatibility(
+        payload.security_mode, payload.traffic_accounting, payload.speed_control_type
+    )
+    if not compatibility["valid"]:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=" ".join(compatibility["errors"]),
+        )
 
     settings = payload.model_dump(exclude_none=True)
     first_apply = not router.settings_configured
