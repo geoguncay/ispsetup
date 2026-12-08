@@ -327,3 +327,163 @@ def test_export_csv_neutralizes_formulas_and_rejects_bad_params(client):
     h = _token(client)
     assert client.get("/api/clients/export?format=pdf", headers=h).status_code == 400
     assert client.get("/api/clients/export?detail=x", headers=h).status_code == 400
+
+
+# ── Cambio de plan masivo ────────────────────────────────────────────────────
+
+def _valid_cedula_b():
+    for n in range(10000000, 10000200):
+        c = f"09{n}"
+        if validate_ecuadorian_cedula(c):
+            return c
+    raise AssertionError("sin cédula válida")
+
+
+def _plans():
+    from app.models.plan import Plan
+    db = TestingSessionLocal()
+    try:
+        p1 = db.query(Plan).first()
+        p2 = Plan(name="Plan 100 Mbps", speed_down_mbps=100, speed_up_mbps=50,
+                  speed_down_kbps=100000, speed_up_kbps=50000, price=40.0)
+        db.add(p2); db.commit()
+        return str(p1.id), str(p2.id)
+    finally:
+        db.close()
+
+
+def _seed_two_clients(client, p1):
+    rid = _router_id()
+    rows = [
+        dict(_commit_row(rid, cedula=VALID_CEDULA, ip="192.168.10.50"), plan_id=p1),
+        dict(_commit_row(rid, cedula=_valid_cedula_b(), ip="192.168.10.51"), plan_id=p1, last_name="Lopez"),
+    ]
+    with patch("app.services.router.address_list.sync_ip_in_address_list"), \
+         patch("app.services.router.queue.sync_client_queue"):
+        out = client.post("/api/clients/import/commit", headers=_token(client), json={"clients": rows}).json()
+    assert out["imported_count"] == 2
+
+
+def _run_job(job_id, *, fail_for=None):
+    import uuid as _uuid
+    from app.workers.client_import import process_import_job
+
+    def fake_queue(**kw):
+        if fail_for and kw.get("client_name", "").startswith(fail_for):
+            raise RuntimeError("router sin respuesta")
+
+    db = TestingSessionLocal()
+    try:
+        with patch("app.services.plan_change.sync_ip_in_address_list"), \
+             patch("app.services.plan_change.sync_client_queue", side_effect=fake_queue):
+            process_import_job(db, _uuid.UUID(job_id))
+    finally:
+        db.close()
+
+
+def _active_plan_name(cedula):
+    from app.models.client_plan import ClientPlan
+    db = TestingSessionLocal()
+    try:
+        c = db.query(Client).filter(Client.cedula == cedula).one()
+        cp = db.query(ClientPlan).filter(ClientPlan.cliente_id == c.id, ClientPlan.estado == "activo").one()
+        return cp.plan.name, c.pending_plan_id
+    finally:
+        db.close()
+
+
+def test_bulk_plan_change_preview_and_job(client):
+    h = _token(client)
+    p1, p2 = _plans()
+    _seed_two_clients(client, p1)
+
+    spec = {"target": {"kind": "single", "plan_id": p2}, "apply": "immediate"}
+    prev = client.post("/api/clients/bulk/plan-change/preview", headers=h, json=spec)
+    assert prev.status_code == 200
+    body = prev.json()
+    assert body["to_change"] == 2 and body["skipped"] == 0
+    assert body["transitions"] == [{"from": "Plan Fibra 50 Mbps", "to": "Plan 100 Mbps", "count": 2}]
+
+    # los que ya tienen el plan destino se omiten
+    same = client.post("/api/clients/bulk/plan-change/preview", headers=h,
+                       json={"target": {"kind": "single", "plan_id": p1}}).json()
+    assert same["to_change"] == 0 and same["skipped_reasons"][0]["reason"] == "Ya tiene ese plan"
+
+    with patch("app.workers.client_import.run_client_import.apply_async") as enqueue:
+        res = client.post("/api/clients/bulk/plan-change/jobs", headers=h, json=spec)
+    assert res.status_code == 202 and res.json()["kind"] == "change_plan" and res.json()["total"] == 2
+    enqueue.assert_called_once()
+    _run_job(res.json()["id"])
+
+    assert _active_plan_name(VALID_CEDULA)[0] == "Plan 100 Mbps"
+    assert _active_plan_name(_valid_cedula_b())[0] == "Plan 100 Mbps"
+    done = client.get(f"/api/clients/import/jobs/{res.json()['id']}", headers=h).json()
+    assert done["status"] == "done" and done["imported_count"] == 2 and done["failed_count"] == 0
+
+
+def test_bulk_plan_change_failure_is_isolated_and_retryable(client):
+    h = _token(client)
+    p1, p2 = _plans()
+    _seed_two_clients(client, p1)
+    spec = {"target": {"kind": "single", "plan_id": p2}, "apply": "immediate"}
+    with patch("app.workers.client_import.run_client_import.apply_async"):
+        job = client.post("/api/clients/bulk/plan-change/jobs", headers=h, json=spec).json()
+    _run_job(job["id"], fail_for="Lopez")
+
+    done = client.get(f"/api/clients/import/jobs/{job['id']}", headers=h).json()
+    assert done["imported_count"] == 1 and done["failed_count"] == 1
+    assert "router sin respuesta" in done["failures"][0]["error"]
+    assert _active_plan_name(VALID_CEDULA)[0] == "Plan 100 Mbps"
+    assert _active_plan_name(_valid_cedula_b())[0] == "Plan Fibra 50 Mbps"  # el fallido no cambió
+
+    with patch("app.workers.client_import.run_client_import.apply_async"):
+        retry = client.post(f"/api/clients/bulk/plan-change/jobs/{job['id']}/retry", headers=h)
+    assert retry.status_code == 202 and retry.json()["total"] == 1
+    _run_job(retry.json()["id"])
+    assert _active_plan_name(_valid_cedula_b())[0] == "Plan 100 Mbps"
+    assert client.post(f"/api/clients/bulk/plan-change/jobs/{retry.json()['id']}/retry", headers=h).status_code == 400
+
+
+def test_bulk_plan_change_file_target_and_next_period(client):
+    h = _token(client)
+    p1, p2 = _plans()
+    _seed_two_clients(client, p1)
+    spec = {
+        "target": {"kind": "file", "rows": [
+            {"cedula": VALID_CEDULA, "plan": "plan 100 mbps"},
+            {"cedula": "9999999999", "plan": "Plan 100 Mbps"},
+            {"cedula": _valid_cedula_b(), "plan": "Plan Inexistente"},
+        ]},
+        "apply": "next_period",
+    }
+    prev = client.post("/api/clients/bulk/plan-change/preview", headers=h, json=spec).json()
+    assert prev["to_change"] == 1
+    reasons = {s["reason"] for s in prev["skipped_items"]}
+    assert "No existe un cliente con esa cédula" in reasons and "Plan «Plan Inexistente» no encontrado" in reasons
+
+    with patch("app.workers.client_import.run_client_import.apply_async"):
+        job = client.post("/api/clients/bulk/plan-change/jobs", headers=h, json=spec).json()
+    _run_job(job["id"])
+    name, pending = _active_plan_name(VALID_CEDULA)
+    assert name == "Plan Fibra 50 Mbps" and str(pending) == p2  # sigue con su plan; el cambio queda pendiente
+
+
+def test_bulk_plan_change_map_and_inactive_skipped(client):
+    h = _token(client)
+    p1, p2 = _plans()
+    _seed_two_clients(client, p1)
+    db = TestingSessionLocal()
+    c = db.query(Client).filter(Client.cedula == _valid_cedula_b()).one()
+    c.active = False
+    db.commit(); db.close()
+
+    spec = {"target": {"kind": "map", "plan_map": {p1: p2}}, "apply": "immediate"}
+    prev = client.post("/api/clients/bulk/plan-change/preview", headers=h, json=spec).json()
+    assert prev["to_change"] == 1
+    assert prev["skipped_reasons"][0]["reason"].startswith("Cliente suspendido o inactivo")
+    nomap = client.post("/api/clients/bulk/plan-change/preview", headers=h,
+                        json={"target": {"kind": "map", "plan_map": {}}}).json()
+    assert nomap["to_change"] == 0 and nomap["skipped_reasons"][0]["reason"] == "Sin plan destino para su plan actual"
+    empty = client.post("/api/clients/bulk/plan-change/jobs", headers=h,
+                        json={"target": {"kind": "map", "plan_map": {}}})
+    assert empty.status_code == 400

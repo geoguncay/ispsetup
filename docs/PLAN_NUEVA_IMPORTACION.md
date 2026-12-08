@@ -168,6 +168,8 @@ El usuario puede excluir clientes conflictivos o corregirlos con IP nueva.
 
 ## 10. Fases
 
+**Estado de la Fase 7:** hecha. `POST /clients/bulk/plan-change/preview`, `POST /clients/bulk/plan-change/jobs` y `POST /clients/bulk/plan-change/jobs/{id}/retry`; el avance se consulta con `GET /clients/import/jobs/{id}` (mismo trabajo genérico, `kind="change_plan"`). La lógica de asignar plan se extrajo a `services/plan_assignment.py` y la usan tanto `POST /clients/{id}/assign-plan` como el trabajo masivo, así que el prorrateo y la sincronización con MikroTik son los mismos. Selección por filtros o por archivo (cédula + nombre del plan); destino: un plan para todos, plan por plan, o el del archivo; momento: ahora o próximo período. La vista previa y el trabajo comparten `build_plan_changes`. Reglas: se omiten los que ya tienen el plan destino, los suspendidos o inactivos en el cambio inmediato (re-sincronizar su IP podría reactivarlos), y los sin plan en el cambio al próximo período. Máximo 5000 clientes por operación. Un cliente que falla conserva su plan y se puede reintentar. Se audita un evento `BULK_CHANGE_PLAN` por trabajo.
+
 **Estado de la Fase 5:** hecha. `GET /clients/export` (filtros de la lista: router, plan, estado y tipo; `format=xlsx|csv`; `detail=basic|full`) y `GET /clients/export/count`. La lista y la exportación comparten `apply_client_filters` (`services/client_export.py`). Los encabezados coinciden con los alias del importador. Las contraseñas PPPoE solo salen con `include_passwords=true`, solo para administradores, y la exportación se audita (`EXPORT_CLIENTS`). Diferencias respecto al diseño: la exportación es síncrona con un tope de 20 000 clientes (413 si se supera, con mensaje para aplicar filtros), no hay trabajo en segundo plano, y no se exportan clientes marcados a mano. En CSV se neutralizan las fórmulas (`=`, `@`, `+`/`-` no numéricos); en Excel todo va como texto, así se conservan los ceros iniciales.
 
 **Estado de la Fase 4:** hecha. `normalize_person_name()` en `app/core/validators.py` se aplica en `validate` y en `import_clients` (que cubre el commit síncrono, el trabajo en segundo plano y «actualizar existentes»), y el frontend muestra el resultado en la revisión. El botón ahora es **Gestión masiva** (`BulkManagementDialog`), con las 5 tarjetas (solo «Importación rápida» activa) y la actividad reciente. El trabajo tiene `kind` y `params` (migración `0008`) y hay `GET /clients/import/jobs`. Se puede cerrar el asistente mientras importa y seguir el avance en «Actividad». La normalización no se aplica al alta ni a la edición manual de un cliente (decisión abierta 3).
@@ -177,7 +179,7 @@ El usuario puede excluir clientes conflictivos o corregirlos con IP nueva.
 | 4 (hecha) | Normalización de nombres en backend y frontend. Botón «Gestión masiva» y modal con las tarjetas (la rápida funcional; las demás «Próximamente»). Trabajo genérico con `kind` y vista de actividad. | Fases 1–3 |
 | 5 (hecha) | Exportación básica y completa, en Excel y CSV, con filtros, auditoría y contraseñas opcionales para administradores. | 4 |
 | 6 | Importación completa, con vista previa «Antes → Después» y actualización de plan, router y red. | 5 (formato) y 7–8 (lógica) |
-| 7 | Cambio de plan masivo. | 4 |
+| 7 (hecha) | Cambio de plan masivo. | 4 |
 | 8 | Migración de router, con simulación, cola de bajas y reversión. | 4 |
 
 El orden recomendado es 4, 5, 7, 8 y 6. La importación completa va al final porque reutiliza la lógica de plan y de router, y consume el formato de la exportación.

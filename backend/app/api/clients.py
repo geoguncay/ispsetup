@@ -1072,6 +1072,8 @@ def assign_client_plan(
       generar su próxima factura mensual (sin prorrateo: se factura el plan nuevo
       completo desde ese periodo). Requiere que el cliente ya tenga un plan activo.
     """
+    from app.services.plan_assignment import PlanAssignmentError, assign_plan
+
     if mode not in ("immediate", "next_period"):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="El modo debe ser 'immediate' o 'next_period'.")
 
@@ -1083,101 +1085,31 @@ def assign_client_plan(
     if not new_plan:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plan no encontrado")
 
-    current_client_plan = (
-        db.query(ClientPlan)
-        .filter(ClientPlan.cliente_id == client_id, ClientPlan.estado == "activo")
-        .first()
-    )
-    old_plan = current_client_plan.plan if current_client_plan else None
-
-    if old_plan and old_plan.id == new_plan.id and mode == "immediate":
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="El cliente ya tiene asignado este plan.")
+    try:
+        result = assign_plan(db, client, new_plan, mode)
+    except PlanAssignmentError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
 
     if mode == "next_period":
-        if not old_plan:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="El cliente no tiene un plan activo; usa el cambio inmediato para la primera asignación.",
-            )
-        client.pending_plan_id = new_plan.id
-        client.pending_plan_requested_at = datetime.now(timezone.utc)
-        db.commit()
-
         log_event(
             db, AuditAction.ASSIGN_PLAN,
             entity_type="Client", entity_id=str(client_id), entity_name=client.full_name,
             user_id=current_user.id, user_name=current_user.name,
             detail={"plan_name": new_plan.name, "plan_id": str(plan_id), "type": "schedule_next_period"},
         )
-        return PlanChangeResult(
-            mode="next_period",
-            message=f"El cambio a \"{new_plan.name}\" se aplicará automáticamente al iniciar el próximo periodo de facturación.",
-        )
-
-    # mode == "immediate"
-    adjustment_invoice = None
-    if old_plan and old_plan.id != new_plan.id:
-        cfg = db.query(SystemSettings).first() or SystemSettings()
-        now = datetime.now()
-        old_plan_effective_price = effective_price(old_plan.price, cfg.fiscal_tax_rate, cfg.billing_price_mode)
-        new_plan_effective_price = effective_price(new_plan.price, cfg.fiscal_tax_rate, cfg.billing_price_mode)
-        amount, days_remaining, days_in_period = compute_plan_change_proration(
-            old_plan_effective_price, new_plan_effective_price, client, cfg, now
-        )
-        if amount != 0 and days_remaining > 0:
-            issue_date = datetime.now(timezone.utc)
-            adjustment_invoice = Invoice(
-                client_id=client.id,
-                plan_id=new_plan.id,
-                period=now.strftime("%m/%Y"),
-                amount=amount,
-                concept=(
-                    f"Ajuste por cambio de plan: {old_plan.name} → {new_plan.name} "
-                    f"({days_remaining} de {days_in_period} días restantes del periodo actual)"
-                ),
-                issue_date=issue_date,
-                due_date=resolve_due_date(issue_date, client, cfg),
-                status="pending",
-            )
-            db.add(adjustment_invoice)
-
-    try:
-        apply_plan_change(db, client, new_plan)
-    except Exception as e:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Fallo al actualizar la velocidad en MikroTik: {str(e)}"
-        )
-
-    # Un cambio inmediato reemplaza cualquier cambio diferido que hubiera quedado pendiente.
-    if client.pending_plan_id:
-        client.pending_plan_id = None
-        client.pending_plan_requested_at = None
-        db.commit()
+        return PlanChangeResult(mode="next_period", message=result.message)
 
     log_event(
         db, AuditAction.ASSIGN_PLAN,
         entity_type="Client", entity_id=str(client_id), entity_name=client.full_name,
         user_id=current_user.id, user_name=current_user.name,
-        detail={
-            "plan_name": new_plan.name, "plan_id": str(plan_id),
-            "adjustment_amount": float(adjustment_invoice.amount) if adjustment_invoice else None,
-        },
+        detail={"plan_name": new_plan.name, "plan_id": str(plan_id), "adjustment_amount": result.adjustment_amount},
     )
-
-    message = "Plan actualizado correctamente."
-    if adjustment_invoice:
-        if adjustment_invoice.amount > 0:
-            message += f" Se generó un cargo de ajuste de ${adjustment_invoice.amount:.2f} por el cambio a mitad de periodo."
-        else:
-            message += f" Se generó un crédito de ${abs(adjustment_invoice.amount):.2f} a favor del cliente por el cambio a mitad de periodo."
-
     return PlanChangeResult(
         mode="immediate",
-        message=message,
-        adjustment_invoice_id=adjustment_invoice.id if adjustment_invoice else None,
-        adjustment_amount=float(adjustment_invoice.amount) if adjustment_invoice else None,
+        message=result.message,
+        adjustment_invoice_id=result.adjustment_invoice.id if result.adjustment_invoice else None,
+        adjustment_amount=result.adjustment_amount,
     )
 
 
@@ -1884,6 +1816,7 @@ def get_client_traffic(client_id: uuid.UUID, db: DBSession, _: AdminOrTechnician
 
 
 from app.schemas.client_import import ImportValidationResponse, BulkImportPayload
+from app.schemas.bulk_plan_change import PlanChangeSpec
 
 
 MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024
@@ -2181,6 +2114,7 @@ def _import_job_dict(job) -> dict:
         "updated_count": job.updated_count,
         "failed_count": job.failed_count,
         "sync_pending_count": job.sync_pending_count,
+        "params": job.params or {},
         "failures": job.failures if job.status in ("done", "failed") else [],
         "error": job.error,
     }
@@ -2230,6 +2164,74 @@ def get_import_job(job_id: uuid.UUID, db: DBSession, current_user: AdminOrTechni
     if job is None or (job.user_id != current_user.id and current_user.role != "admin"):
         raise HTTPException(status_code=404, detail="Importación no encontrada.")
     return _import_job_dict(job)
+
+
+@router.post("/bulk/plan-change/preview")
+def preview_bulk_plan_change(spec: PlanChangeSpec, db: DBSession, _: AdminOrTechnician) -> dict:
+    """Simula el cambio de plan masivo sin aplicar nada: qué cambia, qué se omite y el monto de los ajustes."""
+    from app.services.bulk.change_plan import SelectionTooLarge, build_plan_changes, summarize
+
+    try:
+        return summarize(build_plan_changes(db, spec))
+    except SelectionTooLarge as e:
+        raise HTTPException(status_code=413, detail=str(e))
+
+
+def _enqueue_job(db, job, task_args: list) -> dict:
+    from app.workers.client_import import run_client_import
+
+    try:
+        run_client_import.apply_async(args=task_args)
+    except Exception:
+        job.status, job.error, job.payload = "failed", "No se pudo encolar la operación (¿Redis/Celery no disponible?).", []
+        db.commit()
+        raise HTTPException(status_code=503, detail=job.error)
+    return _import_job_dict(job)
+
+
+@router.post("/bulk/plan-change/jobs", status_code=status.HTTP_202_ACCEPTED)
+def create_bulk_plan_change_job(spec: PlanChangeSpec, db: DBSession, current_user: AdminOrTechnician) -> dict:
+    """Encola el cambio de plan masivo. Recalcula la selección en el servidor al crear el trabajo."""
+    from app.models.client_import_job import ClientImportJob
+    from app.services.bulk.change_plan import SelectionTooLarge, build_plan_changes, summarize
+
+    try:
+        build = build_plan_changes(db, spec)
+    except SelectionTooLarge as e:
+        raise HTTPException(status_code=413, detail=str(e))
+    if not build.items:
+        raise HTTPException(status_code=400, detail="No hay clientes a los que aplicar el cambio de plan.")
+    summary = summarize(build, sample=0)
+    job = ClientImportJob(
+        user_id=current_user.id, kind="change_plan", total=len(build.items), payload=build.items,
+        params={
+            "apply": spec.apply,
+            "summary": {k: summary[k] for k in ("to_change", "skipped", "adjustments_count", "adjustment_total", "transitions")},
+        },
+    )
+    db.add(job)
+    db.commit()
+    return _enqueue_job(db, job, [str(job.id)])
+
+
+@router.post("/bulk/plan-change/jobs/{job_id}/retry", status_code=status.HTTP_202_ACCEPTED)
+def retry_bulk_plan_change_job(job_id: uuid.UUID, db: DBSession, current_user: AdminOrTechnician) -> dict:
+    """Crea un trabajo nuevo solo con los clientes que fallaron en `job_id`."""
+    from app.models.client_import_job import ClientImportJob
+
+    old = db.get(ClientImportJob, job_id)
+    if old is None or old.kind != "change_plan" or (old.user_id != current_user.id and current_user.role != "admin"):
+        raise HTTPException(status_code=404, detail="Operación no encontrada.")
+    if old.status != "done" or not old.failures:
+        raise HTTPException(status_code=400, detail="No hay clientes fallidos para reintentar.")
+    items = [{k: f.get(k) for k in ("client_id", "new_plan_id", "name", "cedula", "old_plan", "new_plan")} for f in old.failures]
+    job = ClientImportJob(
+        user_id=current_user.id, kind="change_plan", total=len(items), payload=items,
+        params={"apply": (old.params or {}).get("apply", "immediate"), "retry_of": str(old.id)},
+    )
+    db.add(job)
+    db.commit()
+    return _enqueue_job(db, job, [str(job.id)])
 
 
 @router.post("/import/commit")

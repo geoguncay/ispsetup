@@ -25,6 +25,9 @@ def process_import_job(db, job_id: uuid.UUID) -> None:
     db.commit()
 
     rows = list(job.payload or [])
+    if job.kind == "change_plan":
+        _run_change_plan(db, job, rows)
+        return
 
     def on_progress(processed: int, imported: int, failed: int) -> None:
         if processed % PROGRESS_EVERY and processed != len(rows):
@@ -61,6 +64,45 @@ def process_import_job(db, job_id: uuid.UUID) -> None:
             "Importación masiva de clientes finalizada",
             total=job.total, imported_count=job.imported_count, updated_count=job.updated_count,
             failed_count=job.failed_count, sync_pending_count=job.sync_pending_count,
+        ),
+    )
+
+
+def _run_change_plan(db, job: ClientImportJob, items: list[dict]) -> None:
+    """Cambio de plan masivo: `payload` son los clientes a cambiar y `params["apply"]` el modo."""
+    from app.services.bulk.change_plan import execute_plan_changes
+
+    def on_progress(processed: int, applied: int, failed: int) -> None:
+        if processed % PROGRESS_EVERY and processed != len(items):
+            return
+        job.processed, job.imported_count, job.failed_count = processed, applied, failed
+        db.commit()
+
+    try:
+        applied, failures = execute_plan_changes(db, items, (job.params or {}).get("apply", "immediate"), on_progress)
+        job.processed, job.imported_count, job.failed_count = len(items), applied, len(failures)
+        job.failures = failures
+        job.status = "done"
+    except Exception as exc:
+        db.rollback()
+        logger.exception("[BulkPlan] trabajo %s falló", job.id)
+        job.status = "failed"
+        job.error = str(exc)[:500]
+    finally:
+        job.payload = []
+        job.finished_at = datetime.now(timezone.utc)
+        db.commit()
+
+    user = db.get(User, job.user_id) if job.user_id else None
+    log_event(
+        db, AuditAction.BULK_CHANGE_PLAN,
+        entity_type="ClientBulk", entity_id=job.id,
+        entity_name="Cambio de plan masivo",
+        user_id=job.user_id, user_name=user.name if user else None,
+        detail=audit_detail(
+            "Cambio de plan masivo finalizado",
+            total=job.total, applied_count=job.imported_count, failed_count=job.failed_count,
+            apply=(job.params or {}).get("apply"), plan_summary=(job.params or {}).get("summary"),
         ),
     )
 

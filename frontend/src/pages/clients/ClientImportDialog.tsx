@@ -15,6 +15,7 @@ import {
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { downloadCsv } from './csvDownload'
+import { readTableFile } from './tableFile'
 
 interface ClientImportDialogProps {
   isOpen: boolean
@@ -84,35 +85,6 @@ const STEP_LABELS = ['Subir archivo', 'Revisar', 'Resultado']
 const MAX_ROWS_SHOWN = 200
 
 // ── Utilidades ────────────────────────────────────────────────────────────────
-
-// Parser CSV (RFC 4180): comillas, comillas escapadas (""), saltos de línea dentro de campos,
-// BOM y detección automática del delimitador (coma, punto y coma o tabulador).
-function parseCsv(raw: string): string[][] {
-  const text = raw.replace(/^﻿/, '')
-  const firstLine = text.split(/\r?\n/, 1)[0] ?? ''
-  const count = (ch: string) => firstLine.split(ch).length - 1
-  const delim = [',', ';', '\t'].sort((a, b) => count(b) - count(a))[0]
-  const rows: string[][] = []
-  let row: string[] = []
-  let field = ''
-  let inQuotes = false
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i]
-    if (inQuotes) {
-      if (c === '"') {
-        if (text[i + 1] === '"') { field += '"'; i++ } else inQuotes = false
-      } else field += c
-    } else if (c === '"') inQuotes = true
-    else if (c === delim) { row.push(field.trim()); field = '' }
-    else if (c === '\n' || c === '\r') {
-      if (c === '\r' && text[i + 1] === '\n') i++
-      row.push(field.trim()); field = ''
-      rows.push(row); row = []
-    } else field += c
-  }
-  if (field.length || row.length) { row.push(field.trim()); rows.push(row) }
-  return rows.filter(r => r.some(v => v !== ''))
-}
 
 const normalizeText = (v: string) => v.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim()
 
@@ -305,27 +277,12 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess, embedded = fals
 
   const handleFile = async (file: File) => {
     setErrorMsg(null)
-    const lower = file.name.toLowerCase()
     try {
-      if (lower.endsWith('.xlsx')) {
-        setUploading(true)
-        const form = new FormData()
-        form.append('file', file)
-        const { data } = await api.post('/clients/import/parse', form, { headers: { 'Content-Type': 'multipart/form-data' } })
-        loadTable(file.name, data.headers, data.rows)
-      } else if (lower.endsWith('.csv') || lower.endsWith('.txt')) {
-        const buf = await file.arrayBuffer()
-        let text: string
-        try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf) }
-        catch { text = new TextDecoder('windows-1252').decode(buf) }
-        const parsed = parseCsv(text)
-        if (!parsed.length) { setErrorMsg('El archivo seleccionado está vacío.'); return }
-        loadTable(file.name, parsed[0], parsed.slice(1))
-      } else {
-        setErrorMsg('Formato no admitido. Sube un archivo .csv o .xlsx.')
-      }
+      setUploading(true)
+      const table = await readTableFile(file)
+      loadTable(file.name, table.headers, table.rows)
     } catch (err: any) {
-      setErrorMsg(err?.response?.data?.detail ?? 'No se pudo leer el archivo. Verifica que no esté dañado.')
+      setErrorMsg(err.message)
     } finally {
       setUploading(false)
     }
