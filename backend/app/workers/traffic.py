@@ -327,8 +327,13 @@ def poll_traffic():
         # Asegurar partición de este mes
         ensure_partition_exists(db, now)
 
-        # Cargar routers activos
-        routers = db.query(Router).filter(Router.active == True).all()
+        # Cargar routers activos. Los de registro "Ninguno" no se sondean: no se abre conexión
+        # ni se guardan muestras ni latidos para ellos.
+        routers = (
+            db.query(Router)
+            .filter(Router.active == True, Router.traffic_accounting != "none")
+            .all()
+        )
         if not routers:
             logger.debug("No hay routers activos para monitorear.")
             return

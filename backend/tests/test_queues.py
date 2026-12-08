@@ -315,7 +315,7 @@ def test_operation_profiles_and_compatibility_endpoints(client: TestClient):
 
     profiles = client.get("/api/routers/operation-profiles", headers=headers)
     assert profiles.status_code == 200
-    assert {p["key"] for p in profiles.json()["profiles"]} == {"static_small", "static_large", "pppoe", "mixed"}
+    assert {p["key"] for p in profiles.json()["profiles"]} == {"static_small", "static_large", "own_speed_control", "pppoe", "mixed"}
 
     check = client.get(
         "/api/routers/settings-compatibility",

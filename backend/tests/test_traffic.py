@@ -984,3 +984,34 @@ def test_poll_traffic_does_not_read_ppp_sessions_on_static_only_router(mock_conn
 
     assert "/ppp/active" not in [c.args[0] for c in api_mock.path.call_args_list]
     assert not [c for c in redis_mock.setex.call_args_list if str(c.args[0]).startswith("router:ppp_sessions")]
+
+
+@patch("app.workers.traffic.new_cache_client")
+@patch("app.workers.traffic.router_pool.connect_to")
+def test_poll_traffic_skips_routers_with_traffic_accounting_none(mock_connect_to, mock_cache):
+    mock_cache.return_value = make_redis_mock()
+    connected: list[str] = []
+
+    def _record(router):
+        connected.append(router.name)
+        raise ConnectionError("sin ruta")
+
+    mock_connect_to.side_effect = _record
+    db = TestingSessionLocal()
+    gw = Router(
+        name="Router sin registro", ip="10.0.0.77", api_port=8728, api_username="admin",
+        password_enc="enc_pass", active=True, traffic_accounting="none",
+    )
+    db.add(gw)
+    db.flush()
+    router_id = gw.id
+    db.commit()
+    db.close()
+
+    poll_traffic()
+
+    assert "Router sin registro" not in connected
+    db = TestingSessionLocal()
+    assert db.query(TrafficSample).filter(TrafficSample.router_id == router_id).count() == 0
+    assert db.query(RouterPollTick).filter(RouterPollTick.router_id == router_id).count() == 0
+    db.close()

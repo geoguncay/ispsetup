@@ -38,6 +38,18 @@ PROFILES: tuple[OperationProfile, ...] = (
         suspend_firewall_rule=True,
     ),
     OperationProfile(
+        key='own_speed_control',
+        name='Control de velocidad propio',
+        description=(
+            'El router ya limita la velocidad con sus propias colas (por ejemplo una cola PCQ global). '
+            'ISPSETUP no crea colas: gestiona la lista de suspendidos y mide el tráfico por Traffic Flow.'
+        ),
+        security_mode='none_api',
+        traffic_accounting='traffic_flow',
+        speed_control_type='none',
+        suspend_firewall_rule=True,
+    ),
+    OperationProfile(
         key='pppoe',
         name='Solo PPPoE',
         description='La velocidad sale del perfil PPP de cada plan; la suspensión deshabilita el secret.',

@@ -34,3 +34,10 @@ def test_traffic_none_warns():
 
 def test_custom_combination_has_no_profile():
     assert profile_for("none_api", "traffic_flow", "dhcp_lease_dynamic") is None
+
+
+def test_own_speed_control_profile_does_not_manage_queues():
+    profile = next(p for p in PROFILES if p.key == "own_speed_control")
+    assert profile.speed_control_type == "none"
+    assert profile.traffic_accounting == "traffic_flow"
+    assert check_compatibility("none_api", "traffic_flow", "none")["profile"] == "own_speed_control"

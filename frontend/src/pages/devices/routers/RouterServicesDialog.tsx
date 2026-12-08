@@ -376,7 +376,11 @@ export function RouterServicesDialog({ open, onClose, router, onSuccess }: Route
                 <option value="traffic_flow">Traffic Flow (RouterOS V7.x)</option>
                 <option value="queue_accounting">Colas / Queue accounting</option><option value="none">Ninguno</option>
               </select>
-              <p className="text-[11px] text-muted-foreground">Este modo no crea recursos RouterOS que requieran un nombre adicional.</p>
+              <p className="text-[11px] text-muted-foreground">
+                {trafficAccounting === 'traffic_flow' && 'Mide por cliente a partir de los flujos que exporta el router (IP estática y PPPoE). Funciona con cualquier control de velocidad, incluido PCQ.'}
+                {trafficAccounting === 'queue_accounting' && 'Lee los contadores de las colas del router (estáticas y dinámicas PPPoE). Requiere una cola por cliente: no sirve con PCQ ni sin control de velocidad.'}
+                {trafficAccounting === 'none' && 'No se sondea el router: no se guardan mediciones por cliente ni por interfaz, y los gráficos de tráfico quedarán sin datos.'}
+              </p>
               {ispsetupIpMissing && trafficNeedsIspsetupIp && (
                 <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-400">
                   <AlertTriangle className="h-4 w-4 flex-shrink-0 mt-0.5" />
