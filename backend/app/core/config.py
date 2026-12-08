@@ -52,6 +52,26 @@ class Settings(BaseSettings):
     # Ver SystemSettings.ispsetup_server_ip.
     TRAFFIC_FLOW_PORT: int = 2055
 
+    # ── Agregados de tráfico (Fase 3 de docs/PLAN_ALMACENAMIENTO_TRAFICO.md) ─
+    # Los lectores usan los rollups solo con esto en true. Activar DESPUÉS de verificar los
+    # rollups contra el crudo (`python -m scripts.verify_traffic_rollups`).
+    TRAFFIC_ROLLUP_READS: bool = False
+
+    # ── Retención de tráfico (Fase 1b del mismo plan) ─────────────────────────
+    # Crudo (traffic_samples y router_poll_ticks): se eliminan PARTICIONES MENSUALES completas
+    # cuyo fin sea anterior a hoy - N días; la retención efectiva es N días + hasta 1 mes.
+    # 0 = no se purga nunca (valor por defecto: activar solo con los rollups verificados y
+    # TRAFFIC_ROLLUP_READS=true; si no, se perdería la historia de las gráficas).
+    TRAFFIC_RAW_RETENTION_DAYS: int = 0
+    # Agregados: se borran los buckets más antiguos que N días (0 = nunca).
+    TRAFFIC_ROLLUP_5M_RETENTION_DAYS: int = 180
+    TRAFFIC_ROLLUP_1H_RETENTION_DAYS: int = 730
+    # Agregados diarios: 0 = conservar siempre (ocupan ~1 fila por cliente y día).
+    TRAFFIC_ROLLUP_1D_RETENTION_DAYS: int = 0
+    # Desfase (min, hora local = UTC + desfase) que define el inicio del día de los agregados
+    # diarios; se usa en horas completas. Ecuador: -300. Cambiarlo exige recalcular el diario.
+    TRAFFIC_ROLLUP_DAY_OFFSET_MINUTES: int = 0
+
     # ── Colector NetFlow v9 (recibe lo que el modo Traffic Flow envía) ─
     NETFLOW_COLLECTOR_HOST: str = "0.0.0.0"
     NETFLOW_FLUSH_INTERVAL_SECONDS: int = 5

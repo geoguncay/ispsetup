@@ -3,69 +3,59 @@ Tarea Celery: colector de tráfico y monitoreo periódico en tiempo real.
 """
 import asyncio
 import logging
+import time
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
 import uuid
 
-from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.core import database
+from app.core import database, redis_sync
 from app.models.router import Router
 from app.models.static_ip import StaticIP
 from app.models.client import Client
+from app.models.router_poll_tick import RouterPollTick
 from app.models.traffic_sample import TrafficSample
 from app.core.redis import new_cache_client
 from app.workers.celery_app import celery_app
 from app.workers.locks import single_instance
+from app.services.bulk_insert import bulk_insert
+from app.services.netflow.keys import NETFLOW_SEEN_KEY
+from app.services import traffic_metrics
+from app.services.traffic_retention import run_retention
+from app.services.traffic_rollups import run_rollup
+from app.services.partitions import ensure_partition_exists, ensure_partitions_ahead  # noqa: F401  (re-export)
 from app.services.router.router_pool import router_pool
 
 logger = logging.getLogger(__name__)
 
 POLL_TRAFFIC_GATEWAY_TIMEOUT_SECONDS = 4.5
+# Presupuesto de rollup_traffic: por debajo del soft_time_limit (240 s) de su política.
+ROLLUP_BUDGET_SECONDS = 200
 
 
-def ensure_partition_exists(db: Session, dt: datetime) -> str:
-    """
-    Asegura que exista la partición de PostgreSQL para el mes correspondiente.
-    Retorna el nombre de la partición. En SQLite no realiza ninguna acción.
-    """
-    if db.bind.dialect.name == "sqlite":
-        return "traffic_samples"
-
-    partition_name = f"traffic_samples_y{dt.year}m{dt.month:02d}"
-    start_date = f"{dt.year}-{dt.month:02d}-01"
-    
-    # Calcular siguiente mes
-    next_month = dt.month + 1
-    next_year = dt.year
-    if next_month > 12:
-        next_month = 1
-        next_year += 1
-    end_date = f"{next_year}-{next_month:02d}-01"
-
-    query = f"""
-    CREATE TABLE IF NOT EXISTS {partition_name} 
-    PARTITION OF traffic_samples 
-    FOR VALUES FROM ('{start_date}') TO ('{end_date}');
-    """
-    try:
-        db.execute(text(query))
-        db.commit()
-        logger.debug(f"Partición de base de datos verificada: {partition_name}")
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Error al crear partición {partition_name}: {e}")
-    return partition_name
+@dataclass
+class PollResult:
+    """Resultado del sondeo de un router: muestras más el estado para el latido."""
+    client_samples: list[dict] = field(default_factory=list)
+    interface_samples: list[dict] = field(default_factory=list)
+    # El router respondió y, en modo colas, se leyeron las colas de los clientes.
+    # Un fallo solo en interfaces no invalida la cobertura de clientes.
+    ok: bool = False
+    error: str | None = None
+    duration_ms: int | None = None
 
 
-def sync_poll_router(router: Router, static_ips_map: dict, now: datetime) -> tuple[list[dict], list[dict]]:
+def sync_poll_router(router: Router, static_ips_map: dict, now: datetime) -> PollResult:
     """
     Consulta síncrona a un router MikroTik para obtener Simple Queues e Interfaces.
     Diseñado para ejecutarse concurridamente en un hilo separado.
     """
-    client_samples = []
-    interface_samples = []
+    started = time.monotonic()
+    result = PollResult()
+    client_samples = result.client_samples
+    interface_samples = result.interface_samples
 
     try:
         with router_pool.connect_to(router) as api:
@@ -116,6 +106,7 @@ def sync_poll_router(router: Router, static_ips_map: dict, now: datetime) -> tup
                             "timestamp": now,
                         })
                 except Exception as eq:
+                    result.error = "queues"
                     logger.error(f"Error al consultar colas en {router.name}: {eq}")
 
             # 2. Obtener Interfaces (Consumo Global)
@@ -139,13 +130,21 @@ def sync_poll_router(router: Router, static_ips_map: dict, now: datetime) -> tup
                         "timestamp": now,
                     })
             except Exception as ei:
+                result.error = result.error or "interfaces"
                 logger.error(f"Error al consultar interfaces en {router.name}: {ei}")
+
+            # Cobertura de clientes: solo las colas importan (en modo traffic_flow no se leen).
+            result.ok = result.error != "queues"
 
     except Exception as e:
         logger.error(f"Fallo de conexión al colectar tráfico en router {router.name}: {e}")
-        return [], []
+        result.ok = False
+        result.error = "connect"
+        result.client_samples, result.interface_samples = [], []
+    finally:
+        result.duration_ms = int((time.monotonic() - started) * 1000)
 
-    return client_samples, interface_samples
+    return result
 
 
 async def calculate_interface_rates(router_id: uuid.UUID, interface_samples: list[dict], now: datetime, redis_conn) -> list[dict]:
@@ -252,6 +251,28 @@ async def calculate_client_deltas(
     return client_samples
 
 
+async def build_tick(router: Router, now: datetime, redis_conn, *, ok: bool, error: str | None,
+                     duration_ms: int | None) -> dict:
+    """
+    Fila del latido de un router. `flow_ok` solo aplica en modo traffic_flow: lo marca el
+    colector NetFlow en Redis (`netflow:seen:{router_id}`); si Redis falla queda en NULL.
+    """
+    flow_ok = None
+    if router.traffic_accounting == "traffic_flow":
+        try:
+            flow_ok = bool(await redis_conn.exists(NETFLOW_SEEN_KEY.format(router_id=router.id)))
+        except Exception as exc:
+            logger.warning("No se pudo leer el estado NetFlow de %s en Redis: %s", router.name, exc)
+    return {
+        "timestamp": now,
+        "router_id": router.id,
+        "ok": ok,
+        "flow_ok": flow_ok,
+        "duration_ms": duration_ms,
+        "error": error,
+    }
+
+
 @celery_app.task(name="app.workers.traffic.poll_traffic")
 @single_instance("app.workers.traffic.poll_traffic")
 def poll_traffic():
@@ -308,20 +329,29 @@ def poll_traffic():
                 results = await asyncio.gather(*tasks, return_exceptions=True)
                 
                 db_records = []
+                tick_records = []
                 published_clients = 0
                 published_interfaces = 0
                 
                 for r, result in zip(routers, results):
                     if isinstance(result, Exception):
-                        if isinstance(result, asyncio.TimeoutError):
+                        timed_out = isinstance(result, asyncio.TimeoutError)
+                        if timed_out:
                             logger.warning(
                                 f"Timeout colectando tráfico en router {r.name} tras {POLL_TRAFFIC_GATEWAY_TIMEOUT_SECONDS}s"
                             )
                         else:
                             logger.error(f"Error colectando tráfico en router {r.name}: {result}")
+                        tick_records.append(await build_tick(
+                            r, now, local_redis, ok=False, error="timeout" if timed_out else "exception",
+                            duration_ms=int(POLL_TRAFFIC_GATEWAY_TIMEOUT_SECONDS * 1000) if timed_out else None,
+                        ))
                         continue
 
-                    client_samples, interface_samples = result
+                    tick_records.append(await build_tick(
+                        r, now, local_redis, ok=result.ok, error=result.error, duration_ms=result.duration_ms,
+                    ))
+                    client_samples, interface_samples = result.client_samples, result.interface_samples
                     published_clients += len(client_samples)
 
                     # Convertir los contadores acumulados de las colas en volumen
@@ -336,30 +366,32 @@ def poll_traffic():
 
                     # Guardar en base de datos
                     for cs in client_samples:
-                        db_records.append(TrafficSample(
-                            id=uuid.uuid4(),
-                            router_id=cs["router_id"],
-                            client_id=cs["client_id"],
-                            rx_bytes=cs["rx_bytes"],
-                            tx_bytes=cs["tx_bytes"],
-                            rx_delta_bytes=cs["rx_delta_bytes"],
-                            tx_delta_bytes=cs["tx_delta_bytes"],
-                            rx_rate=cs["rx_rate"],
-                            tx_rate=cs["tx_rate"],
-                            timestamp=now,
-                        ))
+                        db_records.append({
+                            "router_id": cs["router_id"],
+                            "client_id": cs["client_id"],
+                            "interface_name": None,
+                            "rx_bytes": cs["rx_bytes"],
+                            "tx_bytes": cs["tx_bytes"],
+                            "rx_delta_bytes": cs["rx_delta_bytes"],
+                            "tx_delta_bytes": cs["tx_delta_bytes"],
+                            "rx_rate": cs["rx_rate"],
+                            "tx_rate": cs["tx_rate"],
+                            "timestamp": now,
+                        })
 
                     for ifs in enriched_ifaces:
-                        db_records.append(TrafficSample(
-                            id=uuid.uuid4(),
-                            router_id=ifs["router_id"],
-                            interface_name=ifs["interface_name"],
-                            rx_bytes=ifs["rx_bytes"],
-                            tx_bytes=ifs["tx_bytes"],
-                            rx_rate=ifs["rx_rate"],
-                            tx_rate=ifs["tx_rate"],
-                            timestamp=now,
-                        ))
+                        db_records.append({
+                            "router_id": ifs["router_id"],
+                            "client_id": None,
+                            "interface_name": ifs["interface_name"],
+                            "rx_bytes": ifs["rx_bytes"],
+                            "tx_bytes": ifs["tx_bytes"],
+                            "rx_delta_bytes": 0,
+                            "tx_delta_bytes": 0,
+                            "rx_rate": ifs["rx_rate"],
+                            "tx_rate": ifs["tx_rate"],
+                            "timestamp": now,
+                        })
 
                     # Publicar actualización en vivo a Redis Pub/Sub por router
                     pub_payload = {
@@ -398,11 +430,21 @@ def poll_traffic():
                     except Exception as publish_err:
                         logger.error(f"Error publicando tráfico en Redis para {r.name}: {publish_err}")
 
-                # Insertar todas las muestras recolectadas de una sola vez
-                if db_records:
-                    db.bulk_save_objects(db_records)
+                # Insertar muestras y latidos de una sola vez (misma transacción: o ambos o ninguno)
+                if db_records or tick_records:
+                    flush_started = time.monotonic()
+                    bulk_insert(db, TrafficSample, db_records)
+                    bulk_insert(db, RouterPollTick, tick_records)
                     db.commit()
-                    logger.info(f"Muestras de tráfico guardadas: {len(db_records)} registros.")
+                    traffic_metrics.record_ingest(
+                        redis_sync.get_client("cache"), traffic_metrics.SOURCE_POLL,
+                        rows=len(db_records), ticks=len(tick_records),
+                        failed_ticks=sum(1 for t in tick_records if not t["ok"]),
+                        duration_s=time.monotonic() - flush_started,
+                    )
+                    logger.info(
+                        f"Muestras de tráfico guardadas: {len(db_records)} registros, {len(tick_records)} latidos."
+                    )
 
                 logger.info(
                     f"poll_traffic: publicado tick con {published_clients} muestras de clientes y {published_interfaces} de interfaces"
@@ -415,5 +457,64 @@ def poll_traffic():
 
     except Exception as e:
         logger.error(f"Error general en poll_traffic: {e}", exc_info=True)
+    finally:
+        db.close()
+
+
+@celery_app.task(name="app.workers.traffic.ensure_traffic_partitions")
+@single_instance("app.workers.traffic.ensure_traffic_partitions")
+def ensure_traffic_partitions():
+    """
+    Tarea diaria: crea el mes actual y los siguientes de traffic_samples y lb_interface_samples,
+    para que el camino de escritura no tenga que hacer DDL. Los errores se registran (nivel
+    ERROR) y la tarea se reintenta al día siguiente; el camino caliente cubre el mes en curso.
+    """
+    db = database.SessionLocal()
+    try:
+        created = ensure_partitions_ahead(db, datetime.now(timezone.utc))
+        logger.info("Particiones verificadas: %s", created)
+    finally:
+        db.close()
+
+
+@celery_app.task(name="app.workers.traffic.rollup_traffic")
+@single_instance("app.workers.traffic.rollup_traffic")
+def rollup_traffic():
+    """
+    Cada 5 min: calcula los agregados de tráfico (5 min y 1 h) que falten. Idempotente y
+    reanudable: si se agota el presupuesto de tiempo (primer backfill grande), la siguiente
+    pasada continúa desde la marca de agua.
+    """
+    db = database.SessionLocal()
+    try:
+        report = run_rollup(db, budget_seconds=ROLLUP_BUDGET_SECONDS)
+        logger.info(
+            "Rollup de tráfico: %s ventanas de 5 min, %s de 1 h (marcas %s / %s)%s",
+            report.windows_5m, report.windows_1h, report.watermark_5m, report.watermark_1h,
+            " — interrumpido por tiempo" if report.timed_out else "",
+        )
+    except Exception:
+        db.rollback()
+        logger.error("Error calculando los agregados de tráfico", exc_info=True)
+        raise
+    finally:
+        db.close()
+
+
+@celery_app.task(name="app.workers.traffic.purge_traffic_data")
+@single_instance("app.workers.traffic.purge_traffic_data")
+def purge_traffic_data():
+    """
+    Tarea diaria: elimina particiones mensuales de crudo vencidas (solo con los agregados al
+    día y la lectura desde agregados activa) y borra agregados vencidos. Ver
+    app/services/traffic_retention.py.
+    """
+    db = database.SessionLocal()
+    try:
+        report = run_retention(db)
+        logger.info(
+            "Retención de tráfico: particiones eliminadas=%s, omitidas=%s, agregados borrados=%s %s",
+            report.dropped_partitions, report.skipped, report.deleted_rollup_rows, report.notes,
+        )
     finally:
         db.close()

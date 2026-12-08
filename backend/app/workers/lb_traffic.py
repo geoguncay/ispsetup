@@ -11,7 +11,6 @@ import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core import database
@@ -22,6 +21,7 @@ from app.models.load_balancer_port_event import LoadBalancerPortEvent
 from app.services.load_balancer.stats import purge_old_data, rollup_load_balancer
 from app.services.router.router_pool import router_pool
 from app.workers.celery_app import celery_app
+from app.services.partitions import LB_TABLE, ensure_partition_exists as _ensure_partition
 from app.workers.locks import single_instance
 
 logger = logging.getLogger(__name__)
@@ -34,32 +34,8 @@ PORT_EVENT_RETENTION_DAYS = 90
 
 
 def ensure_partition_exists(db: Session, dt: datetime) -> str:
-    """Asegura la partición mensual de lb_interface_samples. No-op en SQLite."""
-    if db.bind.dialect.name == "sqlite":
-        return "lb_interface_samples"
-
-    partition_name = f"lb_interface_samples_y{dt.year}m{dt.month:02d}"
-    start_date = f"{dt.year}-{dt.month:02d}-01"
-    next_month = dt.month + 1
-    next_year = dt.year
-    if next_month > 12:
-        next_month = 1
-        next_year += 1
-    end_date = f"{next_year}-{next_month:02d}-01"
-
-    query = f"""
-    CREATE TABLE IF NOT EXISTS {partition_name}
-    PARTITION OF lb_interface_samples
-    FOR VALUES FROM ('{start_date}') TO ('{end_date}');
-    """
-    try:
-        db.execute(text(query))
-        db.commit()
-        logger.debug(f"Partición de base de datos verificada: {partition_name}")
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Error al crear partición {partition_name}: {e}")
-    return partition_name
+    """Partición mensual de lb_interface_samples (lógica común en app.services.partitions)."""
+    return _ensure_partition(db, dt, LB_TABLE)
 
 
 def _collect_addressing(api) -> tuple[dict, dict] | None:

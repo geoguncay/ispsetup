@@ -144,3 +144,149 @@ def test_collector_heartbeat_failure_does_not_raise(monkeypatch):
 
     monkeypatch.setattr(collector.settings, "HEARTBEAT_FILE", "/no/existe/hb")
     collector._touch_heartbeat()
+
+
+# ── Métricas de almacenamiento de tráfico (Fase 5) ────────────────────────────
+
+class _FakeHashRedis:
+    """hincrby/hset/hgetall + pipeline, síncrono y asíncrono."""
+
+    def __init__(self):
+        self.h: dict[str, dict[str, str]] = {}
+
+    def pipeline(self):
+        outer = self
+
+        class Pipe:
+            def __init__(self):
+                self.ops = []
+
+            def hincrby(self, key, field, value):
+                self.ops.append(("incr", key, field, value))
+
+            def hset(self, key, field, value):
+                self.ops.append(("set", key, field, value))
+
+            def execute(self):
+                for op, key, field, value in self.ops:
+                    bucket = outer.h.setdefault(key, {})
+                    bucket[field] = str(int(bucket.get(field, 0)) + value) if op == "incr" else str(value)
+
+        return Pipe()
+
+    def hgetall(self, key):
+        return dict(self.h.get(key, {}))
+
+
+def test_record_ingest_acumula_contadores():
+    from app.services import traffic_metrics as tm
+
+    fake = _FakeHashRedis()
+    tm.record_ingest(fake, tm.SOURCE_POLL, rows=100, ticks=4, failed_ticks=1, duration_s=0.25)
+    tm.record_ingest(fake, tm.SOURCE_POLL, rows=50, ticks=4, failed_ticks=0, duration_s=0.75)
+    data = tm.read_ingest(fake, tm.SOURCE_POLL)
+    assert (data["rows"], data["ticks"], data["failed_ticks"], data["flushes"]) == (150, 8, 1, 2)
+    assert data["flush_ms"] == 1000 and data["last_ts"] > 0
+    assert tm.read_ingest(fake, tm.SOURCE_NETFLOW) == {}
+
+
+def test_record_ingest_nunca_lanza():
+    from app.services import traffic_metrics as tm
+
+    class Broken:
+        def pipeline(self):
+            raise RuntimeError("redis caído")
+
+    tm.record_ingest(Broken(), tm.SOURCE_POLL, rows=1)  # no debe propagar
+
+
+def test_snapshot_db_retraso_del_rollup():
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    from app.models.traffic_rollup import TrafficRollupState
+    from app.services import traffic_metrics as tm
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    TrafficRollupState.__table__.create(engine)
+    db = sessionmaker(bind=engine)()
+    now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+    assert tm.snapshot_db(db, now).rollup_lag_seconds == {}   # sin rollup todavía: no se publica
+    db.add(TrafficRollupState(key="5m", watermark=now - timedelta(minutes=20)))
+    db.commit()
+    snap = tm.snapshot_db(db, now)
+    assert snap.rollup_lag_seconds == {"5m": 1200.0}
+
+
+def test_metrics_incluyen_ingesta_y_estado_de_tráfico(monkeypatch):
+    from app.core import metrics, redis_sync
+    from app.services import traffic_metrics as tm
+
+    fake = _FakeHashRedis()
+    tm.record_ingest(fake, tm.SOURCE_POLL, rows=10, ticks=2, failed_ticks=1, duration_s=0.5)
+    snap = tm.DbSnapshot(rollup_lag_seconds={"5m": 120.0}, partition_count={"traffic_samples": 5},
+                         next_month_present={"traffic_samples": False}, expired_pending={"traffic_samples": 2})
+    monkeypatch.setattr(metrics, "_db_snapshot", lambda: snap)
+
+    monkeypatch.setattr(redis_sync, "get_client", lambda kind="cache": _merge(fake))
+    text = generate_latest(build_registry()).decode()
+    assert 'isp_traffic_ingest_rows_total{source="poll"} 10.0' in text
+    assert 'isp_traffic_ingest_failed_ticks_total{source="poll"} 1.0' in text
+    assert 'isp_traffic_ingest_flush_seconds_total{source="poll"} 0.5' in text
+    assert 'isp_traffic_rollup_lag_seconds{resolution="5m"} 120.0' in text
+    assert 'isp_traffic_next_partition_present{table="traffic_samples"} 0.0' in text
+    assert 'isp_traffic_expired_partitions_pending{table="traffic_samples"} 2.0' in text
+    assert "isp_traffic_db_scrape_ok 1.0" in text
+
+
+def _merge(fake):
+    fake.llen = lambda key: 0
+    fake.scan_iter = lambda match=None, count=None: iter([])
+    return fake
+
+
+def test_metrics_de_tráfico_sin_base_reportan_scrape_fallido(monkeypatch, fake_task_lock_redis):
+    from app.core import metrics, redis_sync
+
+    monkeypatch.setattr(redis_sync, "get_client", lambda kind="cache": fake_task_lock_redis)
+
+    def boom():
+        raise RuntimeError("db caída")
+
+    monkeypatch.setattr(metrics, "_db_snapshot", boom)
+    text = generate_latest(build_registry()).decode()
+    assert "isp_traffic_db_scrape_ok 0.0" in text
+    assert "isp_redis_up 1.0" in text
+
+
+def test_arecord_ingest_con_cliente_asincrono():
+    import asyncio
+
+    from app.services import traffic_metrics as tm
+
+    class AsyncPipe:
+        def __init__(self, target):
+            self.target, self.inner = target, target.pipeline()
+
+        def hincrby(self, *a):
+            self.inner.hincrby(*a)
+
+        def hset(self, *a):
+            self.inner.hset(*a)
+
+        async def execute(self):
+            self.inner.execute()
+
+    class AsyncRedis:
+        def __init__(self):
+            self.sync = _FakeHashRedis()
+
+        def pipeline(self):
+            return AsyncPipe(self.sync)
+
+    client = AsyncRedis()
+    asyncio.run(tm.arecord_ingest(client, tm.SOURCE_NETFLOW, rows=7, duration_s=0.1))
+    assert tm.read_ingest(client.sync, tm.SOURCE_NETFLOW)["rows"] == 7

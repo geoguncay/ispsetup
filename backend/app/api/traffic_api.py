@@ -5,17 +5,22 @@ import asyncio
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect, status
 from sqlalchemy import func, and_, text
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.database import SessionLocal
+from app.models.traffic_rollup import RES_1D, RES_1H, RES_5M
+from app.services import traffic_retention, traffic_rollups as rollups
 from app.core.deps import get_db, AdminOrTechnician, DBSession
 from app.core.security import decode_token
 from app.core.redis import redis_client
 from app.models.client import Client
+from app.models.router_poll_tick import RouterPollTick
 from app.models.traffic_sample import TrafficSample
 from app.models.system_settings import SystemSettings
 from app.models.user import User
@@ -32,29 +37,23 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/traffic", tags=["traffic"])
 
 TRAFFIC_GAP_THRESHOLD = timedelta(seconds=15)
+# Por debajo de esta duración se sigue leyendo el crudo (hay pocas filas y da el detalle de 1 min).
+ROLLUP_MIN_RANGE = timedelta(hours=6)
 
 
-def _find_client_traffic_gaps(
+def _find_gaps(
     db: Session,
-    client_id: uuid.UUID,
+    ts_col,
+    filters: tuple,
     start_time: datetime,
-    end_time: datetime,
-    now: datetime,
+    observed_end: datetime,
 ) -> list[TrafficGap]:
-    """Encuentra intervalos sin muestras sin confundirlos con tráfico igual a cero."""
-    observed_end = min(end_time, now)
+    """Intervalos de más de TRAFFIC_GAP_THRESHOLD sin filas con `filters`, ordenadas por `ts_col`."""
     if observed_end <= start_time:
         return []
 
-    base_filter = (
-        TrafficSample.client_id == client_id,
-        TrafficSample.timestamp >= start_time,
-        TrafficSample.timestamp < observed_end,
-    )
-    first_sample, last_sample = db.query(
-        func.min(TrafficSample.timestamp),
-        func.max(TrafficSample.timestamp),
-    ).filter(*base_filter).one()
+    base_filter = (*filters, ts_col >= start_time, ts_col < observed_end)
+    first_sample, last_sample = db.query(func.min(ts_col), func.max(ts_col)).filter(*base_filter).one()
 
     if first_sample is None:
         return [TrafficGap(start=start_time, end=observed_end)]
@@ -69,14 +68,7 @@ def _find_client_traffic_gaps(
         gaps.append(TrafficGap(start=start_time, end=first_sample))
 
     if db.bind.dialect.name == "sqlite":
-        timestamps = [
-            row[0] for row in (
-                db.query(TrafficSample.timestamp)
-                .filter(*base_filter)
-                .order_by(TrafficSample.timestamp)
-                .all()
-            )
-        ]
+        timestamps = [row[0] for row in db.query(ts_col).filter(*base_filter).order_by(ts_col).all()]
         for previous, current in zip(timestamps, timestamps[1:]):
             previous = previous if previous.tzinfo else previous.replace(tzinfo=timezone.utc)
             current = current if current.tzinfo else current.replace(tzinfo=timezone.utc)
@@ -85,35 +77,99 @@ def _find_client_traffic_gaps(
     else:
         ordered_samples = (
             db.query(
-                TrafficSample.timestamp.label("current_timestamp"),
-                func.lag(TrafficSample.timestamp)
-                .over(order_by=TrafficSample.timestamp)
-                .label("previous_timestamp"),
+                ts_col.label("current_timestamp"),
+                func.lag(ts_col).over(order_by=ts_col).label("previous_timestamp"),
             )
             .filter(*base_filter)
             .subquery()
         )
         internal_gaps = (
-            db.query(
-                ordered_samples.c.previous_timestamp,
-                ordered_samples.c.current_timestamp,
-            )
+            db.query(ordered_samples.c.previous_timestamp, ordered_samples.c.current_timestamp)
             .filter(
                 ordered_samples.c.previous_timestamp.is_not(None),
-                ordered_samples.c.current_timestamp
-                - ordered_samples.c.previous_timestamp
-                > TRAFFIC_GAP_THRESHOLD,
+                ordered_samples.c.current_timestamp - ordered_samples.c.previous_timestamp > TRAFFIC_GAP_THRESHOLD,
             )
             .all()
         )
-        gaps.extend(
-            TrafficGap(start=previous, end=current)
-            for previous, current in internal_gaps
-        )
+        gaps.extend(TrafficGap(start=previous, end=current) for previous, current in internal_gaps)
 
     if observed_end - last_sample > TRAFFIC_GAP_THRESHOLD:
         gaps.append(TrafficGap(start=last_sample, end=observed_end))
 
+    return gaps
+
+
+def _aware(dt: datetime | None) -> datetime | None:
+    return dt if dt is None or dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _find_client_traffic_gaps(
+    db: Session,
+    client_id: uuid.UUID,
+    start_time: datetime,
+    end_time: datetime,
+    now: datetime,
+) -> list[TrafficGap]:
+    """
+    Encuentra intervalos sin datos sin confundirlos con tráfico igual a cero.
+
+    Desde que existe el latido (`router_poll_ticks`), hay cobertura cuando el router del
+    cliente tuvo un tick `ok` (y, en modo NetFlow, `flow_ok` no es falso); un cliente sin
+    filas con cobertura simplemente no tuvo tráfico. Antes del primer latido del router solo
+    se sabe por las filas del propio cliente, que se guardaban en cada tick.
+    """
+    observed_end = min(end_time, now)
+    if observed_end <= start_time:
+        return []
+
+    client_filters = (TrafficSample.client_id == client_id,)
+    client_row = db.query(Client.router_id, Client.created_at).filter(Client.id == client_id).one_or_none()
+
+    # Tramo anterior al crudo que se conserva (retención): solo quedan agregados.
+    horizon = traffic_retention.raw_horizon(now)
+    old_gaps: list[TrafficGap] = []
+    if horizon is not None and start_time < horizon:
+        if client_row is not None:
+            old_start = max(start_time, _aware(client_row.created_at) or start_time)
+            old_gaps = [
+                TrafficGap(start=g_start, end=g_end)
+                for g_start, g_end in rollups.router_coverage_gaps(
+                    db, client_row.router_id, old_start, min(horizon, observed_end)
+                )
+            ]
+        start_time = horizon
+        if start_time >= observed_end:
+            return old_gaps
+    return old_gaps + _find_recent_client_gaps(db, client_id, client_row, client_filters, start_time, observed_end)
+
+
+def _find_recent_client_gaps(db, client_id, client_row, client_filters, start_time, observed_end) -> list[TrafficGap]:
+    heartbeat_start = None
+    if client_row is not None:
+        heartbeat_start = _aware(
+            db.query(func.min(RouterPollTick.timestamp))
+            .filter(RouterPollTick.router_id == client_row.router_id)
+            .scalar()
+        )
+
+    if heartbeat_start is None or heartbeat_start >= observed_end:
+        return _find_gaps(db, TrafficSample.timestamp, client_filters, start_time, observed_end)
+
+    gaps: list[TrafficGap] = []
+    if start_time < heartbeat_start:
+        gaps.extend(_find_gaps(db, TrafficSample.timestamp, client_filters, start_time, heartbeat_start))
+
+    # No hay hueco antes de que el cliente existiera.
+    tick_start = max(start_time, heartbeat_start)
+    created_at = _aware(client_row.created_at)
+    if created_at is not None:
+        tick_start = max(tick_start, created_at)
+    covered = (
+        RouterPollTick.router_id == client_row.router_id,
+        RouterPollTick.ok.is_(True),
+        RouterPollTick.flow_ok.is_not(False),
+    )
+    gaps.extend(_find_gaps(db, RouterPollTick.timestamp, covered, tick_start, observed_end))
     return gaps
 
 
@@ -308,7 +364,22 @@ def get_client_traffic_history(
         .order_by(text("interval_time"))
     )
 
-    results = query.all()
+    results = None
+    if settings.TRAFFIC_ROLLUP_READS and duration > ROLLUP_MIN_RANGE:
+        # Rangos largos: agregados de 5 min (hasta 2 d) o 1 h, con el crudo posterior a su marca.
+        # Más de 90 d: agregados diarios (el día sigue TRAFFIC_ROLLUP_DAY_OFFSET_MINUTES).
+        long_range = duration > timedelta(days=90)
+        resolution = RES_1D if long_range else RES_5M if duration <= timedelta(days=2) else RES_1H
+        series = rollups.read_client_series(db, client_id, start_time, end_time, resolution)
+        if series is not None:
+            bin_seconds = (RES_1D if long_range else 300 if duration <= timedelta(days=2)
+                           else 3600 if duration <= timedelta(days=14) else 14400)
+            results = [
+                SimpleNamespace(interval_time=b, download_bytes=rx, upload_bytes=tx)
+                for b, rx, tx in rollups.client_volume_points(series, bin_seconds)
+            ]
+    if results is None:
+        results = query.all()
     samples = []
     
     for row in results:
@@ -432,7 +503,18 @@ def get_router_traffic_history(
         .order_by(text("interval_time"))
     )
 
-    results = query.all()
+    results = None
+    if settings.TRAFFIC_ROLLUP_READS and range != "1h":
+        resolution = RES_5M if range == "24h" else RES_1H
+        series = rollups.read_router_series(db, router_id, start_time, now, resolution)
+        if series is not None:
+            bin_seconds = {"24h": 300, "7d": 3600}.get(range, 14400)
+            results = [
+                SimpleNamespace(interval_time=b, rx_rate=rx, tx_rate=tx)
+                for b, rx, tx in rollups.router_rate_points(series, bin_seconds)
+            ]
+    if results is None:
+        results = query.all()
     samples = []
     
     for row in results:
