@@ -1,4 +1,5 @@
 """Importación masiva de clientes: validate y commit tolerante por fila."""
+import uuid
 from unittest.mock import patch
 
 import pytest
@@ -698,3 +699,133 @@ def test_router_migration_file_mode_assigns_new_ip_and_queue_dispatch_ops(client
             _dispatch(router_obj, RouterSyncQueue(router_id=router_obj.id, operation=op, payload=payload), db)
         ops.mocks["rm_addr"].assert_called_once(); ops.mocks["rm_queue"].assert_called_once(); ops.mocks["rm_secret"].assert_called_once()
     db.close()
+
+
+# ───────────────────────── Importación completa (Fase 6) ─────────────────────────
+
+def _valid_cedula_c():
+    for n in range(20000000, 20000300):
+        c = f"09{n}"
+        if validate_ecuadorian_cedula(c) and c != _valid_cedula_b():
+            return c
+    raise AssertionError("sin cédula válida")
+
+
+NEW_CEDULA = _valid_cedula_c()
+
+
+def _full_rows(origin_name, dest_name):
+    """Archivo editado a partir de una exportación: 4 filas con distintos cambios."""
+    base = {"cedula": VALID_CEDULA, "router": origin_name, "plan": "Plan 10 Mbps", "tipo": "static", "ip": "192.168.10.50"}
+    return [
+        # cambia contacto, plan y router
+        {**base, "apellidos": "perez", "nombres": "juan carlos", "telefono": "0999111222", "plan": "Plan 100 Mbps",
+         "router": dest_name, "estado": "inactivo"},
+        # sin cambios reales (la fila solo repite datos)
+        {"cedula": _valid_cedula_b(), "router": origin_name, "tipo": "pppoe", "usuario_ppp": "ana_ppp"},
+        # cliente nuevo
+        {"apellidos": "Nuevo", "nombres": "Cliente", "cedula": NEW_CEDULA, "direccion": "Calle Larga 123",
+         "router": origin_name, "plan": "Plan 10 Mbps", "tipo": "static", "ip": "192.168.10.99"},
+        # plan inexistente
+        {"cedula": "0912345678", "router": origin_name, "plan": "Plan Fantasma"},
+    ]
+
+
+def _full_setup(client):
+    p1, _ = _plans()
+    origin = _seed_static_and_pppoe(client, p1)
+    dest = _second_router()
+    db = TestingSessionLocal()
+    try:
+        names = {str(r.id): r.name for r in db.query(Router).all()}
+        from app.models.plan import Plan
+        p = db.query(Plan).filter(Plan.id == uuid.UUID(p1)).one()
+        p.name = "Plan 10 Mbps"; db.commit()
+    finally:
+        db.close()
+    return origin, dest, names
+
+
+def _run_any_job(job_id):
+    import uuid as _uuid
+    from app.workers.client_import import process_import_job
+    db = TestingSessionLocal()
+    try:
+        with patch("app.services.plan_change.sync_ip_in_address_list"), patch("app.services.plan_change.sync_client_queue"):
+            process_import_job(db, _uuid.UUID(job_id))
+    finally:
+        db.close()
+
+
+def test_full_import_preview_shows_before_after_and_requires_admin(client):
+    h = _admin_token(client)
+    origin, dest, names = _full_setup(client)
+    rows = _full_rows(names[origin], names[dest])
+    res = client.post("/api/clients/bulk/full-import/preview", headers=h, json={"rows": rows})
+    assert res.status_code == 200, res.text
+    out = res.json()
+    assert out["unchanged"] == 1 and out["to_apply"] == 2
+    assert [e["reason"] for e in out["errors"]] == ["Plan «Plan Fantasma» no encontrado"]
+    assert out["group_counts"] == {"create": 1, "contact": 1, "billing": 0, "plan": 1, "router": 1}
+    upd = next(i for i in out["items"] if i["kind"] == "update")
+    fields = {c["field"]: (c["before"], c["after"]) for c in upd["changes"]}
+    assert fields["first_name"][1] == "Juan Carlos"
+    assert fields["plan"][1] == "Plan 100 Mbps" and fields["router"][1] == names[dest]
+    assert out["unsupported"][0]["label"].startswith("Estado")
+    assert "ppp_password" not in res.text and "data" not in upd
+
+    tech = _token(client)
+    assert client.post("/api/clients/bulk/full-import/preview", headers=tech, json={"rows": rows}).status_code == 403
+
+
+def test_full_import_job_applies_only_authorized_groups(client):
+    h = _admin_token(client)
+    origin, dest, names = _full_setup(client)
+    rows = _full_rows(names[origin], names[dest])
+
+    with patch("app.workers.client_import.run_client_import.apply_async"):
+        res = client.post("/api/clients/bulk/full-import/jobs", headers=h, json={"rows": rows, "groups": ["contact"]})
+    assert res.status_code == 202 and res.json()["total"] == 1
+    with _RouterOps() as ops:
+        _run_any_job(res.json()["id"])
+    done = client.get(f"/api/clients/import/jobs/{res.json()['id']}", headers=h).json()
+    assert done["status"] == "done" and done["updated_count"] == 1 and done["imported_count"] == 0
+    assert _active_plan_name(VALID_CEDULA)[0] == "Plan 10 Mbps"          # plan intacto
+    assert _client_state(VALID_CEDULA)[0] == origin                       # router intacto
+    db = TestingSessionLocal()
+    try:
+        c = db.query(Client).filter(Client.cedula == VALID_CEDULA).one()
+        assert (c.first_name, c.phone) == ("Juan Carlos", "0999111222")
+        assert db.query(Client).filter(Client.cedula == NEW_CEDULA).count() == 0  # no se creó
+    finally:
+        db.close()
+
+
+def test_full_import_job_creates_moves_and_changes_plan(client):
+    h = _admin_token(client)
+    origin, dest, names = _full_setup(client)
+    rows = _full_rows(names[origin], names[dest])
+
+    with patch("app.workers.client_import.run_client_import.apply_async"):
+        res = client.post("/api/clients/bulk/full-import/jobs", headers=h, json={"rows": rows})
+    assert res.status_code == 202 and res.json()["total"] == 2
+    with _RouterOps() as ops:
+        _run_any_job(res.json()["id"])
+    done = client.get(f"/api/clients/import/jobs/{res.json()['id']}", headers=h).json()
+    assert done["status"] == "done" and done["failed_count"] == 0, done
+    assert done["imported_count"] == 1 and done["updated_count"] == 1
+    assert _client_state(VALID_CEDULA) == (dest, ("192.168.10.50", dest), None)
+    assert _active_plan_name(VALID_CEDULA)[0] == "Plan 100 Mbps"
+    assert _client_state(NEW_CEDULA)[1][0] == "192.168.10.99"
+    # la contraseña no queda en el trabajo y el estado no se tocó
+    db = TestingSessionLocal()
+    try:
+        from app.models.client_import_job import ClientImportJob
+        assert db.get(ClientImportJob, uuid.UUID(res.json()["id"])).payload == []
+        assert db.query(Client).filter(Client.cedula == VALID_CEDULA).one().active is True
+    finally:
+        db.close()
+
+    # reimportar el mismo archivo ya no tiene nada que aplicar (idempotente)
+    again = client.post("/api/clients/bulk/full-import/preview", headers=h, json={"rows": rows}).json()
+    assert again["to_apply"] == 0

@@ -31,6 +31,9 @@ def process_import_job(db, job_id: uuid.UUID) -> None:
     if job.kind == "migrate_router":
         _run_migrate_router(db, job, rows)
         return
+    if job.kind == "import_full":
+        _run_import_full(db, job, rows)
+        return
 
     def on_progress(processed: int, imported: int, failed: int) -> None:
         if processed % PROGRESS_EVERY and processed != len(rows):
@@ -154,6 +157,47 @@ def _run_migrate_router(db, job: ClientImportJob, items: list[dict]) -> None:
             removals_pending=job.sync_pending_count,
             from_router_id=params.get("from_router_id"), to_router_id=params.get("to_router_id"),
             revert_of=params.get("revert_of"),
+        ),
+    )
+
+
+def _run_import_full(db, job: ClientImportJob, items: list[dict]) -> None:
+    """Importación completa: `payload` son los clientes con sus cambios autorizados (incluye contraseñas PPPoE)."""
+    from app.services.bulk.full_import import execute_full_import
+
+    params = dict(job.params or {})
+
+    def on_progress(processed: int, done: int, failed: int) -> None:
+        if processed % PROGRESS_EVERY and processed != len(items):
+            return
+        job.processed, job.failed_count = processed, failed
+        db.commit()
+
+    try:
+        created, updated, failures, pending = execute_full_import(db, items, params.get("plan_apply", "immediate"), on_progress)
+        job.processed, job.imported_count, job.updated_count = len(items), created, updated
+        job.failed_count, job.sync_pending_count, job.failures = len(failures), pending, failures
+        job.status = "done"
+    except Exception as exc:
+        db.rollback()
+        logger.exception("[ImportFull] trabajo %s falló", job.id)
+        job.status = "failed"
+        job.error = str(exc)[:500]
+    finally:
+        job.payload = []  # contiene contraseñas PPPoE
+        job.finished_at = datetime.now(timezone.utc)
+        db.commit()
+
+    user = db.get(User, job.user_id) if job.user_id else None
+    log_event(
+        db, AuditAction.IMPORT_FULL_CLIENTS,
+        entity_type="ClientBulk", entity_id=job.id,
+        entity_name="Importación completa de clientes",
+        user_id=job.user_id, user_name=user.name if user else None,
+        detail=audit_detail(
+            "Importación completa de clientes finalizada",
+            total=job.total, created_count=job.imported_count, updated_count=job.updated_count,
+            failed_count=job.failed_count, groups=params.get("groups"), plan_apply=params.get("plan_apply"),
         ),
     )
 

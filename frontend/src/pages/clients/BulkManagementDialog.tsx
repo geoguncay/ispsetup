@@ -16,6 +16,7 @@ import { ClientImportDialog } from './ClientImportDialog'
 import { ClientExportPanel } from './ClientExportPanel'
 import { ChangePlanPanel } from './ChangePlanPanel'
 import { MigrateRouterPanel } from './MigrateRouterPanel'
+import { FullImportPanel } from './FullImportPanel'
 import { useAuthStore } from '@/stores/authStore'
 import { downloadCsv } from './csvDownload'
 
@@ -51,7 +52,7 @@ type Action = {
 
 const ACTIONS: Action[] = [
   { key: 'import_quick', title: 'Importación rápida', description: 'Cargar clientes nuevos desde un Excel o CSV sencillo.', icon: Upload, available: true },
-  { key: 'import_full', title: 'Importación completa', description: 'Cargar o actualizar todos los datos desde un archivo exportado.', icon: FileSpreadsheet, available: false },
+  { key: 'import_full', title: 'Importación completa', description: 'Actualizar datos, plan y router desde un archivo exportado, con vista Antes → Después.', icon: FileSpreadsheet, available: true, adminOnly: true },
   { key: 'export', title: 'Exportar clientes', description: 'Descargar clientes con filtros, en Excel o CSV.', icon: Download, available: true },
   { key: 'change_plan', title: 'Cambiar de plan', description: 'Mover un grupo de clientes a otro plan.', icon: Gauge, available: true },
   { key: 'migrate_router', title: 'Migrar de router', description: 'Pasar clientes de un router a otro, con simulación y reversión.', icon: ArrowLeftRight, available: true, adminOnly: true },
@@ -147,7 +148,7 @@ function JobRow({ job }: { job: BulkJob }) {
 
 export function BulkManagementDialog({ isOpen, onClose, onSuccess }: BulkManagementDialogProps) {
   const isAdmin = useAuthStore(s => s.user?.role) === 'admin'
-  const [view, setView] = useState<'home' | 'import_quick' | 'export' | 'change_plan' | 'migrate_router'>('home')
+  const [view, setView] = useState<'home' | 'import_quick' | 'export' | 'change_plan' | 'migrate_router' | 'import_full'>('home')
 
   useEffect(() => {
     if (isOpen) setView('home')
@@ -167,6 +168,15 @@ export function BulkManagementDialog({ isOpen, onClose, onSuccess }: BulkManagem
     return createPortal(
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
         <ClientImportDialog isOpen embedded onClose={onClose} onBack={() => setView('home')} onSuccess={onSuccess} />
+      </div>,
+      document.body,
+    )
+  }
+
+  if (view === 'import_full') {
+    return createPortal(
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+        <FullImportPanel onClose={onClose} onBack={() => setView('home')} onSuccess={onSuccess} />
       </div>,
       document.body,
     )
@@ -221,7 +231,7 @@ export function BulkManagementDialog({ isOpen, onClose, onSuccess }: BulkManagem
                 key={key}
                 type="button"
                 disabled={!available}
-                onClick={() => available && setView(key as 'import_quick' | 'export' | 'change_plan' | 'migrate_router')}
+                onClick={() => available && setView(key as 'import_quick' | 'export' | 'change_plan' | 'migrate_router' | 'import_full')}
                 className={`text-left p-4 rounded-xl border transition-all ${
                   available
                     ? 'bg-secondary/30 border-border/60 hover:border-brand-500/50 hover:bg-brand-500/5 cursor-pointer'

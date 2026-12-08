@@ -1818,6 +1818,7 @@ def get_client_traffic(client_id: uuid.UUID, db: DBSession, _: AdminOrTechnician
 from app.schemas.client_import import ImportValidationResponse, BulkImportPayload
 from app.schemas.bulk_plan_change import PlanChangeSpec
 from app.schemas.bulk_migrate_router import MigrationSpec
+from app.schemas.bulk_full_import import FullImportSpec
 
 
 MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024
@@ -2323,6 +2324,39 @@ def revert_router_migration_job(job_id: uuid.UUID, db: DBSession, current_user: 
             "from_router_id": p["to_router_id"], "to_router_id": p["from_router_id"],
             "from_router": p.get("to_router"), "to_router": p.get("from_router"), "revert_of": str(old.id),
         },
+    )
+    db.add(job)
+    db.commit()
+    return _enqueue_job(db, job, [str(job.id)])
+
+
+@router.post("/bulk/full-import/preview")
+def preview_full_import(spec: FullImportSpec, db: DBSession, _: AdminOnly) -> dict:
+    """Compara el archivo con la base: «Antes → Después» por cliente, sin aplicar nada."""
+    from app.services.bulk.full_import import FullImportError, build_full_import, summarize
+
+    try:
+        return summarize(build_full_import(db, spec), list(spec.groups))
+    except FullImportError as e:
+        raise HTTPException(status_code=413, detail=str(e))
+
+
+@router.post("/bulk/full-import/jobs", status_code=status.HTTP_202_ACCEPTED)
+def create_full_import_job(spec: FullImportSpec, db: DBSession, current_user: AdminOnly) -> dict:
+    """Encola solo los cambios de los grupos autorizados; recalcula la comparación en el servidor."""
+    from app.models.client_import_job import ClientImportJob
+    from app.services.bulk.full_import import FullImportError, build_full_import, select_items
+
+    try:
+        build = build_full_import(db, spec)
+    except FullImportError as e:
+        raise HTTPException(status_code=413, detail=str(e))
+    items = select_items(build, list(spec.groups))
+    if not items:
+        raise HTTPException(status_code=400, detail="No hay cambios que aplicar con los grupos elegidos.")
+    job = ClientImportJob(
+        user_id=current_user.id, kind="import_full", total=len(items), payload=items,
+        params={"groups": list(spec.groups), "plan_apply": spec.plan_apply, "unchanged": build["unchanged"]},
     )
     db.add(job)
     db.commit()

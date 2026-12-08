@@ -9,7 +9,7 @@ export const ACTION_LABELS: Record<string, string> = {
   TEST_LOAD_BALANCER_CONNECTION: 'Conexión de balanceador probada', APPLY_LOAD_BALANCER_SCRIPT: 'Script de balanceo ejecutado',
   CREATE_CLIENT: 'Cliente creado', UPDATE_CLIENT: 'Cliente actualizado', DELETE_CLIENT: 'Cliente eliminado',
   SUSPEND_CLIENT: 'Cliente suspendido', ACTIVATE_CLIENT: 'Cliente activado', SYNC_CLIENT: 'Cliente sincronizado',
-  IMPORT_CLIENT_FILE: 'Archivo de clientes importado', EXPORT_CLIENTS: 'Clientes exportados', BULK_CHANGE_PLAN: 'Cambio de plan masivo', BULK_MIGRATE_ROUTER: 'Clientes migrados de router', CREATE_TICKET: 'Ticket creado', ASSIGN_PLAN: 'Plan asignado', TOGGLE_QUEUE: 'Estado de cola modificado',
+  IMPORT_CLIENT_FILE: 'Archivo de clientes importado', EXPORT_CLIENTS: 'Clientes exportados', BULK_CHANGE_PLAN: 'Cambio de plan masivo', BULK_MIGRATE_ROUTER: 'Clientes migrados de router', IMPORT_FULL_CLIENTS: 'Importación completa de clientes', CREATE_TICKET: 'Ticket creado', ASSIGN_PLAN: 'Plan asignado', TOGGLE_QUEUE: 'Estado de cola modificado',
   CREATE_PLAN: 'Plan creado', UPDATE_PLAN: 'Plan actualizado', DELETE_PLAN: 'Plan eliminado',
   CREATE_PAYMENT: 'Pago registrado', CREATE_INVOICE: 'Factura creada', GENERATE_MONTHLY_INVOICES: 'Facturación mensual ejecutada',
   MARK_INVOICES_OVERDUE: 'Vencimientos actualizados', UPDATE_COMPANY: 'Empresa actualizada', UPDATE_COMPANY_LOGO: 'Logo actualizado',

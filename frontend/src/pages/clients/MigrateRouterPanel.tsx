@@ -199,7 +199,7 @@ export function MigrateRouterPanel({ onClose, onBack, onSuccess }: MigrateRouter
     <div className="glass-card w-full max-w-5xl shadow-2xl relative flex flex-col max-h-[92vh]">
       <div className="flex items-center justify-between p-5 border-b border-border">
         <h3 className="text-lg font-bold text-foreground flex items-center gap-2">
-          <button onClick={onBack} className="text-xs font-semibold text-brand-400 hover:underline cursor-pointer mr-1">← Gestión masiva</button>
+          <button onClick={onBack} className="text-sm bg-secondary hover:bg-primary-foreground rounded-sm font-semibold text-brand-400 cursor-pointer p-2 mr-1">← Gestión masiva</button>
           <ArrowLeftRight className="w-5 h-5 text-brand-400" />
           Migrar de router
         </h3>
