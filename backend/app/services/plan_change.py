@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
 
+from app.services.router.plan_params import plan_burst_kwargs
 from app.core.security import decrypt_secret
 from app.models.client import Client
 from app.models.client_plan import ClientPlan
@@ -60,6 +61,7 @@ def apply_plan_change(db: Session, client: Client, new_plan: Plan, commit: bool 
             limit_at_down=new_plan.limit_at_down_kbps,
             burst_threshold_up=new_plan.burst_threshold_up_kbps,
             burst_threshold_down=new_plan.burst_threshold_down_kbps,
+            **plan_burst_kwargs(new_plan),
             priority=new_plan.priority,
             parent=get_clean_parent_name(client.router.parent_queue or new_plan.parent),
         )

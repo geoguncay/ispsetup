@@ -12,6 +12,8 @@ import api from '@/services/api'
 import { useAuthStore } from '@/stores/authStore'
 import { getFiscalSettings } from '@/services/systemSettings'
 import { computePriceBreakdown } from '@/lib/pricing'
+import { BurstEditor } from './BurstEditor'
+import { burstErrors } from './burst'
 
 interface Plan {
   id: string
@@ -27,6 +29,9 @@ interface Plan {
   limit_at_up_kbps?: number | null
   burst_threshold_down_kbps?: number | null
   burst_threshold_up_kbps?: number | null
+  burst_limit_down_kbps?: number | null
+  burst_limit_up_kbps?: number | null
+  burst_time_seconds?: number | null
   priority?: number | null
   address_list?: string | null
   parent?: string | null
@@ -42,6 +47,12 @@ interface Plan {
 
 const optionalNumber = z.coerce.number().min(0).optional().nullable().or(z.literal('').transform(() => null))
 
+// Vacío o 0 significa "sin dato": el backend exige >= 1 o nulo.
+const burstNumber = z.preprocess(
+  (value) => (value === '' || value == null || Number(value) === 0 ? null : value),
+  z.coerce.number().min(1).nullable(),
+).optional()
+
 const planSchema = z.object({
   name: z.string().min(2, 'Mínimo 2 caracteres').max(120),
   description: z.string().max(255).optional().or(z.literal('')),
@@ -52,6 +63,9 @@ const planSchema = z.object({
   limit_at_up_kbps: optionalNumber,
   burst_threshold_down_kbps: optionalNumber,
   burst_threshold_up_kbps: optionalNumber,
+  burst_limit_down_kbps: burstNumber,
+  burst_limit_up_kbps: burstNumber,
+  burst_time_seconds: burstNumber,
   priority: z.coerce.number().min(1).max(8).default(8).optional().nullable(),
   fup_enabled: z.boolean().default(false),
   fup_threshold_gb: optionalNumber,
@@ -60,6 +74,10 @@ const planSchema = z.object({
   fup_reduction_down_kbps: optionalNumber,
   fup_reduction_up_kbps: optionalNumber,
 }).superRefine((data, ctx) => {
+  const burstProblems = burstErrors(data, Number(data.speed_down_kbps), Number(data.speed_up_kbps))
+  if (burstProblems.length > 0) {
+    ctx.addIssue({ path: ['burst_time_seconds'], code: z.ZodIssueCode.custom, message: burstProblems[0] })
+  }
   if (!data.fup_enabled) return
   if (!data.fup_threshold_gb || data.fup_threshold_gb <= 0) {
     ctx.addIssue({ path: ['fup_threshold_gb'], code: z.ZodIssueCode.custom, message: 'Ingresa el consumo (GB) que activa la reducción' })
@@ -111,13 +129,20 @@ export function PlansPage() {
   const taxName = fiscalSettings?.fiscal_tax_name || 'IVA'
   const priceMode = fiscalSettings?.billing_price_mode
 
-  const { register, handleSubmit, reset, watch, formState: { errors } } = useForm<PlanFormData>({
+  const { register, handleSubmit, reset, watch, setValue, formState: { errors } } = useForm<PlanFormData>({
     resolver: zodResolver(planSchema) as any
   })
 
   const watchPrice = watch('price')
   const watchDownKbps = watch('speed_down_kbps')
   const watchUpKbps = watch('speed_up_kbps')
+  const watchBurst = {
+    burst_limit_down_kbps: watch('burst_limit_down_kbps'),
+    burst_limit_up_kbps: watch('burst_limit_up_kbps'),
+    burst_threshold_down_kbps: watch('burst_threshold_down_kbps'),
+    burst_threshold_up_kbps: watch('burst_threshold_up_kbps'),
+    burst_time_seconds: watch('burst_time_seconds'),
+  }
   const watchFupEnabled = watch('fup_enabled')
   const watchFupReductionType = watch('fup_reduction_type')
   const watchFupReductionPercent = watch('fup_reduction_percent')
@@ -182,6 +207,9 @@ export function PlansPage() {
       limit_at_up_kbps: null,
       burst_threshold_down_kbps: null,
       burst_threshold_up_kbps: null,
+      burst_limit_down_kbps: null,
+      burst_limit_up_kbps: null,
+      burst_time_seconds: null,
       priority: 8,
       fup_enabled: false,
       fup_threshold_gb: null,
@@ -206,6 +234,9 @@ export function PlansPage() {
       limit_at_up_kbps: plan.limit_at_up_kbps,
       burst_threshold_down_kbps: plan.burst_threshold_down_kbps,
       burst_threshold_up_kbps: plan.burst_threshold_up_kbps,
+      burst_limit_down_kbps: plan.burst_limit_down_kbps ?? null,
+      burst_limit_up_kbps: plan.burst_limit_up_kbps ?? null,
+      burst_time_seconds: plan.burst_time_seconds ?? null,
       priority: plan.priority || 8,
       fup_enabled: plan.fup_enabled || false,
       fup_threshold_gb: plan.fup_threshold_gb ?? null,
@@ -217,12 +248,13 @@ export function PlansPage() {
     setDialogOpen(true)
   }
 
-  const hasAdvancedConfig = (values: Pick<Plan, 'limit_at_down_kbps' | 'limit_at_up_kbps' | 'burst_threshold_down_kbps' | 'burst_threshold_up_kbps' | 'priority'> | null) => {
+  const hasAdvancedConfig = (values: Pick<Plan, 'limit_at_down_kbps' | 'limit_at_up_kbps' | 'burst_threshold_down_kbps' | 'burst_threshold_up_kbps' | 'burst_limit_down_kbps' | 'burst_limit_up_kbps' | 'burst_time_seconds' | 'priority'> | null) => {
     if (!values) return false
     const isPositive = (v: unknown) => { const n = Number(v); return !isNaN(n) && n > 0 }
     return Boolean(
       isPositive(values.limit_at_down_kbps) || isPositive(values.limit_at_up_kbps) ||
       isPositive(values.burst_threshold_down_kbps) || isPositive(values.burst_threshold_up_kbps) ||
+      isPositive(values.burst_limit_down_kbps) || isPositive(values.burst_limit_up_kbps) || isPositive(values.burst_time_seconds) ||
       (values.priority && Number(values.priority) !== 8)
     )
   }
@@ -656,7 +688,7 @@ export function PlansPage() {
       {/* Modal Avanzado: Limit At / Burst Threshold / Prioridad */}
       {dialogOpen && advancedModalOpen && createPortal(
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm overflow-y-auto py-10">
-          <div className="glass-card w-full max-w-lg mx-4 animate-fade-in my-auto">
+          <div className="glass-card w-full max-w-2xl mx-4 animate-fade-in my-auto">
             <div className="flex items-center justify-between p-5 border-b border-border">
               <h2 className="text-lg font-semibold text-foreground flex items-center gap-2">
                 <SlidersHorizontal className="w-4.5 h-4.5 text-brand-400" />
@@ -673,9 +705,9 @@ export function PlansPage() {
 
             <div className="p-5 space-y-6">
               <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-400">
-                Estos valores se aplican a los clientes con IP estática mediante colas simples. Los clientes PPPoE
-                usan solo la velocidad de subida y bajada del plan, a través del perfil PPP. Con PCQ o sin control
-                de velocidad en el router tampoco se aplican.
+                La ráfaga se aplica a los clientes con IP estática (colas simples) y a los PPPoE (perfil PPP).
+                Límite garantizado y prioridad solo aplican a colas simples. Con PCQ o sin control de velocidad
+                en el router no se aplican.
               </p>
               {/* Limit At */}
               <div>
@@ -702,30 +734,16 @@ export function PlansPage() {
                 </div>
               </div>
 
-              {/* Burst Threshold */}
-              <div>
-                <label className="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">Burst Threshold</label>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-foreground mb-1.5">Descarga (Kbps)</label>
-                    <input
-                      type="number"
-                      placeholder="Opcional"
-                      {...register('burst_threshold_down_kbps')}
-                      className="input-field font-mono text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-foreground mb-1.5">Subida (Kbps)</label>
-                    <input
-                      type="number"
-                      placeholder="Opcional"
-                      {...register('burst_threshold_up_kbps')}
-                      className="input-field font-mono text-sm"
-                    />
-                  </div>
-                </div>
-              </div>
+              <BurstEditor
+                register={register}
+                setValue={setValue}
+                values={watchBurst}
+                speedDownKbps={Number(watchDownKbps)}
+                speedUpKbps={Number(watchUpKbps)}
+              />
+              {errors.burst_time_seconds?.message && (
+                <p className="text-xs text-destructive">{String(errors.burst_time_seconds.message)}</p>
+              )}
 
               {/* Prioridad */}
               <div>

@@ -136,6 +136,9 @@ def test_create_client_creates_queue(mock_sync_queue, mock_sync_ip, client: Test
         limit_at_down=None,
         burst_threshold_up=None,
         burst_threshold_down=None,
+        burst_limit_up=None,
+        burst_limit_down=None,
+        burst_time=None,
         priority=8,
         parent="isp_padre"
     )

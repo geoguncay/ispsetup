@@ -7,6 +7,8 @@ from app.services.router.router_pool import router_pool
 from app.services.router.router_resources import get_router_resource_config, render_resource_template
 from librouteros.query import Key
 
+from app.services.router.plan_params import burst_is_configured
+
 logger = logging.getLogger(__name__)
 
 
@@ -90,6 +92,9 @@ def sync_client_queue(
     limit_at_down: int | None = None,
     burst_threshold_up: int | None = None,
     burst_threshold_down: int | None = None,
+    burst_limit_up: int | None = None,
+    burst_limit_down: int | None = None,
+    burst_time: int | None = None,
     priority: int | None = None,
     parent: str | None = None,
 ) -> None:
@@ -178,10 +183,15 @@ def sync_client_queue(
             else:
                 params["limit-at"] = "0/0"
 
-            if burst_threshold_up and burst_threshold_down:
+            if burst_is_configured(burst_limit_up, burst_limit_down, burst_threshold_up, burst_threshold_down, burst_time):
+                params["burst-limit"] = f"{burst_limit_up}k/{burst_limit_down}k"
                 params["burst-threshold"] = f"{burst_threshold_up}k/{burst_threshold_down}k"
+                params["burst-time"] = f"{burst_time}s/{burst_time}s"
             else:
+                # Sin ráfaga completa no se aplica ninguno de los tres valores.
+                params["burst-limit"] = "0/0"
                 params["burst-threshold"] = "0/0"
+                params["burst-time"] = "0s/0s"
 
             if priority:
                 params["priority"] = f"{priority}/{priority}"

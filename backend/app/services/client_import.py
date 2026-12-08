@@ -13,6 +13,7 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
+from app.services.router.plan_params import plan_burst_kwargs
 from app.models.client import Client
 from app.core.validators import normalize_person_name
 from app.schemas.client import ClientCreate
@@ -239,6 +240,7 @@ def import_clients(
                             limit_at_down=p.limit_at_down_kbps,
                             burst_threshold_up=p.burst_threshold_up_kbps,
                             burst_threshold_down=p.burst_threshold_down_kbps,
+                            **plan_burst_kwargs(p),
                             priority=p.priority,
                             parent=get_clean_parent_name(r.parent_queue or p.parent),
                         )
@@ -253,6 +255,7 @@ def import_clients(
                             "limit_at_down": p.limit_at_down_kbps,
                             "burst_threshold_up": p.burst_threshold_up_kbps,
                             "burst_threshold_down": p.burst_threshold_down_kbps,
+                            **plan_burst_kwargs(p),
                             "priority": p.priority,
                             "parent": get_clean_parent_name(r.parent_queue or p.parent),
                         })

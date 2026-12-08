@@ -7,6 +7,7 @@ from librouteros.query import Key
 from app.models.router import Router
 from app.models.pppoe_profile import PPPoEProfile
 from app.models.plan import Plan
+from app.services.router.plan_params import burst_is_configured
 from app.services.router.router_pool import router_pool
 
 logger = logging.getLogger(__name__)
@@ -81,6 +82,17 @@ def sync_pppoe_profile_in_router(router: Router, plan: Plan) -> str:
         rate_limit = f"{plan.speed_up_kbps}k/{plan.speed_down_kbps}k"
     else:
         rate_limit = f"{plan.speed_up_mbps}M/{plan.speed_down_mbps}M"
+
+    # Ráfaga: rx-rate/tx-rate burst-rate threshold burst-time (orden de RouterOS para /ppp/profile).
+    if burst_is_configured(
+        plan.burst_limit_up_kbps, plan.burst_limit_down_kbps,
+        plan.burst_threshold_up_kbps, plan.burst_threshold_down_kbps, plan.burst_time_seconds,
+    ) and plan.speed_up_kbps > 0 and plan.speed_down_kbps > 0:
+        rate_limit += (
+            f" {plan.burst_limit_up_kbps}k/{plan.burst_limit_down_kbps}k"
+            f" {plan.burst_threshold_up_kbps}k/{plan.burst_threshold_down_kbps}k"
+            f" {plan.burst_time_seconds}/{plan.burst_time_seconds}"
+        )
         
     try:
         with router_pool.connect_to(router) as api:

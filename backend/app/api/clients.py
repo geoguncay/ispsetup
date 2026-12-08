@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, File, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 
+from app.services.router.plan_params import plan_burst_kwargs
 from app.core.deps import AdminOnly, AdminOrTechnician, CurrentUser, DBSession
 from app.models.client import Client
 from app.models.plan import Plan
@@ -449,6 +450,7 @@ def create_client(payload: ClientCreate, db: DBSession, current_user: AdminOrTec
                     limit_at_down=p.limit_at_down_kbps,
                     burst_threshold_up=p.burst_threshold_up_kbps,
                     burst_threshold_down=p.burst_threshold_down_kbps,
+                    **plan_burst_kwargs(p),
                     priority=p.priority,
                     parent=get_clean_parent_name(r.parent_queue or p.parent),
                 )
@@ -737,6 +739,7 @@ def update_client(
                         limit_at_down=p.limit_at_down_kbps,
                         burst_threshold_up=p.burst_threshold_up_kbps,
                         burst_threshold_down=p.burst_threshold_down_kbps,
+                        **plan_burst_kwargs(p),
                         priority=p.priority,
                         parent=get_clean_parent_name(new_router.parent_queue or p.parent),
                     )
@@ -1172,6 +1175,7 @@ def sync_client_router(client_id: uuid.UUID, db: DBSession, current_user: AdminO
                 limit_at_down=p.limit_at_down_kbps,
                 burst_threshold_up=p.burst_threshold_up_kbps,
                 burst_threshold_down=p.burst_threshold_down_kbps,
+                **plan_burst_kwargs(p),
                 priority=p.priority,
                 parent=get_clean_parent_name(client.router.parent_queue or p.parent),
             )

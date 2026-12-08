@@ -9,6 +9,7 @@ import logging
 
 from sqlalchemy.orm import Session
 
+from app.services.router.plan_params import plan_burst_kwargs
 from app.models.client import Client
 from app.models.client_plan import ClientPlan
 from app.models.router import Router
@@ -69,6 +70,7 @@ def sync_router_clients(db: Session, router: Router) -> dict:
                 limit_at_down=p.limit_at_down_kbps,
                 burst_threshold_up=p.burst_threshold_up_kbps,
                 burst_threshold_down=p.burst_threshold_down_kbps,
+                **plan_burst_kwargs(p),
                 priority=p.priority,
                 parent=parent,
             )
@@ -84,6 +86,7 @@ def sync_router_clients(db: Session, router: Router) -> dict:
                 "limit_at_down": p.limit_at_down_kbps,
                 "burst_threshold_up": p.burst_threshold_up_kbps,
                 "burst_threshold_down": p.burst_threshold_down_kbps,
+                **plan_burst_kwargs(p),
                 "priority": p.priority,
                 "parent": parent,
             })
