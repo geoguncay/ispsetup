@@ -22,11 +22,11 @@ const resourceTemplate = namedResource.refine((value) => {
   }
 }, 'Solo se permiten {client_name}, {plan_name} e {ip}')
 const settingsSchema = z.object({
-  security_mode: z.enum(['none_api', 'ppp_api', 'hotspot_api']),
+  security_mode: z.enum(['none_api', 'ppp_api', 'ppp_static_api']),
   traffic_accounting: z.enum(['traffic_flow', 'accounting_v6', 'queue_accounting', 'none']),
   speed_control_type: z.enum(['pcq_addresslist', 'simple_queues', 'dhcp_lease_dynamic', 'none']),
   resource_config: z.object({
-    security: z.object({ suspend_list: namedResource }),
+    security: z.object({ suspend_list: namedResource, suspend_firewall_rule: z.boolean() }),
     traffic: z.object({}),
     speed_control: z.object({
       simple_queue_structure: z.enum(['parented', 'standalone']),
@@ -51,7 +51,7 @@ const settingsSchema = z.object({
 type RouterSettingsForm = z.infer<typeof settingsSchema>
 
 const DEFAULT_RESOURCES: RouterSettingsForm['resource_config'] = {
-  security: { suspend_list: 'Suspendidos' },
+  security: { suspend_list: 'Suspendidos', suspend_firewall_rule: false },
   traffic: {},
   speed_control: {
     simple_queue_structure: 'parented',
@@ -153,6 +153,9 @@ export function RouterServicesDialog({ open, onClose, router, onSuccess }: Route
   const trafficAccounting = watch('traffic_accounting')
   const trafficNeedsIspsetupIp = trafficAccounting === 'traffic_flow' || trafficAccounting === 'accounting_v6'
   const speedMode = watch('speed_control_type')
+  const securityMode = watch('security_mode')
+  // La lista de suspendidos solo la usan los clientes de IP estática; los PPPoE se suspenden deshabilitando su secret.
+  const usesSuspendList = securityMode === 'none_api' || securityMode === 'ppp_static_api'
   const simpleQueueStructure = watch('resource_config.speed_control.simple_queue_structure')
   const errorDetail = (saveMutation.error as { response?: { data?: { detail?: string } } } | null)
     ?.response?.data?.detail
@@ -194,12 +197,39 @@ export function RouterServicesDialog({ open, onClose, router, onSuccess }: Route
                 <select id="router-security-mode" {...register('security_mode')} className="input-field cursor-pointer">
                   <option value="none_api">Ninguno / Accounting API</option>
                   <option value="ppp_api">PPP / Accounting API</option>
-                  <option value="hotspot_api">Hotspot / Accounting API</option>
+                  <option value="ppp_static_api">PPP + IP estática / Accounting API</option>
                 </select>
+                <p className="py-2 text-[11px] text-muted-foreground">
+                  {securityMode === 'ppp_api' && 'Los clientes PPPoE se suspenden deshabilitando su secret y cerrando su sesión; no usan lista de suspendidos.'}
+                  {securityMode === 'ppp_static_api' && 'Los clientes PPPoE se suspenden deshabilitando su secret; los de IP estática, con la lista de suspendidos.'}
+                  {securityMode === 'none_api' && 'Los clientes de IP estática se suspenden agregándolos a la lista de suspendidos.'}
+                </p>
               </div>
 
-              {input('resource_config.security.suspend_list', 'Lista de clientes suspendidos')}
-              {fieldError(errors.resource_config?.security?.suspend_list?.message)}
+              {usesSuspendList && (
+                <>
+                  {input('resource_config.security.suspend_list', 'Lista de clientes suspendidos')}
+                  {fieldError(errors.resource_config?.security?.suspend_list?.message)}
+                  <div className="flex items-start gap-3 rounded-lg border border-border/40 bg-secondary/20 p-3">
+                    <label className="relative mt-0.5 inline-flex flex-shrink-0 cursor-pointer select-none items-center">
+                      <input
+                        type="checkbox"
+                        aria-label="Regla de firewall para suspendidos"
+                        {...register('resource_config.security.suspend_firewall_rule')}
+                        className="sr-only peer"
+                      />
+                      <div className="w-9 h-5 bg-secondary peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-muted-foreground after:border-border after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-brand-500 peer-checked:after:bg-white"></div>
+                    </label>
+                    <div>
+                      <span className="block text-sm font-medium text-foreground">Regla de firewall para suspendidos</span>
+                      <span className="text-xs text-muted-foreground">
+                        Crea en el router una regla <span className="font-mono">drop</span> en la cadena forward, al inicio, para el tráfico originado en la lista.
+                        Al desactivarla, la regla se elimina. Sin ella, estar en la lista no corta el servicio.
+                      </span>
+                    </div>
+                  </div>
+                </>
+              )}
             </section>
 
             <section className="rounded-xl border border-border/50 bg-secondary/10 p-4 space-y-3">

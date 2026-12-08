@@ -268,7 +268,7 @@ def test_update_router_accepts_custom_resource_names(mock_apply, mock_migrate, c
     db.close()
 
     resources = {
-        "security": {"suspend_list": "bloqueados_norte"},
+        "security": {"suspend_list": "bloqueados_norte", "suspend_firewall_rule": False},
         "traffic": {},
         "speed_control": {
             "simple_queue_structure": "parented",
@@ -792,3 +792,79 @@ def test_set_parent_queue_limit(mock_update_limit, client: TestClient):
     data = response.json()
     assert data["status"] == "success"
     mock_update_limit.assert_called_once_with(ANY, 50, 100)
+
+
+def test_queue_and_address_list_skipped_until_router_settings_applied():
+    """Sin ajustes aplicados no se escribe nada en el MikroTik."""
+    from types import SimpleNamespace
+    from app.services.router.address_list import sync_ip_in_address_list
+    from app.services.router.queue import sync_client_queue
+
+    router = SimpleNamespace(name="Sin ajustes", settings_configured=False, speed_control_type="simple_queues")
+    with patch("app.services.router.queue.router_pool.connect_to") as q_connect, \
+            patch("app.services.router.address_list.router_pool.connect_to") as a_connect:
+        sync_client_queue(
+            router=router, client_name="Cliente", ip="192.0.2.10",
+            speed_up=10000, speed_down=20000, plan_name="Plan",
+        )
+        sync_ip_in_address_list(router, "192.0.2.10", "Cliente")
+
+    q_connect.assert_not_called()
+    a_connect.assert_not_called()
+
+
+@patch("app.services.router.client_backfill.sync_ip_in_address_list")
+@patch("app.services.router.client_backfill.sync_client_queue")
+@patch("app.api.routers_api.apply_router_configuration")
+def test_first_settings_save_syncs_clients_created_before(
+    mock_apply, mock_sync_queue, mock_sync_ip, client: TestClient
+):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@test.com", "password": "adminpass123"},
+    )
+    token = login.json()["access_token"]
+
+    db = TestingSessionLocal()
+    router = db.query(Router).first()
+    plan = db.query(Plan).first()
+    c = Client(
+        full_name="Cliente Importado", cedula="1724024888", phone="0999999999",
+        address="Quito", router_id=router.id, access_method="static", active=True,
+    )
+    db.add(c)
+    db.flush()
+    db.add(StaticIP(client_id=c.id, ip="192.168.10.15", router_id=router.id))
+    db.add(ClientPlan(cliente_id=c.id, plan_id=plan.id, estado="activo"))
+    db.commit()
+    router_id = str(router.id)
+    db.close()
+
+    response = client.put(
+        f"/api/routers/{router_id}/settings",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "security_mode": "none_api",
+            "traffic_accounting": "traffic_flow",
+            "speed_control_type": "simple_queues",
+        },
+    )
+
+    assert response.status_code == 200
+    mock_sync_queue.assert_called_once()
+    assert mock_sync_queue.call_args.kwargs["ip"] == "192.168.10.15"
+    assert mock_sync_queue.call_args.kwargs["speed_up"] == 10000
+    mock_sync_ip.assert_called_once()
+
+    # Un segundo guardado ya no vuelve a sincronizar a todos los clientes.
+    mock_sync_queue.reset_mock()
+    client.put(
+        f"/api/routers/{router_id}/settings",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "security_mode": "none_api",
+            "traffic_accounting": "traffic_flow",
+            "speed_control_type": "simple_queues",
+        },
+    )
+    mock_sync_queue.assert_not_called()

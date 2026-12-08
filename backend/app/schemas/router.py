@@ -7,13 +7,14 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-SecurityMode = Literal['none_api', 'ppp_api', 'hotspot_api']
+SecurityMode = Literal['none_api', 'ppp_api', 'ppp_static_api']
 TrafficAccounting = Literal['traffic_flow', 'accounting_v6', 'queue_accounting', 'none']
 SpeedControlType = Literal['pcq_addresslist', 'simple_queues', 'dhcp_lease_dynamic', 'none']
 
 
 class SecurityResourceConfig(BaseModel):
     suspend_list: str = Field(default='suspendidos', min_length=1, max_length=100)
+    suspend_firewall_rule: bool = False
 
 
 class TrafficResourceConfig(BaseModel):

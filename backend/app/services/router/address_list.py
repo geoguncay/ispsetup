@@ -39,6 +39,8 @@ def sync_ip_in_address_list(router: Router, ip: str, client_name: str, list_name
     Crea la entrada si no existe, o actualiza el comentario si difiere.
     Remueve la IP de otras listas (excepto suspendidos/suspendidos) si cambió de lista.
     """
+    if not router.settings_configured:
+        return
     if router.speed_control_type != 'pcq_addresslist':
         return
     list_name = list_name or resource_name(router, 'speed_control', 'client_address_list')

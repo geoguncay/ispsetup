@@ -5,6 +5,7 @@ from copy import deepcopy
 DEFAULT_RESOURCE_CONFIG = {
     "security": {
         "suspend_list": "suspendidos",
+        "suspend_firewall_rule": False,
     },
     "traffic": {},
     "speed_control": {

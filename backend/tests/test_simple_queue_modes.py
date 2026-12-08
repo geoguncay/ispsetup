@@ -12,6 +12,7 @@ from app.services.router.queue import (
 def _router(structure: str = 'standalone', upload: str = 'cake', download: str = 'cake'):
     return SimpleNamespace(
         name='Router CAKE',
+        settings_configured=True,
         speed_control=True,
         speed_control_type='simple_queues',
         resource_config={

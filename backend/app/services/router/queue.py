@@ -97,6 +97,12 @@ def sync_client_queue(
     Sincroniza la cola simple de un cliente en MikroTik.
     Busca por target IP o por nombre del cliente para crearla o actualizarla.
     """
+    if not router.settings_configured:
+        # Los ajustes operativos aún no se aplican: no se crean colas hasta entonces.
+        # Al aplicarlos por primera vez se sincronizan los clientes existentes.
+        logger.info("Cola de %s omitida: el router %s no tiene ajustes aplicados", ip, router.name)
+        return
+
     target_ip = f"{ip}/32"
     max_limit = f"{speed_up}k/{speed_down}k"
     resources = get_router_resource_config(router)['speed_control']

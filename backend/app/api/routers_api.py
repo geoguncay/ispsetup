@@ -324,6 +324,7 @@ def update_router_settings(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
     settings = payload.model_dump(exclude_none=True)
+    first_apply = not router.settings_configured
     resource_config_supplied = "resource_config" in settings
     old_parent_name = None
     old_resource_config = None
@@ -383,6 +384,10 @@ def update_router_settings(
     router.settings_configured = True
     db.commit()
     db.refresh(router)
+    if first_apply:
+        # Clientes importados/creados antes de configurar el router: ahora sí se crean sus colas.
+        from app.services.router.client_backfill import sync_router_clients
+        sync_router_clients(db, router)
     log_event(
         db,
         AuditAction.UPDATE_GATEWAY,

@@ -110,7 +110,7 @@ export function RouterProfilePage() {
 
   const hasServiceConfig = router.settings_configured === true
   const debugEnabled = router.api_debug === true
-  const usesPpp = router.security_mode === 'ppp_api'
+  const usesPpp = router.security_mode === 'ppp_api' || router.security_mode === 'ppp_static_api'
   const usesSimpleQueues = router.speed_control_type === 'simple_queues'
     || router.speed_control_type === 'dhcp_lease_dynamic'
 
