@@ -163,5 +163,17 @@ def _dispatch(router: Router, item: RouterSyncQueue, db: Session) -> None:
                 disabled=p.get("disabled", False),
             )
 
+    elif op == "remove_from_address_list":
+        from app.services.router.address_list import remove_ip_from_address_list
+        remove_ip_from_address_list(router, p["ip"])
+
+    elif op == "remove_queue":
+        from app.services.router.queue import remove_client_queue
+        remove_client_queue(router, p["ip"])
+
+    elif op == "remove_pppoe_secret":
+        from app.services.router.pppoe import remove_pppoe_secret_from_router
+        remove_pppoe_secret_from_router(router, p["username"])
+
     else:
         raise ValueError(f"Operación desconocida en cola de sync: {op!r}")

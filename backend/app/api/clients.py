@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, File, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 
-from app.core.deps import AdminOrTechnician, CurrentUser, DBSession
+from app.core.deps import AdminOnly, AdminOrTechnician, CurrentUser, DBSession
 from app.models.client import Client
 from app.models.plan import Plan
 from app.models.router import Router
@@ -1817,6 +1817,7 @@ def get_client_traffic(client_id: uuid.UUID, db: DBSession, _: AdminOrTechnician
 
 from app.schemas.client_import import ImportValidationResponse, BulkImportPayload
 from app.schemas.bulk_plan_change import PlanChangeSpec
+from app.schemas.bulk_migrate_router import MigrationSpec
 
 
 MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024
@@ -2114,7 +2115,8 @@ def _import_job_dict(job) -> dict:
         "updated_count": job.updated_count,
         "failed_count": job.failed_count,
         "sync_pending_count": job.sync_pending_count,
-        "params": job.params or {},
+        "params": {k: v for k, v in (job.params or {}).items() if k != "results"},
+        "has_results": bool((job.params or {}).get("results")),
         "failures": job.failures if job.status in ("done", "failed") else [],
         "error": job.error,
     }
@@ -2228,6 +2230,99 @@ def retry_bulk_plan_change_job(job_id: uuid.UUID, db: DBSession, current_user: A
     job = ClientImportJob(
         user_id=current_user.id, kind="change_plan", total=len(items), payload=items,
         params={"apply": (old.params or {}).get("apply", "immediate"), "retry_of": str(old.id)},
+    )
+    db.add(job)
+    db.commit()
+    return _enqueue_job(db, job, [str(job.id)])
+
+
+@router.post("/bulk/router-migration/preview")
+def preview_router_migration(spec: MigrationSpec, db: DBSession, _: AdminOnly) -> dict:
+    """Simula la migración entre routers sin tocar nada: qué se migra y qué tiene conflictos."""
+    from app.services.bulk.migrate_router import MigrationSpecError, SelectionTooLarge, build_migration, summarize
+
+    try:
+        return summarize(build_migration(db, spec))
+    except MigrationSpecError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except SelectionTooLarge as e:
+        raise HTTPException(status_code=413, detail=str(e))
+
+
+@router.post("/bulk/router-migration/jobs", status_code=status.HTTP_202_ACCEPTED)
+def create_router_migration_job(spec: MigrationSpec, db: DBSession, current_user: AdminOnly) -> dict:
+    """Encola la migración de los clientes sin conflicto; los que tienen conflicto no se tocan."""
+    from app.models.client_import_job import ClientImportJob
+    from app.services.bulk.migrate_router import MigrationSpecError, SelectionTooLarge, build_migration
+
+    try:
+        build = build_migration(db, spec)
+    except MigrationSpecError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except SelectionTooLarge as e:
+        raise HTTPException(status_code=413, detail=str(e))
+    if not build.items:
+        raise HTTPException(status_code=400, detail="No hay clientes que migrar (revisa los conflictos de la simulación).")
+    job = ClientImportJob(
+        user_id=current_user.id, kind="migrate_router", total=len(build.items), payload=build.items,
+        params={
+            "from_router_id": str(spec.from_router_id), "to_router_id": str(spec.to_router_id),
+            "from_router": build.from_router.name, "to_router": build.to_router.name,
+            "conflicts_skipped": len(build.conflicts),
+        },
+    )
+    db.add(job)
+    db.commit()
+    return _enqueue_job(db, job, [str(job.id)])
+
+
+def _migration_job_for(db, job_id: uuid.UUID, current_user):
+    from app.models.client_import_job import ClientImportJob
+
+    old = db.get(ClientImportJob, job_id)
+    if old is None or old.kind != "migrate_router" or (old.user_id != current_user.id and current_user.role != "admin"):
+        raise HTTPException(status_code=404, detail="Operación no encontrada.")
+    if old.status != "done":
+        raise HTTPException(status_code=400, detail="La migración todavía no terminó.")
+    return old
+
+
+@router.post("/bulk/router-migration/jobs/{job_id}/retry", status_code=status.HTTP_202_ACCEPTED)
+def retry_router_migration_job(job_id: uuid.UUID, db: DBSession, current_user: AdminOnly) -> dict:
+    """Nuevo trabajo solo con los clientes que fallaron (se revalidan al ejecutar)."""
+    from app.models.client_import_job import ClientImportJob
+    from app.services.bulk.migrate_router import ITEM_KEYS
+
+    old = _migration_job_for(db, job_id, current_user)
+    if not old.failures:
+        raise HTTPException(status_code=400, detail="No hay clientes fallidos para reintentar.")
+    items = [{k: f.get(k) for k in ITEM_KEYS} for f in old.failures]
+    params = {k: v for k, v in (old.params or {}).items() if k in ("from_router_id", "to_router_id", "from_router", "to_router")}
+    job = ClientImportJob(user_id=current_user.id, kind="migrate_router", total=len(items), payload=items,
+                          params={**params, "retry_of": str(old.id)})
+    db.add(job)
+    db.commit()
+    return _enqueue_job(db, job, [str(job.id)])
+
+
+@router.post("/bulk/router-migration/jobs/{job_id}/revert", status_code=status.HTTP_202_ACCEPTED)
+def revert_router_migration_job(job_id: uuid.UUID, db: DBSession, current_user: AdminOnly) -> dict:
+    """Migración inversa de los clientes migrados con éxito por `job_id` (origen y destino intercambiados)."""
+    from app.models.client_import_job import ClientImportJob
+    from app.services.bulk.migrate_router import ITEM_KEYS
+
+    old = _migration_job_for(db, job_id, current_user)
+    results = (old.params or {}).get("results") or []
+    if not results:
+        raise HTTPException(status_code=400, detail="Esta migración no movió clientes; no hay nada que revertir.")
+    items = [{**{k: r.get(k) for k in ITEM_KEYS}, "from_ip": r.get("to_ip"), "to_ip": r.get("from_ip")} for r in results]
+    p = old.params or {}
+    job = ClientImportJob(
+        user_id=current_user.id, kind="migrate_router", total=len(items), payload=items,
+        params={
+            "from_router_id": p["to_router_id"], "to_router_id": p["from_router_id"],
+            "from_router": p.get("to_router"), "to_router": p.get("from_router"), "revert_of": str(old.id),
+        },
     )
     db.add(job)
     db.commit()

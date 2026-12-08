@@ -28,6 +28,9 @@ def process_import_job(db, job_id: uuid.UUID) -> None:
     if job.kind == "change_plan":
         _run_change_plan(db, job, rows)
         return
+    if job.kind == "migrate_router":
+        _run_migrate_router(db, job, rows)
+        return
 
     def on_progress(processed: int, imported: int, failed: int) -> None:
         if processed % PROGRESS_EVERY and processed != len(rows):
@@ -103,6 +106,54 @@ def _run_change_plan(db, job: ClientImportJob, items: list[dict]) -> None:
             "Cambio de plan masivo finalizado",
             total=job.total, applied_count=job.imported_count, failed_count=job.failed_count,
             apply=(job.params or {}).get("apply"), plan_summary=(job.params or {}).get("summary"),
+        ),
+    )
+
+
+def _run_migrate_router(db, job: ClientImportJob, items: list[dict]) -> None:
+    """Migración de router: `params` guarda los routers; al terminar, `params["results"]` los migrados (para revertir)."""
+    from app.services.bulk.migrate_router import execute_migration
+
+    params = dict(job.params or {})
+
+    def on_progress(processed: int, migrated: int, failed: int) -> None:
+        if processed % PROGRESS_EVERY and processed != len(items):
+            return
+        job.processed, job.imported_count, job.failed_count = processed, migrated, failed
+        db.commit()
+
+    try:
+        migrated, failures, pending = execute_migration(
+            db, items, uuid.UUID(params["from_router_id"]), uuid.UUID(params["to_router_id"]), on_progress,
+        )
+        job.processed, job.imported_count, job.failed_count = len(items), len(migrated), len(failures)
+        job.sync_pending_count = pending
+        job.failures = failures
+        params["results"] = migrated
+        job.params = params
+        job.status = "done"
+    except Exception as exc:
+        db.rollback()
+        logger.exception("[BulkMigrate] trabajo %s falló", job.id)
+        job.status = "failed"
+        job.error = str(exc)[:500]
+    finally:
+        job.payload = []
+        job.finished_at = datetime.now(timezone.utc)
+        db.commit()
+
+    user = db.get(User, job.user_id) if job.user_id else None
+    log_event(
+        db, AuditAction.BULK_MIGRATE_ROUTER,
+        entity_type="ClientBulk", entity_id=job.id,
+        entity_name="Migración de clientes entre routers",
+        user_id=job.user_id, user_name=user.name if user else None,
+        detail=audit_detail(
+            "Migración masiva de clientes finalizada",
+            total=job.total, migrated_count=job.imported_count, failed_count=job.failed_count,
+            removals_pending=job.sync_pending_count,
+            from_router_id=params.get("from_router_id"), to_router_id=params.get("to_router_id"),
+            revert_of=params.get("revert_of"),
         ),
     )
 

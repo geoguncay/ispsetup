@@ -487,3 +487,214 @@ def test_bulk_plan_change_map_and_inactive_skipped(client):
     empty = client.post("/api/clients/bulk/plan-change/jobs", headers=h,
                         json={"target": {"kind": "map", "plan_map": {}}})
     assert empty.status_code == 400
+
+
+# ── Migración de router ──────────────────────────────────────────────────────
+
+from contextlib import ExitStack  # noqa: E402
+
+
+def _second_router(name="Router Guayaquil", active=True):
+    db = TestingSessionLocal()
+    try:
+        r = Router(name=name, ip="10.0.0.2", api_port=8728, api_username="admin",
+                   password_enc="encrypted_pass", active=active)
+        db.add(r); db.commit()
+        return str(r.id)
+    finally:
+        db.close()
+
+
+def _seed_static_and_pppoe(client, plan_id):
+    rid = _router_id()
+    static = dict(_commit_row(rid, cedula=VALID_CEDULA, ip="192.168.10.50"), plan_id=plan_id)
+    pppoe = {"last_name": "Lopez", "first_name": "Ana", "cedula": _valid_cedula_b(), "phone": None,
+             "address": "Av. Amazonas 123", "router_id": rid, "access_method": "pppoe",
+             "ppp_username": "ana_ppp", "ppp_password": "clave123", "plan_id": plan_id}
+    with patch("app.services.router.address_list.sync_ip_in_address_list"), \
+         patch("app.services.router.queue.sync_client_queue"), \
+         patch("app.services.router.pppoe.sync_pppoe_profile_in_router"), \
+         patch("app.services.router.pppoe.sync_pppoe_secret_in_router"):
+        out = client.post("/api/clients/import/commit", headers=_token(client),
+                          json={"clients": [static, pppoe]}).json()
+    assert out["imported_count"] == 2, out
+    return rid
+
+
+class _RouterOps:
+    """Parchea todas las operaciones de red de routers y registra las llamadas."""
+    TARGETS = {
+        "addr": "app.services.router.address_list.sync_ip_in_address_list",
+        "queue": "app.services.router.queue.sync_client_queue",
+        "profile": "app.services.router.pppoe.sync_pppoe_profile_in_router",
+        "secret": "app.services.router.pppoe.sync_pppoe_secret_in_router",
+        "rm_addr": "app.services.router.address_list.remove_ip_from_address_list",
+        "rm_queue": "app.services.router.queue.remove_client_queue",
+        "rm_secret": "app.services.router.pppoe.remove_pppoe_secret_from_router",
+    }
+
+    def __init__(self, **side_effects):
+        self.side_effects = side_effects
+        self.mocks = {}
+        self.stack = ExitStack()
+
+    def __enter__(self):
+        for key, target in self.TARGETS.items():
+            self.mocks[key] = self.stack.enter_context(patch(target, side_effect=self.side_effects.get(key)))
+        return self
+
+    def __exit__(self, *exc):
+        self.stack.close()
+
+
+def _run_migration_job(job_id, ops):
+    import uuid as _uuid
+    from app.workers.client_import import process_import_job
+    db = TestingSessionLocal()
+    try:
+        process_import_job(db, _uuid.UUID(job_id))
+    finally:
+        db.close()
+
+
+def _migrate(client, h, spec, **side_effects):
+    with patch("app.workers.client_import.run_client_import.apply_async"):
+        res = client.post("/api/clients/bulk/router-migration/jobs", headers=h, json=spec)
+    assert res.status_code == 202, res.text
+    with _RouterOps(**side_effects) as ops:
+        _run_migration_job(res.json()["id"], ops)
+    return res.json()["id"], ops
+
+
+def _client_state(cedula):
+    from app.models.pppoe_secret import PPPoESecret
+    from app.models.static_ip import StaticIP
+    db = TestingSessionLocal()
+    try:
+        c = db.query(Client).filter(Client.cedula == cedula).one()
+        ip = db.query(StaticIP).filter(StaticIP.client_id == c.id).first()
+        sec = db.query(PPPoESecret).filter(PPPoESecret.client_id == c.id).first()
+        return str(c.router_id), (ip.ip, str(ip.router_id)) if ip else None, str(sec.router_id) if sec else None
+    finally:
+        db.close()
+
+
+def test_router_migration_preview_detects_conflicts_and_requires_admin(client):
+    p1, _ = _plans()
+    origin = _seed_static_and_pppoe(client, p1)
+    dest = _second_router()
+    # el destino ya usa esa IP y ese usuario PPPoE
+    from app.models.pppoe_secret import PPPoESecret
+    from app.models.static_ip import StaticIP
+    import uuid as _u
+    dest_uuid = _u.UUID(dest)
+    db = TestingSessionLocal()
+    other = Client(full_name="Otro", last_name="Otro", first_name="X", cedula="0000000001", address="Av. 123456",
+                   router_id=dest_uuid, access_method="static")
+    db.add(other); db.flush()
+    db.add(StaticIP(client_id=other.id, ip="192.168.10.50", router_id=dest_uuid))
+    other2 = Client(full_name="Otro2", last_name="Otro", first_name="Y", cedula="0000000002", address="Av. 123456",
+                    router_id=dest_uuid, access_method="pppoe")
+    db.add(other2); db.flush()
+    db.add(PPPoESecret(client_id=other2.id, ppp_username="ana_ppp", ppp_password="x", router_id=dest_uuid))
+    db.commit(); db.close()
+
+    spec = {"from_router_id": origin, "to_router_id": dest}
+    assert client.post("/api/clients/bulk/router-migration/preview", headers=_token(client), json=spec).status_code == 403
+    body = client.post("/api/clients/bulk/router-migration/preview", headers=_admin_token(client), json=spec).json()
+    assert body["to_migrate"] == 0 and body["conflicts"] == 2
+    reasons = " | ".join(c["reason"] for c in body["conflict_items"])
+    assert "192.168.10.50 ya está asignada en el router destino" in reasons and "ana_ppp" in reasons
+
+    same = client.post("/api/clients/bulk/router-migration/preview", headers=_admin_token(client),
+                       json={"from_router_id": origin, "to_router_id": origin})
+    assert same.status_code == 400
+    inactive = _second_router("Router Inactivo", active=False)
+    assert client.post("/api/clients/bulk/router-migration/preview", headers=_admin_token(client),
+                       json={"from_router_id": origin, "to_router_id": inactive}).status_code == 400
+
+
+def test_router_migration_moves_clients_removes_from_origin_and_reverts(client):
+    h = _admin_token(client)
+    p1, _ = _plans()
+    origin = _seed_static_and_pppoe(client, p1)
+    dest = _second_router()
+
+    job_id, ops = _migrate(client, h, {"from_router_id": origin, "to_router_id": dest})
+    done = client.get(f"/api/clients/import/jobs/{job_id}", headers=h).json()
+    assert done["status"] == "done" and done["imported_count"] == 2 and done["failed_count"] == 0
+    assert done["has_results"] is True and "results" not in done["params"]
+
+    assert _client_state(VALID_CEDULA) == (dest, ("192.168.10.50", dest), None)
+    assert _client_state(_valid_cedula_b())[0] == dest and _client_state(_valid_cedula_b())[2] == dest
+    ops.mocks["addr"].assert_called_once(); ops.mocks["secret"].assert_called_once()
+    ops.mocks["rm_addr"].assert_called_once(); ops.mocks["rm_queue"].assert_called_once(); ops.mocks["rm_secret"].assert_called_once()
+
+    with patch("app.workers.client_import.run_client_import.apply_async"):
+        rev = client.post(f"/api/clients/bulk/router-migration/jobs/{job_id}/revert", headers=h)
+    assert rev.status_code == 202 and rev.json()["total"] == 2
+    with _RouterOps() as ops2:
+        _run_migration_job(rev.json()["id"], ops2)
+    assert _client_state(VALID_CEDULA) == (origin, ("192.168.10.50", origin), None)
+    assert _client_state(_valid_cedula_b())[2] == origin
+
+
+def test_router_migration_destination_failure_leaves_client_and_origin_failure_is_queued(client):
+    from app.models.router_sync_queue import RouterSyncQueue
+
+    h = _admin_token(client)
+    p1, _ = _plans()
+    origin = _seed_static_and_pppoe(client, p1)
+    dest = _second_router()
+
+    # Falla la red del destino para el cliente estático: no cambia
+    job_id, _ops = _migrate(client, h, {"from_router_id": origin, "to_router_id": dest,
+                                        "selection": {"access_method": "static"}},
+                            addr=RuntimeError("destino sin respuesta"))
+    done = client.get(f"/api/clients/import/jobs/{job_id}", headers=h).json()
+    assert done["imported_count"] == 0 and done["failed_count"] == 1
+    assert "destino sin respuesta" in done["failures"][0]["error"]
+    assert _client_state(VALID_CEDULA)[0] == origin
+
+    # Reintento: ahora el destino responde, pero el origen falla al limpiar -> baja encolada
+    with patch("app.workers.client_import.run_client_import.apply_async"):
+        retry = client.post(f"/api/clients/bulk/router-migration/jobs/{job_id}/retry", headers=h)
+    assert retry.status_code == 202
+    with _RouterOps(rm_addr=RuntimeError("origen caído")) as ops:
+        _run_migration_job(retry.json()["id"], ops)
+    assert _client_state(VALID_CEDULA)[0] == dest  # migrado igualmente
+    final = client.get(f"/api/clients/import/jobs/{retry.json()['id']}", headers=h).json()
+    assert final["imported_count"] == 1 and final["sync_pending_count"] == 1
+    db = TestingSessionLocal()
+    queued = db.query(RouterSyncQueue).all()
+    assert [(q.operation, q.payload, str(q.router_id)) for q in queued] == [("remove_from_address_list", {"ip": "192.168.10.50"}, origin)]
+    db.close()
+
+
+def test_router_migration_file_mode_assigns_new_ip_and_queue_dispatch_ops(client):
+    h = _admin_token(client)
+    p1, _ = _plans()
+    origin = _seed_static_and_pppoe(client, p1)
+    dest = _second_router()
+    spec = {"from_router_id": origin, "to_router_id": dest, "ip_mode": "file",
+            "ip_rows": [{"cedula": VALID_CEDULA, "ip": "10.20.0.7"}, {"cedula": "9999999999", "ip": "10.20.0.8"}]}
+    prev = client.post("/api/clients/bulk/router-migration/preview", headers=h, json=spec).json()
+    assert prev["to_migrate"] == 1 and prev["items"][0]["to_ip"] == "10.20.0.7"
+    bad = client.post("/api/clients/bulk/router-migration/preview", headers=h,
+                      json={**spec, "ip_rows": [{"cedula": VALID_CEDULA, "ip": "no-es-ip"}]}).json()
+    assert bad["to_migrate"] == 0 and "inválida" in bad["conflict_items"][0]["reason"]
+
+    _migrate(client, h, spec)
+    assert _client_state(VALID_CEDULA) == (dest, ("10.20.0.7", dest), None)
+
+    # La cola de sincronización sabe ejecutar las bajas
+    from app.models.router_sync_queue import RouterSyncQueue
+    from app.services.router.sync_queue import _dispatch
+    db = TestingSessionLocal()
+    router_obj = db.get(Router, __import__("uuid").UUID(origin))
+    with _RouterOps() as ops:
+        for op, payload in [("remove_from_address_list", {"ip": "1.1.1.1"}), ("remove_queue", {"ip": "1.1.1.1"}),
+                            ("remove_pppoe_secret", {"username": "u"})]:
+            _dispatch(router_obj, RouterSyncQueue(router_id=router_obj.id, operation=op, payload=payload), db)
+        ops.mocks["rm_addr"].assert_called_once(); ops.mocks["rm_queue"].assert_called_once(); ops.mocks["rm_secret"].assert_called_once()
+    db.close()

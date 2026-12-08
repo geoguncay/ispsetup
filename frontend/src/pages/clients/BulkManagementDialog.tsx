@@ -15,6 +15,8 @@ import api from '@/services/api'
 import { ClientImportDialog } from './ClientImportDialog'
 import { ClientExportPanel } from './ClientExportPanel'
 import { ChangePlanPanel } from './ChangePlanPanel'
+import { MigrateRouterPanel } from './MigrateRouterPanel'
+import { useAuthStore } from '@/stores/authStore'
 import { downloadCsv } from './csvDownload'
 
 interface BulkManagementDialogProps {
@@ -44,6 +46,7 @@ type Action = {
   description: string
   icon: typeof Upload
   available: boolean
+  adminOnly?: boolean
 }
 
 const ACTIONS: Action[] = [
@@ -51,7 +54,7 @@ const ACTIONS: Action[] = [
   { key: 'import_full', title: 'Importación completa', description: 'Cargar o actualizar todos los datos desde un archivo exportado.', icon: FileSpreadsheet, available: false },
   { key: 'export', title: 'Exportar clientes', description: 'Descargar clientes con filtros, en Excel o CSV.', icon: Download, available: true },
   { key: 'change_plan', title: 'Cambiar de plan', description: 'Mover un grupo de clientes a otro plan.', icon: Gauge, available: true },
-  { key: 'migrate_router', title: 'Migrar de router', description: 'Pasar clientes de un router a otro.', icon: ArrowLeftRight, available: false },
+  { key: 'migrate_router', title: 'Migrar de router', description: 'Pasar clientes de un router a otro, con simulación y reversión.', icon: ArrowLeftRight, available: true, adminOnly: true },
 ]
 
 const KIND_LABELS: Record<string, string> = {
@@ -143,7 +146,8 @@ function JobRow({ job }: { job: BulkJob }) {
 }
 
 export function BulkManagementDialog({ isOpen, onClose, onSuccess }: BulkManagementDialogProps) {
-  const [view, setView] = useState<'home' | 'import_quick' | 'export' | 'change_plan'>('home')
+  const isAdmin = useAuthStore(s => s.user?.role) === 'admin'
+  const [view, setView] = useState<'home' | 'import_quick' | 'export' | 'change_plan' | 'migrate_router'>('home')
 
   useEffect(() => {
     if (isOpen) setView('home')
@@ -163,6 +167,15 @@ export function BulkManagementDialog({ isOpen, onClose, onSuccess }: BulkManagem
     return createPortal(
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
         <ClientImportDialog isOpen embedded onClose={onClose} onBack={() => setView('home')} onSuccess={onSuccess} />
+      </div>,
+      document.body,
+    )
+  }
+
+  if (view === 'migrate_router') {
+    return createPortal(
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+        <MigrateRouterPanel onClose={onClose} onBack={() => setView('home')} onSuccess={onSuccess} />
       </div>,
       document.body,
     )
@@ -201,12 +214,14 @@ export function BulkManagementDialog({ isOpen, onClose, onSuccess }: BulkManagem
 
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {ACTIONS.map(({ key, title, description, icon: Icon, available }) => (
+            {ACTIONS.map(({ key, title, description, icon: Icon, available: enabled, adminOnly }) => {
+              const available = enabled && (!adminOnly || isAdmin)
+              return (
               <button
                 key={key}
                 type="button"
                 disabled={!available}
-                onClick={() => available && setView(key as 'import_quick' | 'export' | 'change_plan')}
+                onClick={() => available && setView(key as 'import_quick' | 'export' | 'change_plan' | 'migrate_router')}
                 className={`text-left p-4 rounded-xl border transition-all ${
                   available
                     ? 'bg-secondary/30 border-border/60 hover:border-brand-500/50 hover:bg-brand-500/5 cursor-pointer'
@@ -215,12 +230,13 @@ export function BulkManagementDialog({ isOpen, onClose, onSuccess }: BulkManagem
               >
                 <span className="flex items-center justify-between gap-2">
                   <Icon className="w-5 h-5 text-brand-400" />
-                  {!available && <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground border border-border/50 rounded px-1.5 py-0.5">Próximamente</span>}
+                  {!available && <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground border border-border/50 rounded px-1.5 py-0.5">{enabled ? 'Solo administradores' : 'Próximamente'}</span>}
                 </span>
                 <span className="block text-sm font-bold text-foreground mt-3">{title}</span>
                 <span className="block text-xs text-muted-foreground mt-1 leading-snug">{description}</span>
               </button>
-            ))}
+              )
+            })}
           </div>
 
           <div className="space-y-2">

@@ -497,7 +497,7 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess, embedded = fals
         <div className="flex items-center justify-between p-5 border-b border-border">
           <h3 className="text-lg font-bold text-foreground flex items-center gap-2">
             {embedded && onBack && (
-              <button onClick={onBack} className="text-xs font-semibold text-brand-400 hover:underline cursor-pointer mr-1">
+              <button onClick={onBack} className="text-xs bg-secondary/50 hover:bg-zinc-50 rounded-lg font-semibold text-brand-400 cursor-pointer p-1 mr-1">
                 ← Gestión masiva
               </button>
             )}
