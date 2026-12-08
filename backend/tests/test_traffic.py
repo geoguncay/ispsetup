@@ -854,3 +854,133 @@ def test_huecos_de_tramo_anterior_al_crudo_salen_de_los_agregados(monkeypatch):
     gaps = _find_client_traffic_gaps(db, c.id, start, start + timedelta(hours=5), now)
     assert [(g.start, g.end) for g in gaps] == [(start + timedelta(hours=2), start + timedelta(hours=3))]
     db.close()
+
+
+# ── Atribución de clientes PPPoE ────────────────────────────────────────────
+
+def _pppoe_router_with_client(db, *, traffic_accounting, security_mode="ppp_static_api", username="ana.perez"):
+    from app.models.pppoe_secret import PPPoESecret
+
+    gw = Router(
+        name="Router PPP", ip="10.0.0.20", api_port=8728, api_username="admin",
+        password_enc="enc_pass", active=True,
+        traffic_accounting=traffic_accounting, security_mode=security_mode,
+    )
+    db.add(gw)
+    db.flush()
+    c = Client(
+        full_name="Ana Perez", cedula="1700000011", phone="0999999911", address="Quito",
+        router_id=gw.id, access_method="pppoe", active=True,
+    )
+    db.add(c)
+    db.flush()
+    db.add(PPPoESecret(client_id=c.id, ppp_username=username, ppp_password="x", router_id=gw.id))
+    return gw, c
+
+
+def _ppp_api_mock(queues):
+    api_mock = MagicMock()
+    api_mock.side_effect = lambda cmd, *a, **k: []
+
+    def path_side_effect(path):
+        if path == "/queue/simple":
+            return queues
+        if path == "/ppp/active":
+            return [{"name": "ana.perez", "address": "10.50.0.37", "service": "pppoe"},
+                    {"name": "desconocido", "address": "10.50.0.99", "service": "pppoe"}]
+        return []
+
+    api_mock.path.side_effect = path_side_effect
+    return api_mock
+
+
+@patch("app.workers.traffic.new_cache_client")
+@patch("app.workers.traffic.router_pool.connect_to")
+def test_poll_traffic_attributes_dynamic_pppoe_queue_by_name(mock_connect_to, mock_cache):
+    mock_cache.return_value = make_redis_mock()
+    mock_connect_to.return_value.__enter__.return_value = _ppp_api_mock([
+        {"name": "<pppoe-ana.perez>", "target": "<pppoe-ana.perez>", "rate": "1000/2000",
+         "bytes": "300/400", "disabled": "false"},
+        {"name": "<pppoe-desconocido>", "target": "<pppoe-desconocido>", "rate": "1/1",
+         "bytes": "1/1", "disabled": "false"},
+    ])
+    db = TestingSessionLocal()
+    gw, c = _pppoe_router_with_client(db, traffic_accounting="queue_accounting")
+    router_id, client_id = gw.id, c.id
+    db.commit()
+    db.close()
+
+    poll_traffic()
+
+    db = TestingSessionLocal()
+    rows = db.query(TrafficSample).filter(
+        TrafficSample.router_id == router_id, TrafficSample.client_id.isnot(None)
+    ).all()
+    assert [r.client_id for r in rows] == [client_id]
+    assert (rows[0].tx_bytes, rows[0].rx_bytes) == (300, 400)
+    db.close()
+
+
+@patch("app.workers.traffic.new_cache_client")
+@patch("app.workers.traffic.router_pool.connect_to")
+def test_poll_traffic_attributes_queue_targeting_session_ip(mock_connect_to, mock_cache):
+    mock_cache.return_value = make_redis_mock()
+    mock_connect_to.return_value.__enter__.return_value = _ppp_api_mock([
+        {"name": "plan | Ana", "target": "10.50.0.37/32", "rate": "5/6", "bytes": "7/8", "disabled": "false"},
+    ])
+    db = TestingSessionLocal()
+    gw, c = _pppoe_router_with_client(db, traffic_accounting="queue_accounting")
+    client_id = c.id
+    db.commit()
+    db.close()
+
+    poll_traffic()
+
+    db = TestingSessionLocal()
+    rows = db.query(TrafficSample).filter(TrafficSample.client_id.isnot(None)).all()
+    assert [r.client_id for r in rows] == [client_id]
+    db.close()
+
+
+@patch("app.workers.traffic.new_cache_client")
+@patch("app.workers.traffic.router_pool.connect_to")
+def test_poll_traffic_publishes_ppp_sessions_for_netflow(mock_connect_to, mock_cache):
+    """En traffic_flow no se leen colas, pero las sesiones PPPoE se publican para el colector."""
+    redis_mock = make_redis_mock()
+    redis_mock.exists = AsyncMock(return_value=0)
+    mock_cache.return_value = redis_mock
+    mock_connect_to.return_value.__enter__.return_value = _ppp_api_mock([])
+    db = TestingSessionLocal()
+    gw, c = _pppoe_router_with_client(db, traffic_accounting="traffic_flow")
+    router_id, client_id = gw.id, c.id
+    db.commit()
+    db.close()
+
+    poll_traffic()
+
+    session_calls = [
+        call for call in redis_mock.setex.call_args_list
+        if call.args[0] == f"router:ppp_sessions:{router_id}"
+    ]
+    assert len(session_calls) == 1
+    import json as _json
+    assert _json.loads(session_calls[0].args[2]) == {"10.50.0.37": str(client_id)}
+
+
+@patch("app.workers.traffic.new_cache_client")
+@patch("app.workers.traffic.router_pool.connect_to")
+def test_poll_traffic_does_not_read_ppp_sessions_on_static_only_router(mock_connect_to, mock_cache):
+    redis_mock = make_redis_mock()
+    redis_mock.exists = AsyncMock(return_value=0)
+    mock_cache.return_value = redis_mock
+    api_mock = _ppp_api_mock([])
+    mock_connect_to.return_value.__enter__.return_value = api_mock
+    db = TestingSessionLocal()
+    _pppoe_router_with_client(db, traffic_accounting="traffic_flow", security_mode="none_api")
+    db.commit()
+    db.close()
+
+    poll_traffic()
+
+    assert "/ppp/active" not in [c.args[0] for c in api_mock.path.call_args_list]
+    assert not [c for c in redis_mock.setex.call_args_list if str(c.args[0]).startswith("router:ppp_sessions")]

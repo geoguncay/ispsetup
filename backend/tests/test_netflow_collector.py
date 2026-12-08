@@ -259,3 +259,52 @@ def test_flush_marca_netflow_visto_en_redis_aunque_no_haya_bytes():
 
     redis_mock.setex.assert_awaited_once_with(f"netflow:seen:{router_id}", NETFLOW_SEEN_TTL_SECONDS, "1")
     assert protocol.seen_routers == set()
+
+
+def test_protocol_attributes_flows_to_pppoe_client_by_session_ip():
+    router_id, client_id = uuid.uuid4(), uuid.uuid4()
+    protocol = NetflowCollectorProtocol()
+    protocol.router_map = {"10.0.0.9": router_id}
+    protocol.ppp_map = {(router_id, "10.50.0.37"): client_id}
+
+    protocol.datagram_received(
+        _netflow_packet([("10.50.0.37", "8.8.8.8", 700), ("8.8.8.8", "10.50.0.37", 1500)]),
+        ("10.0.0.9", 2055),
+    )
+
+    assert protocol.accumulator[(router_id, client_id)] == {"rx": 1500, "tx": 700}
+
+
+def test_load_ppp_sessions_reads_redis_and_skips_bad_entries():
+    from app.services.netflow.collector import load_ppp_sessions
+
+    router_ok, router_missing, router_bad = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    client_id = uuid.uuid4()
+    store = {
+        f"router:ppp_sessions:{router_ok}": json.dumps({"10.50.0.5": str(client_id)}),
+        f"router:ppp_sessions:{router_bad}": "no es json",
+    }
+    redis_conn = AsyncMock()
+    redis_conn.get = AsyncMock(side_effect=lambda key: store.get(key))
+
+    sessions = asyncio.run(load_ppp_sessions(redis_conn, [router_ok, router_missing, router_bad]))
+
+    assert sessions == {(router_ok, "10.50.0.5"): client_id}
+
+
+def test_load_mappings_includes_names_of_pppoe_clients():
+    from app.models.pppoe_secret import PPPoESecret
+
+    db = TestingSessionLocal()
+    gw, client = _make_router_and_client(
+        db, router_ip="10.0.0.30", traffic_accounting="traffic_flow", client_active=True
+    )
+    db.add(PPPoESecret(client_id=client.id, ppp_username="u1", ppp_password="x", router_id=gw.id))
+    client_id = client.id
+    db.commit()
+    db.close()
+
+    _, client_map, client_names = load_mappings()
+
+    assert client_names.get(client_id) == "Cliente Prueba"
+    assert client_map == {}  # sin IP en la base: la atribución sale de las sesiones activas

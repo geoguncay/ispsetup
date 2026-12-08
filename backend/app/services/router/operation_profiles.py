@@ -93,12 +93,6 @@ def check_compatibility(security_mode: str, traffic_accounting: str, speed_contr
     if traffic_accounting == 'none':
         warnings.append('Sin registro de tráfico no se guardarán mediciones por cliente ni por interfaz.')
 
-    if uses_ppp and traffic_accounting != 'none':
-        warnings.append(
-            'El tráfico de los clientes PPPoE todavía no se atribuye por cliente: '
-            'solo se mide a los clientes con IP estática.'
-        )
-
     if security_mode == 'ppp_api' and speed_control_type != 'none':
         warnings.append(
             'En modo PPP la velocidad de los clientes PPPoE sale del perfil PPP del plan. '
