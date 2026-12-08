@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import api from '@/services/api'
 import { ClientImportDialog } from './ClientImportDialog'
+import { ClientExportPanel } from './ClientExportPanel'
 import { downloadCsv } from './csvDownload'
 
 interface BulkManagementDialogProps {
@@ -47,7 +48,7 @@ type Action = {
 const ACTIONS: Action[] = [
   { key: 'import_quick', title: 'Importación rápida', description: 'Cargar clientes nuevos desde un Excel o CSV sencillo.', icon: Upload, available: true },
   { key: 'import_full', title: 'Importación completa', description: 'Cargar o actualizar todos los datos desde un archivo exportado.', icon: FileSpreadsheet, available: false },
-  { key: 'export', title: 'Exportar clientes', description: 'Descargar clientes con filtros, en Excel o CSV.', icon: Download, available: false },
+  { key: 'export', title: 'Exportar clientes', description: 'Descargar clientes con filtros, en Excel o CSV.', icon: Download, available: true },
   { key: 'change_plan', title: 'Cambiar de plan', description: 'Mover un grupo de clientes a otro plan.', icon: Gauge, available: false },
   { key: 'migrate_router', title: 'Migrar de router', description: 'Pasar clientes de un router a otro.', icon: ArrowLeftRight, available: false },
 ]
@@ -141,7 +142,7 @@ function JobRow({ job }: { job: BulkJob }) {
 }
 
 export function BulkManagementDialog({ isOpen, onClose, onSuccess }: BulkManagementDialogProps) {
-  const [view, setView] = useState<'home' | 'import_quick'>('home')
+  const [view, setView] = useState<'home' | 'import_quick' | 'export'>('home')
 
   useEffect(() => {
     if (isOpen) setView('home')
@@ -161,6 +162,15 @@ export function BulkManagementDialog({ isOpen, onClose, onSuccess }: BulkManagem
     return createPortal(
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
         <ClientImportDialog isOpen embedded onClose={onClose} onBack={() => setView('home')} onSuccess={onSuccess} />
+      </div>,
+      document.body,
+    )
+  }
+
+  if (view === 'export') {
+    return createPortal(
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+        <ClientExportPanel onClose={onClose} onBack={() => setView('home')} />
       </div>,
       document.body,
     )
@@ -186,7 +196,7 @@ export function BulkManagementDialog({ isOpen, onClose, onSuccess }: BulkManagem
                 key={key}
                 type="button"
                 disabled={!available}
-                onClick={() => available && setView(key as 'import_quick')}
+                onClick={() => available && setView(key as 'import_quick' | 'export')}
                 className={`text-left p-4 rounded-xl border transition-all ${
                   available
                     ? 'bg-secondary/30 border-border/60 hover:border-brand-500/50 hover:bg-brand-500/5 cursor-pointer'

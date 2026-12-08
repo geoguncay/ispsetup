@@ -188,36 +188,12 @@ def list_clients(
     Lista clientes con filtros dinámicos (router, plan, estado, tipo de conexión, búsqueda por texto, sitio)
     y paginación.
     """
-    query = db.query(Client)
+    from app.services.client_export import apply_client_filters
 
-    if router_id:
-        query = query.filter(Client.router_id == router_id)
-
-    if site_id:
-        query = query.join(Router, Client.router_id == Router.id).filter(Router.site_id == site_id)
-
-    if active is not None:
-        query = query.filter(Client.active == active)
-
-    if access_method:
-        query = query.filter(Client.access_method == access_method)
-
-    if medium:
-        query = query.filter(Client.medium == medium)
-
-    if plan_id:
-        # Filtrar clientes cuyo plan activo sea el plan_id dado
-        query = query.join(ClientPlan, Client.id == ClientPlan.cliente_id).filter(
-            ClientPlan.plan_id == plan_id, ClientPlan.estado == "activo"
-        )
-
-    if search:
-        search_filter = f"%{search}%"
-        query = query.filter(
-            (Client.full_name.ilike(search_filter))
-            | (Client.cedula.ilike(search_filter))
-            | (Client.phone.ilike(search_filter))
-        )
+    query = apply_client_filters(
+        db.query(Client), router_id=router_id, plan_id=plan_id, site_id=site_id, active=active,
+        access_method=access_method, medium=medium, search=search,
+    )
 
     # Ordenamiento dinámico
     sort_column = Client.created_at
@@ -526,6 +502,94 @@ def create_client(payload: ClientCreate, db: DBSession, current_user: AdminOrTec
     )
 
     return _enrich_client(client, db)
+
+
+@router.get("/export/count")
+def export_clients_count(
+    db: DBSession,
+    _: AdminOrTechnician,
+    router_id: uuid.UUID | None = None,
+    plan_id: uuid.UUID | None = None,
+    site_id: uuid.UUID | None = None,
+    active: bool | None = None,
+    access_method: str | None = None,
+    medium: str | None = None,
+    search: str | None = None,
+) -> dict:
+    """Cuántos clientes coinciden con los filtros (para mostrarlo antes de exportar)."""
+    from app.services.client_export import MAX_EXPORT_ROWS, apply_client_filters
+
+    query = apply_client_filters(
+        db.query(Client.id), router_id=router_id, plan_id=plan_id, site_id=site_id, active=active,
+        access_method=access_method, medium=medium, search=search,
+    )
+    return {"count": query.count(), "max": MAX_EXPORT_ROWS}
+
+
+@router.get("/export")
+def export_clients(
+    db: DBSession,
+    current_user: AdminOrTechnician,
+    format: str = "xlsx",
+    detail: str = "basic",
+    include_passwords: bool = False,
+    router_id: uuid.UUID | None = None,
+    plan_id: uuid.UUID | None = None,
+    site_id: uuid.UUID | None = None,
+    active: bool | None = None,
+    access_method: str | None = None,
+    medium: str | None = None,
+    search: str | None = None,
+):
+    """Exporta clientes a Excel o CSV con los filtros de la lista. Las contraseñas PPPoE son solo para administradores."""
+    from fastapi.responses import Response
+    from app.services import client_export as svc
+
+    if format not in ("xlsx", "csv"):
+        raise HTTPException(status_code=400, detail="El formato debe ser 'xlsx' o 'csv'.")
+    if detail not in ("basic", "full"):
+        raise HTTPException(status_code=400, detail="El detalle debe ser 'basic' o 'full'.")
+    if include_passwords and current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Solo un administrador puede exportar contraseñas PPPoE.")
+
+    query = svc.apply_client_filters(
+        db.query(Client), router_id=router_id, plan_id=plan_id, site_id=site_id, active=active,
+        access_method=access_method, medium=medium, search=search,
+    )
+    total = query.count()
+    if total > svc.MAX_EXPORT_ROWS:
+        raise HTTPException(
+            status_code=413,
+            detail=f"La exportación supera {svc.MAX_EXPORT_ROWS} clientes ({total}). Aplica filtros para reducirla.",
+        )
+    columns, rows = svc.build_export_rows(db, query, detail, include_passwords)
+
+    log_event(
+        db, AuditAction.EXPORT_CLIENTS,
+        entity_type="ClientExport", entity_id=uuid.uuid4(),
+        entity_name="Exportación de clientes",
+        user_id=current_user.id, user_name=current_user.name,
+        detail=audit_detail(
+            "Exportación de clientes",
+            count=len(rows), format=format, level=detail, include_passwords=include_passwords,
+            filters={k: str(v) for k, v in {
+                "router_id": router_id, "plan_id": plan_id, "site_id": site_id, "active": active,
+                "access_method": access_method, "medium": medium, "search": search,
+            }.items() if v not in (None, "")},
+        ),
+    )
+
+    stamp = datetime.now().strftime("%Y%m%d_%H%M")
+    if format == "csv":
+        return Response(
+            svc.to_csv_bytes(columns, rows), media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="clientes_{stamp}.csv"'},
+        )
+    return Response(
+        svc.to_xlsx_bytes(columns, rows),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="clientes_{stamp}.xlsx"'},
+    )
 
 
 @router.get("/{client_id}", response_model=ClientResponse)

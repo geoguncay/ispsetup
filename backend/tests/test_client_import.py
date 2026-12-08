@@ -238,3 +238,92 @@ def test_list_import_jobs_returns_kind_without_failures(client):
     jobs = client.get("/api/clients/import/jobs", headers=h).json()
     assert [j["id"] for j in jobs] == [created["id"]]
     assert jobs[0]["failures"] == [] and jobs[0]["kind"] == "import_quick"
+
+
+# ── Exportación ──────────────────────────────────────────────────────────────
+
+def _admin_token(client):
+    r = client.post("/api/auth/login", json={"email": "admin@test.com", "password": "adminpass123"})
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+def _seed_exported_client(client, **extra):
+    rid = _router_id()
+    row = dict(_commit_row(rid), last_name="Perez Garcia", first_name="Juan", phone="0998887766", **extra)
+    with patch("app.services.router.address_list.sync_ip_in_address_list"), \
+         patch("app.services.router.queue.sync_client_queue"):
+        out = client.post("/api/clients/import/commit", headers=_token(client), json={"clients": [row]}).json()
+    assert out["imported_count"] == 1
+
+
+def test_export_csv_basic_roundtrips_importer_headers(client):
+    _seed_exported_client(client, mac="AA:BB:CC:DD:EE:FF")
+    res = client.get("/api/clients/export?format=csv", headers=_token(client))
+    assert res.status_code == 200
+    assert "attachment" in res.headers["content-disposition"] and ".csv" in res.headers["content-disposition"]
+    text = res.content.decode("utf-8-sig")
+    header, line = text.strip().splitlines()
+    assert header == "apellidos,nombres,cedula,telefono,direccion,email,estado,router,plan,tipo,ip,mac,usuario_ppp,medio"
+    assert line.startswith("Perez Garcia,Juan,1710034065,0998887766,Av. Amazonas 123,,activo,Router Quito Central,")
+    assert "192.168.10.50,AA:BB:CC:DD:EE:FF" in line
+    assert "contrasena_ppp" not in header  # nunca por defecto
+
+
+def test_export_xlsx_full_keeps_text_and_adds_columns(client):
+    import io
+    from openpyxl import load_workbook
+
+    _seed_exported_client(client)
+    res = client.get("/api/clients/export?format=xlsx&detail=full", headers=_token(client))
+    assert res.status_code == 200
+    ws = load_workbook(io.BytesIO(res.content)).active
+    headers = [c.value for c in ws[1]]
+    assert headers[-7:] == ["id", "latitud", "longitud", "inicio_facturacion", "dia_inicio_periodo", "tipo_facturacion", "creado"]
+    values = {h: c.value for h, c in zip(headers, ws[2])}
+    assert values["cedula"] == "1710034065" and values["telefono"] == "0998887766"
+
+
+def test_export_filters_and_count(client):
+    _seed_exported_client(client)
+    h = _token(client)
+    assert client.get("/api/clients/export/count", headers=h).json()["count"] == 1
+    assert client.get("/api/clients/export/count?active=false", headers=h).json()["count"] == 0
+    csv_text = client.get("/api/clients/export?format=csv&search=zzzz", headers=h).content.decode("utf-8-sig")
+    assert len(csv_text.strip().splitlines()) == 1  # solo encabezado
+
+
+def test_export_passwords_admin_only_and_audited(client):
+    from app.core.security import encrypt_secret
+    from app.models.audit_log import AuditLog
+    from app.models.pppoe_secret import PPPoESecret
+
+    _seed_exported_client(client)
+    db = TestingSessionLocal()
+    c = db.query(Client).one()
+    from app.models.pppoe_profile import PPPoEProfile
+    prof = PPPoEProfile(name="P", speed_down_mbps=1, speed_up_mbps=1, router_id=c.router_id)
+    db.add(prof); db.flush()
+    db.add(PPPoESecret(client_id=c.id, ppp_username="juan_ppp", ppp_password=encrypt_secret("clave123"),
+                       profile_id=prof.id, router_id=c.router_id))
+    db.commit(); db.close()
+
+    assert client.get("/api/clients/export?include_passwords=true", headers=_token(client)).status_code == 403
+    res = client.get("/api/clients/export?format=csv&include_passwords=true", headers=_admin_token(client))
+    assert res.status_code == 200
+    header, line = res.content.decode("utf-8-sig").strip().splitlines()
+    assert header.endswith(",contrasena_ppp") and "juan_ppp" in line and line.endswith(",clave123")
+    db = TestingSessionLocal()
+    assert db.query(AuditLog).filter(AuditLog.action == "EXPORT_CLIENTS").count() == 1
+    db.close()
+
+
+def test_export_csv_neutralizes_formulas_and_rejects_bad_params(client):
+    from app.services.client_export import _csv_safe
+
+    assert _csv_safe("=HYPERLINK(\"x\")") == "'=HYPERLINK(\"x\")"
+    assert _csv_safe("@cmd") == "'@cmd"
+    assert _csv_safe("-cmd|x") == "'-cmd|x"
+    assert _csv_safe("+593 99 888 7766") == "+593 99 888 7766"  # teléfono: no se altera
+    h = _token(client)
+    assert client.get("/api/clients/export?format=pdf", headers=h).status_code == 400
+    assert client.get("/api/clients/export?detail=x", headers=h).status_code == 400

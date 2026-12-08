@@ -168,12 +168,14 @@ El usuario puede excluir clientes conflictivos o corregirlos con IP nueva.
 
 ## 10. Fases
 
+**Estado de la Fase 5:** hecha. `GET /clients/export` (filtros de la lista: router, plan, estado y tipo; `format=xlsx|csv`; `detail=basic|full`) y `GET /clients/export/count`. La lista y la exportación comparten `apply_client_filters` (`services/client_export.py`). Los encabezados coinciden con los alias del importador. Las contraseñas PPPoE solo salen con `include_passwords=true`, solo para administradores, y la exportación se audita (`EXPORT_CLIENTS`). Diferencias respecto al diseño: la exportación es síncrona con un tope de 20 000 clientes (413 si se supera, con mensaje para aplicar filtros), no hay trabajo en segundo plano, y no se exportan clientes marcados a mano. En CSV se neutralizan las fórmulas (`=`, `@`, `+`/`-` no numéricos); en Excel todo va como texto, así se conservan los ceros iniciales.
+
 **Estado de la Fase 4:** hecha. `normalize_person_name()` en `app/core/validators.py` se aplica en `validate` y en `import_clients` (que cubre el commit síncrono, el trabajo en segundo plano y «actualizar existentes»), y el frontend muestra el resultado en la revisión. El botón ahora es **Gestión masiva** (`BulkManagementDialog`), con las 5 tarjetas (solo «Importación rápida» activa) y la actividad reciente. El trabajo tiene `kind` y `params` (migración `0008`) y hay `GET /clients/import/jobs`. Se puede cerrar el asistente mientras importa y seguir el avance en «Actividad». La normalización no se aplica al alta ni a la edición manual de un cliente (decisión abierta 3).
 
 | Fase | Contenido | Depende de |
 |---|---|---|
 | 4 (hecha) | Normalización de nombres en backend y frontend. Botón «Gestión masiva» y modal con las tarjetas (la rápida funcional; las demás «Próximamente»). Trabajo genérico con `kind` y vista de actividad. | Fases 1–3 |
-| 5 | Exportación básica y completa, en Excel y CSV, con filtros, auditoría y contraseñas opcionales para administradores. | 4 |
+| 5 (hecha) | Exportación básica y completa, en Excel y CSV, con filtros, auditoría y contraseñas opcionales para administradores. | 4 |
 | 6 | Importación completa, con vista previa «Antes → Después» y actualización de plan, router y red. | 5 (formato) y 7–8 (lógica) |
 | 7 | Cambio de plan masivo. | 4 |
 | 8 | Migración de router, con simulación, cola de bajas y reversión. | 4 |
