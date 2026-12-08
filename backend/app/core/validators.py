@@ -1,6 +1,21 @@
 """
 Validaciones personalizadas para la plataforma (cédula ecuatoriana, etc.).
 """
+import re
+
+_NAME_WORD_START = re.compile(r"(^|[\s\-'’.])([^\W\d_])")
+
+
+def normalize_person_name(value: str | None) -> str:
+    """Nombres y apellidos: espacios recortados y cada palabra con inicial mayúscula.
+
+    Todo va en minúscula salvo la inicial de cada palabra (también tras guion, apóstrofe o punto),
+    incluidas las partículas: `maría  de la CRUZ` -> `María De La Cruz`.
+    """
+    collapsed = " ".join((value or "").split())
+    if not collapsed:
+        return ""
+    return _NAME_WORD_START.sub(lambda m: m.group(1) + m.group(2).upper(), collapsed.lower())
 
 def validate_ecuadorian_cedula(cedula: str) -> bool:
     """

@@ -1,14 +1,16 @@
 """
 Endpoints CRUD de Clientes, historial de planes y asignación de planes.
 """
+import ipaddress
+import re
 import uuid
 import logging
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, File, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 
-from app.core.deps import AdminOrTechnician, CurrentUser, DBSession
+from app.core.deps import AdminOnly, AdminOrTechnician, CurrentUser, DBSession
 from app.models.client import Client
 from app.models.plan import Plan
 from app.models.router import Router
@@ -186,36 +188,12 @@ def list_clients(
     Lista clientes con filtros dinámicos (router, plan, estado, tipo de conexión, búsqueda por texto, sitio)
     y paginación.
     """
-    query = db.query(Client)
+    from app.services.client_export import apply_client_filters
 
-    if router_id:
-        query = query.filter(Client.router_id == router_id)
-
-    if site_id:
-        query = query.join(Router, Client.router_id == Router.id).filter(Router.site_id == site_id)
-
-    if active is not None:
-        query = query.filter(Client.active == active)
-
-    if access_method:
-        query = query.filter(Client.access_method == access_method)
-
-    if medium:
-        query = query.filter(Client.medium == medium)
-
-    if plan_id:
-        # Filtrar clientes cuyo plan activo sea el plan_id dado
-        query = query.join(ClientPlan, Client.id == ClientPlan.cliente_id).filter(
-            ClientPlan.plan_id == plan_id, ClientPlan.estado == "activo"
-        )
-
-    if search:
-        search_filter = f"%{search}%"
-        query = query.filter(
-            (Client.full_name.ilike(search_filter))
-            | (Client.cedula.ilike(search_filter))
-            | (Client.phone.ilike(search_filter))
-        )
+    query = apply_client_filters(
+        db.query(Client), router_id=router_id, plan_id=plan_id, site_id=site_id, active=active,
+        access_method=access_method, medium=medium, search=search,
+    )
 
     # Ordenamiento dinámico
     sort_column = Client.created_at
@@ -524,6 +502,94 @@ def create_client(payload: ClientCreate, db: DBSession, current_user: AdminOrTec
     )
 
     return _enrich_client(client, db)
+
+
+@router.get("/export/count")
+def export_clients_count(
+    db: DBSession,
+    _: AdminOrTechnician,
+    router_id: uuid.UUID | None = None,
+    plan_id: uuid.UUID | None = None,
+    site_id: uuid.UUID | None = None,
+    active: bool | None = None,
+    access_method: str | None = None,
+    medium: str | None = None,
+    search: str | None = None,
+) -> dict:
+    """Cuántos clientes coinciden con los filtros (para mostrarlo antes de exportar)."""
+    from app.services.client_export import MAX_EXPORT_ROWS, apply_client_filters
+
+    query = apply_client_filters(
+        db.query(Client.id), router_id=router_id, plan_id=plan_id, site_id=site_id, active=active,
+        access_method=access_method, medium=medium, search=search,
+    )
+    return {"count": query.count(), "max": MAX_EXPORT_ROWS}
+
+
+@router.get("/export")
+def export_clients(
+    db: DBSession,
+    current_user: AdminOrTechnician,
+    format: str = "xlsx",
+    detail: str = "basic",
+    include_passwords: bool = False,
+    router_id: uuid.UUID | None = None,
+    plan_id: uuid.UUID | None = None,
+    site_id: uuid.UUID | None = None,
+    active: bool | None = None,
+    access_method: str | None = None,
+    medium: str | None = None,
+    search: str | None = None,
+):
+    """Exporta clientes a Excel o CSV con los filtros de la lista. Las contraseñas PPPoE son solo para administradores."""
+    from fastapi.responses import Response
+    from app.services import client_export as svc
+
+    if format not in ("xlsx", "csv"):
+        raise HTTPException(status_code=400, detail="El formato debe ser 'xlsx' o 'csv'.")
+    if detail not in ("basic", "full"):
+        raise HTTPException(status_code=400, detail="El detalle debe ser 'basic' o 'full'.")
+    if include_passwords and current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Solo un administrador puede exportar contraseñas PPPoE.")
+
+    query = svc.apply_client_filters(
+        db.query(Client), router_id=router_id, plan_id=plan_id, site_id=site_id, active=active,
+        access_method=access_method, medium=medium, search=search,
+    )
+    total = query.count()
+    if total > svc.MAX_EXPORT_ROWS:
+        raise HTTPException(
+            status_code=413,
+            detail=f"La exportación supera {svc.MAX_EXPORT_ROWS} clientes ({total}). Aplica filtros para reducirla.",
+        )
+    columns, rows = svc.build_export_rows(db, query, detail, include_passwords)
+
+    log_event(
+        db, AuditAction.EXPORT_CLIENTS,
+        entity_type="ClientExport", entity_id=uuid.uuid4(),
+        entity_name="Exportación de clientes",
+        user_id=current_user.id, user_name=current_user.name,
+        detail=audit_detail(
+            "Exportación de clientes",
+            count=len(rows), format=format, level=detail, include_passwords=include_passwords,
+            filters={k: str(v) for k, v in {
+                "router_id": router_id, "plan_id": plan_id, "site_id": site_id, "active": active,
+                "access_method": access_method, "medium": medium, "search": search,
+            }.items() if v not in (None, "")},
+        ),
+    )
+
+    stamp = datetime.now().strftime("%Y%m%d_%H%M")
+    if format == "csv":
+        return Response(
+            svc.to_csv_bytes(columns, rows), media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="clientes_{stamp}.csv"'},
+        )
+    return Response(
+        svc.to_xlsx_bytes(columns, rows),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="clientes_{stamp}.xlsx"'},
+    )
 
 
 @router.get("/{client_id}", response_model=ClientResponse)
@@ -1006,6 +1072,8 @@ def assign_client_plan(
       generar su próxima factura mensual (sin prorrateo: se factura el plan nuevo
       completo desde ese periodo). Requiere que el cliente ya tenga un plan activo.
     """
+    from app.services.plan_assignment import PlanAssignmentError, assign_plan
+
     if mode not in ("immediate", "next_period"):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="El modo debe ser 'immediate' o 'next_period'.")
 
@@ -1017,101 +1085,31 @@ def assign_client_plan(
     if not new_plan:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plan no encontrado")
 
-    current_client_plan = (
-        db.query(ClientPlan)
-        .filter(ClientPlan.cliente_id == client_id, ClientPlan.estado == "activo")
-        .first()
-    )
-    old_plan = current_client_plan.plan if current_client_plan else None
-
-    if old_plan and old_plan.id == new_plan.id and mode == "immediate":
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="El cliente ya tiene asignado este plan.")
+    try:
+        result = assign_plan(db, client, new_plan, mode)
+    except PlanAssignmentError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
 
     if mode == "next_period":
-        if not old_plan:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="El cliente no tiene un plan activo; usa el cambio inmediato para la primera asignación.",
-            )
-        client.pending_plan_id = new_plan.id
-        client.pending_plan_requested_at = datetime.now(timezone.utc)
-        db.commit()
-
         log_event(
             db, AuditAction.ASSIGN_PLAN,
             entity_type="Client", entity_id=str(client_id), entity_name=client.full_name,
             user_id=current_user.id, user_name=current_user.name,
             detail={"plan_name": new_plan.name, "plan_id": str(plan_id), "type": "schedule_next_period"},
         )
-        return PlanChangeResult(
-            mode="next_period",
-            message=f"El cambio a \"{new_plan.name}\" se aplicará automáticamente al iniciar el próximo periodo de facturación.",
-        )
-
-    # mode == "immediate"
-    adjustment_invoice = None
-    if old_plan and old_plan.id != new_plan.id:
-        cfg = db.query(SystemSettings).first() or SystemSettings()
-        now = datetime.now()
-        old_plan_effective_price = effective_price(old_plan.price, cfg.fiscal_tax_rate, cfg.billing_price_mode)
-        new_plan_effective_price = effective_price(new_plan.price, cfg.fiscal_tax_rate, cfg.billing_price_mode)
-        amount, days_remaining, days_in_period = compute_plan_change_proration(
-            old_plan_effective_price, new_plan_effective_price, client, cfg, now
-        )
-        if amount != 0 and days_remaining > 0:
-            issue_date = datetime.now(timezone.utc)
-            adjustment_invoice = Invoice(
-                client_id=client.id,
-                plan_id=new_plan.id,
-                period=now.strftime("%m/%Y"),
-                amount=amount,
-                concept=(
-                    f"Ajuste por cambio de plan: {old_plan.name} → {new_plan.name} "
-                    f"({days_remaining} de {days_in_period} días restantes del periodo actual)"
-                ),
-                issue_date=issue_date,
-                due_date=resolve_due_date(issue_date, client, cfg),
-                status="pending",
-            )
-            db.add(adjustment_invoice)
-
-    try:
-        apply_plan_change(db, client, new_plan)
-    except Exception as e:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Fallo al actualizar la velocidad en MikroTik: {str(e)}"
-        )
-
-    # Un cambio inmediato reemplaza cualquier cambio diferido que hubiera quedado pendiente.
-    if client.pending_plan_id:
-        client.pending_plan_id = None
-        client.pending_plan_requested_at = None
-        db.commit()
+        return PlanChangeResult(mode="next_period", message=result.message)
 
     log_event(
         db, AuditAction.ASSIGN_PLAN,
         entity_type="Client", entity_id=str(client_id), entity_name=client.full_name,
         user_id=current_user.id, user_name=current_user.name,
-        detail={
-            "plan_name": new_plan.name, "plan_id": str(plan_id),
-            "adjustment_amount": float(adjustment_invoice.amount) if adjustment_invoice else None,
-        },
+        detail={"plan_name": new_plan.name, "plan_id": str(plan_id), "adjustment_amount": result.adjustment_amount},
     )
-
-    message = "Plan actualizado correctamente."
-    if adjustment_invoice:
-        if adjustment_invoice.amount > 0:
-            message += f" Se generó un cargo de ajuste de ${adjustment_invoice.amount:.2f} por el cambio a mitad de periodo."
-        else:
-            message += f" Se generó un crédito de ${abs(adjustment_invoice.amount):.2f} a favor del cliente por el cambio a mitad de periodo."
-
     return PlanChangeResult(
         mode="immediate",
-        message=message,
-        adjustment_invoice_id=adjustment_invoice.id if adjustment_invoice else None,
-        adjustment_amount=float(adjustment_invoice.amount) if adjustment_invoice else None,
+        message=result.message,
+        adjustment_invoice_id=result.adjustment_invoice.id if result.adjustment_invoice else None,
+        adjustment_amount=result.adjustment_amount,
     )
 
 
@@ -1818,13 +1816,65 @@ def get_client_traffic(client_id: uuid.UUID, db: DBSession, _: AdminOrTechnician
 
 
 from app.schemas.client_import import ImportValidationResponse, BulkImportPayload
+from app.schemas.bulk_plan_change import PlanChangeSpec
+from app.schemas.bulk_migrate_router import MigrationSpec
+from app.schemas.bulk_full_import import FullImportSpec
+
+
+MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024
+MAX_IMPORT_ROWS = 5000
+
+
+def _xlsx_cell_to_str(value) -> str:
+    """Convierte una celda de Excel a texto sin perder cédulas/teléfonos numéricos."""
+    from datetime import date
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    if isinstance(value, datetime):
+        return value.date().isoformat() if value.time().replace(microsecond=0).isoformat() == "00:00:00" else value.isoformat(sep=" ")
+    if isinstance(value, date):
+        return value.isoformat()
+    return str(value).strip()
+
+
+@router.post("/import/parse")
+async def parse_import_file(_: AdminOrTechnician, file: UploadFile = File(...)) -> dict:
+    """Lee la primera hoja de un .xlsx y devuelve encabezados y filas como texto."""
+    import io
+    from openpyxl import load_workbook
+
+    if not (file.filename or "").lower().endswith(".xlsx"):
+        raise HTTPException(status_code=400, detail="Solo se admiten archivos .xlsx (o CSV).")
+    content = await file.read(MAX_IMPORT_FILE_BYTES + 1)
+    if len(content) > MAX_IMPORT_FILE_BYTES:
+        raise HTTPException(status_code=413, detail="El archivo supera el máximo de 5 MB.")
+    try:
+        wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+        ws = wb.worksheets[0]
+        rows = [[_xlsx_cell_to_str(c) for c in r] for r in ws.iter_rows(values_only=True)]
+        wb.close()
+    except Exception:
+        raise HTTPException(status_code=400, detail="No se pudo leer el archivo Excel. Verifica que no esté dañado ni protegido con contraseña.")
+    rows = [r for r in rows if any(v != "" for v in r)]
+    if not rows:
+        raise HTTPException(status_code=400, detail="El archivo está vacío.")
+    if len(rows) - 1 > MAX_IMPORT_ROWS:
+        raise HTTPException(status_code=413, detail=f"El archivo supera el máximo de {MAX_IMPORT_ROWS} clientes por importación.")
+    width = max(len(r) for r in rows)
+    rows = [r + [""] * (width - len(r)) for r in rows]
+    return {"headers": rows[0], "rows": rows[1:]}
 
 
 @router.post("/import/validate", response_model=ImportValidationResponse)
 def validate_import_data(
     payload: list[dict],
     db: DBSession,
-    _: AdminOrTechnician
+    _: AdminOrTechnician,
+    on_duplicate: str = "skip",
 ) -> ImportValidationResponse:
     """
     Valida un listado de filas JSON provenientes del CSV mapeado en el frontend.
@@ -1833,7 +1883,7 @@ def validate_import_data(
     """
     import uuid
     from app.schemas.client_import import ImportValidationResponse, CSVRowValidation
-    from app.core.validators import validate_ecuadorian_cedula
+    from app.core.validators import normalize_person_name, validate_ecuadorian_cedula
     from app.models.router import Router
     from app.models.plan import Plan
     from app.models.static_ip import StaticIP
@@ -1866,6 +1916,7 @@ def validate_import_data(
     for idx, row in enumerate(payload):
         errors = []
         warnings = []
+        is_update = False
         
         last_name = row.get("apellidos", "").strip() if row.get("apellidos") else ""
         first_name = row.get("nombres", "").strip() if row.get("nombres") else ""
@@ -1873,6 +1924,8 @@ def validate_import_data(
         if not last_name and not first_name and row.get("nombre"):
             last_name, first_name = split_name_helper(row.get("nombre"))
 
+        last_name = normalize_person_name(last_name)
+        first_name = normalize_person_name(first_name)
         name = f"{last_name} {first_name}".strip()
         row["nombre"] = name
         row["apellidos"] = last_name
@@ -1889,10 +1942,32 @@ def validate_import_data(
             errors.append("Nombres son requeridos.")
         if not cedula:
             errors.append("La cédula es requerida.")
-        if not phone:
-            errors.append("El teléfono es requerido.")
         if not address:
             errors.append("La dirección es requerida.")
+
+        row["tipo"] = access_method
+        row["medio"] = medium
+
+        if len(phone) > 40:
+            errors.append("El teléfono no puede superar 40 caracteres.")
+        if address and len(address) < 5:
+            errors.append("La dirección debe tener al menos 5 caracteres.")
+        if len(address) > 255:
+            errors.append("La dirección no puede superar 255 caracteres.")
+        if len(last_name) > 60 or len(first_name) > 60:
+            errors.append("Apellidos y nombres no pueden superar 60 caracteres cada uno.")
+        _email = (row.get("email") or "").strip()
+        if _email and ("@" not in _email or len(_email) > 100):
+            errors.append("El correo electrónico no es válido.")
+        _day = str(row.get("dia_inicio_periodo") or "").strip()
+        if _day and not (_day.isdigit() and 1 <= int(_day) <= 31):
+            errors.append("El día de inicio de período debe ser un número entre 1 y 31.")
+        _bs = str(row.get("inicio_facturacion") or "").strip()
+        if _bs:
+            try:
+                datetime.fromisoformat(_bs)
+            except ValueError:
+                errors.append("La fecha de inicio de facturación debe tener formato AAAA-MM-DD.")
 
         if access_method not in ("static", "pppoe"):
             errors.append("El método de aprovisionamiento debe ser 'static' o 'pppoe'.")
@@ -1907,7 +1982,11 @@ def validate_import_data(
             else:
                 seen_cedulas.add(cedula)
                 exists_cedula = db.query(Client).filter(Client.cedula == cedula).first()
-                if exists_cedula:
+                if exists_cedula and on_duplicate == "update":
+                    is_update = True
+                    row["accion"] = "actualizar"
+                    warnings.append(f"Ya existe ({exists_cedula.full_name}): se actualizarán sus datos de contacto.")
+                elif exists_cedula:
                     errors.append(f"La cédula '{cedula}' ya está registrada en el sistema (pertenece a {exists_cedula.full_name}).")
 
         router_raw = row.get("router", "").strip() if row.get("router") else ""
@@ -1945,12 +2024,16 @@ def validate_import_data(
             if not plan:
                 warnings.append(f"El plan '{plan_raw}' no fue encontrado. Se requerirá mapeo.")
 
-        if router and access_method == "static":
+        if router and not is_update and access_method == "static":
             ip = row.get("ip", "").strip() if row.get("ip") else ""
             mac = row.get("mac", "").strip() if row.get("mac") else ""
             if not ip:
                 errors.append("La dirección IP es requerida para conexiones con IP Estática.")
             else:
+                try:
+                    ipaddress.ip_address(ip)
+                except ValueError:
+                    errors.append(f"La IP '{ip}' no tiene un formato válido.")
                 router_key = str(router.id)
                 if router_key not in seen_ips:
                     seen_ips[router_key] = set()
@@ -1966,10 +2049,10 @@ def validate_import_data(
                     if exists_ip:
                         errors.append(f"La dirección IP '{ip}' ya está asignada a otro cliente en este router.")
 
-            if mac and len(mac) != 17:
-                errors.append("La dirección MAC debe tener formato válido de 17 caracteres (ej: XX:XX:XX:XX:XX:XX).")
+            if mac and not re.fullmatch(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", mac):
+                errors.append("La dirección MAC debe tener formato XX:XX:XX:XX:XX:XX.")
 
-        elif router and access_method == "pppoe":
+        elif router and not is_update and access_method == "pppoe":
             ppp_username = row.get("ppp_username", "").strip() if row.get("ppp_username") else ""
             ppp_password = row.get("ppp_password", "").strip() if row.get("ppp_password") else ""
 
@@ -2017,6 +2100,269 @@ def validate_import_data(
     )
 
 
+MAX_IMPORT_JOB_ROWS = 5000
+
+
+def _import_job_dict(job) -> dict:
+    return {
+        "id": str(job.id),
+        "kind": job.kind,
+        "status": job.status,
+        "created_at": job.created_at.isoformat() if job.created_at else None,
+        "finished_at": job.finished_at.isoformat() if job.finished_at else None,
+        "total": job.total,
+        "processed": job.processed,
+        "imported_count": job.imported_count,
+        "updated_count": job.updated_count,
+        "failed_count": job.failed_count,
+        "sync_pending_count": job.sync_pending_count,
+        "params": {k: v for k, v in (job.params or {}).items() if k != "results"},
+        "has_results": bool((job.params or {}).get("results")),
+        "failures": job.failures if job.status in ("done", "failed") else [],
+        "error": job.error,
+    }
+
+
+@router.post("/import/jobs", status_code=status.HTTP_202_ACCEPTED)
+def create_import_job(payload: BulkImportPayload, db: DBSession, current_user: AdminOrTechnician) -> dict:
+    """Encola la importación en segundo plano y devuelve el trabajo para consultar su avance."""
+    from app.models.client_import_job import ClientImportJob
+    from app.workers.client_import import run_client_import
+
+    if not payload.clients:
+        raise HTTPException(status_code=400, detail="No hay clientes para importar.")
+    if len(payload.clients) > MAX_IMPORT_JOB_ROWS:
+        raise HTTPException(status_code=413, detail=f"Máximo {MAX_IMPORT_JOB_ROWS} clientes por importación.")
+    job = ClientImportJob(
+        user_id=current_user.id, total=len(payload.clients), payload=payload.clients, on_duplicate=payload.on_duplicate,
+    )
+    db.add(job)
+    db.commit()
+    try:
+        run_client_import.apply_async(args=[str(job.id)])
+    except Exception:
+        job.status, job.error, job.payload = "failed", "No se pudo encolar la importación (¿Redis/Celery no disponible?).", []
+        db.commit()
+        raise HTTPException(status_code=503, detail=job.error)
+    return _import_job_dict(job)
+
+
+@router.get("/import/jobs")
+def list_import_jobs(db: DBSession, current_user: AdminOrTechnician, limit: int = 10) -> list[dict]:
+    """Operaciones masivas recientes (las propias; el administrador ve todas), sin el detalle de fallos."""
+    from app.models.client_import_job import ClientImportJob
+
+    q = db.query(ClientImportJob)
+    if current_user.role != "admin":
+        q = q.filter(ClientImportJob.user_id == current_user.id)
+    jobs = q.order_by(ClientImportJob.created_at.desc()).limit(max(1, min(limit, 50))).all()
+    return [{**_import_job_dict(j), "failures": []} for j in jobs]
+
+
+@router.get("/import/jobs/{job_id}")
+def get_import_job(job_id: uuid.UUID, db: DBSession, current_user: AdminOrTechnician) -> dict:
+    from app.models.client_import_job import ClientImportJob
+
+    job = db.get(ClientImportJob, job_id)
+    if job is None or (job.user_id != current_user.id and current_user.role != "admin"):
+        raise HTTPException(status_code=404, detail="Importación no encontrada.")
+    return _import_job_dict(job)
+
+
+@router.post("/bulk/plan-change/preview")
+def preview_bulk_plan_change(spec: PlanChangeSpec, db: DBSession, _: AdminOrTechnician) -> dict:
+    """Simula el cambio de plan masivo sin aplicar nada: qué cambia, qué se omite y el monto de los ajustes."""
+    from app.services.bulk.change_plan import SelectionTooLarge, build_plan_changes, summarize
+
+    try:
+        return summarize(build_plan_changes(db, spec))
+    except SelectionTooLarge as e:
+        raise HTTPException(status_code=413, detail=str(e))
+
+
+def _enqueue_job(db, job, task_args: list) -> dict:
+    from app.workers.client_import import run_client_import
+
+    try:
+        run_client_import.apply_async(args=task_args)
+    except Exception:
+        job.status, job.error, job.payload = "failed", "No se pudo encolar la operación (¿Redis/Celery no disponible?).", []
+        db.commit()
+        raise HTTPException(status_code=503, detail=job.error)
+    return _import_job_dict(job)
+
+
+@router.post("/bulk/plan-change/jobs", status_code=status.HTTP_202_ACCEPTED)
+def create_bulk_plan_change_job(spec: PlanChangeSpec, db: DBSession, current_user: AdminOrTechnician) -> dict:
+    """Encola el cambio de plan masivo. Recalcula la selección en el servidor al crear el trabajo."""
+    from app.models.client_import_job import ClientImportJob
+    from app.services.bulk.change_plan import SelectionTooLarge, build_plan_changes, summarize
+
+    try:
+        build = build_plan_changes(db, spec)
+    except SelectionTooLarge as e:
+        raise HTTPException(status_code=413, detail=str(e))
+    if not build.items:
+        raise HTTPException(status_code=400, detail="No hay clientes a los que aplicar el cambio de plan.")
+    summary = summarize(build, sample=0)
+    job = ClientImportJob(
+        user_id=current_user.id, kind="change_plan", total=len(build.items), payload=build.items,
+        params={
+            "apply": spec.apply,
+            "summary": {k: summary[k] for k in ("to_change", "skipped", "adjustments_count", "adjustment_total", "transitions")},
+        },
+    )
+    db.add(job)
+    db.commit()
+    return _enqueue_job(db, job, [str(job.id)])
+
+
+@router.post("/bulk/plan-change/jobs/{job_id}/retry", status_code=status.HTTP_202_ACCEPTED)
+def retry_bulk_plan_change_job(job_id: uuid.UUID, db: DBSession, current_user: AdminOrTechnician) -> dict:
+    """Crea un trabajo nuevo solo con los clientes que fallaron en `job_id`."""
+    from app.models.client_import_job import ClientImportJob
+
+    old = db.get(ClientImportJob, job_id)
+    if old is None or old.kind != "change_plan" or (old.user_id != current_user.id and current_user.role != "admin"):
+        raise HTTPException(status_code=404, detail="Operación no encontrada.")
+    if old.status != "done" or not old.failures:
+        raise HTTPException(status_code=400, detail="No hay clientes fallidos para reintentar.")
+    items = [{k: f.get(k) for k in ("client_id", "new_plan_id", "name", "cedula", "old_plan", "new_plan")} for f in old.failures]
+    job = ClientImportJob(
+        user_id=current_user.id, kind="change_plan", total=len(items), payload=items,
+        params={"apply": (old.params or {}).get("apply", "immediate"), "retry_of": str(old.id)},
+    )
+    db.add(job)
+    db.commit()
+    return _enqueue_job(db, job, [str(job.id)])
+
+
+@router.post("/bulk/router-migration/preview")
+def preview_router_migration(spec: MigrationSpec, db: DBSession, _: AdminOnly) -> dict:
+    """Simula la migración entre routers sin tocar nada: qué se migra y qué tiene conflictos."""
+    from app.services.bulk.migrate_router import MigrationSpecError, SelectionTooLarge, build_migration, summarize
+
+    try:
+        return summarize(build_migration(db, spec))
+    except MigrationSpecError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except SelectionTooLarge as e:
+        raise HTTPException(status_code=413, detail=str(e))
+
+
+@router.post("/bulk/router-migration/jobs", status_code=status.HTTP_202_ACCEPTED)
+def create_router_migration_job(spec: MigrationSpec, db: DBSession, current_user: AdminOnly) -> dict:
+    """Encola la migración de los clientes sin conflicto; los que tienen conflicto no se tocan."""
+    from app.models.client_import_job import ClientImportJob
+    from app.services.bulk.migrate_router import MigrationSpecError, SelectionTooLarge, build_migration
+
+    try:
+        build = build_migration(db, spec)
+    except MigrationSpecError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except SelectionTooLarge as e:
+        raise HTTPException(status_code=413, detail=str(e))
+    if not build.items:
+        raise HTTPException(status_code=400, detail="No hay clientes que migrar (revisa los conflictos de la simulación).")
+    job = ClientImportJob(
+        user_id=current_user.id, kind="migrate_router", total=len(build.items), payload=build.items,
+        params={
+            "from_router_id": str(spec.from_router_id), "to_router_id": str(spec.to_router_id),
+            "from_router": build.from_router.name, "to_router": build.to_router.name,
+            "conflicts_skipped": len(build.conflicts),
+        },
+    )
+    db.add(job)
+    db.commit()
+    return _enqueue_job(db, job, [str(job.id)])
+
+
+def _migration_job_for(db, job_id: uuid.UUID, current_user):
+    from app.models.client_import_job import ClientImportJob
+
+    old = db.get(ClientImportJob, job_id)
+    if old is None or old.kind != "migrate_router" or (old.user_id != current_user.id and current_user.role != "admin"):
+        raise HTTPException(status_code=404, detail="Operación no encontrada.")
+    if old.status != "done":
+        raise HTTPException(status_code=400, detail="La migración todavía no terminó.")
+    return old
+
+
+@router.post("/bulk/router-migration/jobs/{job_id}/retry", status_code=status.HTTP_202_ACCEPTED)
+def retry_router_migration_job(job_id: uuid.UUID, db: DBSession, current_user: AdminOnly) -> dict:
+    """Nuevo trabajo solo con los clientes que fallaron (se revalidan al ejecutar)."""
+    from app.models.client_import_job import ClientImportJob
+    from app.services.bulk.migrate_router import ITEM_KEYS
+
+    old = _migration_job_for(db, job_id, current_user)
+    if not old.failures:
+        raise HTTPException(status_code=400, detail="No hay clientes fallidos para reintentar.")
+    items = [{k: f.get(k) for k in ITEM_KEYS} for f in old.failures]
+    params = {k: v for k, v in (old.params or {}).items() if k in ("from_router_id", "to_router_id", "from_router", "to_router")}
+    job = ClientImportJob(user_id=current_user.id, kind="migrate_router", total=len(items), payload=items,
+                          params={**params, "retry_of": str(old.id)})
+    db.add(job)
+    db.commit()
+    return _enqueue_job(db, job, [str(job.id)])
+
+
+@router.post("/bulk/router-migration/jobs/{job_id}/revert", status_code=status.HTTP_202_ACCEPTED)
+def revert_router_migration_job(job_id: uuid.UUID, db: DBSession, current_user: AdminOnly) -> dict:
+    """Migración inversa de los clientes migrados con éxito por `job_id` (origen y destino intercambiados)."""
+    from app.models.client_import_job import ClientImportJob
+    from app.services.bulk.migrate_router import ITEM_KEYS
+
+    old = _migration_job_for(db, job_id, current_user)
+    results = (old.params or {}).get("results") or []
+    if not results:
+        raise HTTPException(status_code=400, detail="Esta migración no movió clientes; no hay nada que revertir.")
+    items = [{**{k: r.get(k) for k in ITEM_KEYS}, "from_ip": r.get("to_ip"), "to_ip": r.get("from_ip")} for r in results]
+    p = old.params or {}
+    job = ClientImportJob(
+        user_id=current_user.id, kind="migrate_router", total=len(items), payload=items,
+        params={
+            "from_router_id": p["to_router_id"], "to_router_id": p["from_router_id"],
+            "from_router": p.get("to_router"), "to_router": p.get("from_router"), "revert_of": str(old.id),
+        },
+    )
+    db.add(job)
+    db.commit()
+    return _enqueue_job(db, job, [str(job.id)])
+
+
+@router.post("/bulk/full-import/preview")
+def preview_full_import(spec: FullImportSpec, db: DBSession, _: AdminOnly) -> dict:
+    """Compara el archivo con la base: «Antes → Después» por cliente, sin aplicar nada."""
+    from app.services.bulk.full_import import FullImportError, build_full_import, summarize
+
+    try:
+        return summarize(build_full_import(db, spec), list(spec.groups))
+    except FullImportError as e:
+        raise HTTPException(status_code=413, detail=str(e))
+
+
+@router.post("/bulk/full-import/jobs", status_code=status.HTTP_202_ACCEPTED)
+def create_full_import_job(spec: FullImportSpec, db: DBSession, current_user: AdminOnly) -> dict:
+    """Encola solo los cambios de los grupos autorizados; recalcula la comparación en el servidor."""
+    from app.models.client_import_job import ClientImportJob
+    from app.services.bulk.full_import import FullImportError, build_full_import, select_items
+
+    try:
+        build = build_full_import(db, spec)
+    except FullImportError as e:
+        raise HTTPException(status_code=413, detail=str(e))
+    items = select_items(build, list(spec.groups))
+    if not items:
+        raise HTTPException(status_code=400, detail="No hay cambios que aplicar con los grupos elegidos.")
+    job = ClientImportJob(
+        user_id=current_user.id, kind="import_full", total=len(items), payload=items,
+        params={"groups": list(spec.groups), "plan_apply": spec.plan_apply, "unchanged": build["unchanged"]},
+    )
+    db.add(job)
+    db.commit()
+    return _enqueue_job(db, job, [str(job.id)])
+
+
 @router.post("/import/commit")
 def commit_import_clients(
     payload: BulkImportPayload,
@@ -2024,242 +2370,15 @@ def commit_import_clients(
     current_user: AdminOrTechnician
 ) -> dict:
     """
-    Realiza la importación definitiva de la lista de clientes pre-validados.
-    Intenta crear cada cliente individualmente. Si un cliente falla,
-    se registra el error y se continúa con el siguiente para no bloquear toda la importación.
+    Importación definitiva, síncrona, de una lista de clientes pre-validados.
+    Cada cliente se crea por separado: si uno falla se registra el error y se continúa.
+    Para lotes grandes, el asistente usa `POST /clients/import/jobs` (segundo plano).
     """
-    import uuid
-    import logging as _logging
-    _logger = _logging.getLogger(__name__)
-    from app.schemas.client_import import BulkImportPayload
-    from app.models.router import Router
-    from app.models.plan import Plan
-    from app.models.static_ip import StaticIP
-    from app.models.pppoe_secret import PPPoESecret
-    from app.models.pppoe_profile import PPPoEProfile
-    from app.models.client_plan import ClientPlan
-    from app.models.custom_service import CustomService
-    from app.services.router.address_list import sync_ip_in_address_list
-    from app.services.router.queue import sync_client_queue
-    from app.services.router.pppoe import sync_pppoe_secret_in_router, sync_pppoe_profile_in_router
-    from app.core.security import encrypt_secret
-    from app.services.router.sync_queue import enqueue_sync
+    from app.services.client_import import import_clients
 
-    successes = []
-    failures = []
-    
-    for idx, client_data in enumerate(payload.clients):
-        try:
-            with db.begin_nested():
-                r = db.get(Router, client_data.router_id)
-                if not r or not r.active:
-                    raise Exception("El router especificado no existe o está inactivo.")
-                
-                exists = db.query(Client).filter(Client.cedula == client_data.cedula).first()
-                if exists:
-                    raise Exception(f"Ya existe un cliente con la cédula {client_data.cedula}.")
-                
-                if client_data.plan_id:
-                    p = db.get(Plan, client_data.plan_id)
-                    if not p:
-                        raise Exception("El plan especificado no existe.")
-                
-                if client_data.access_method == "static":
-                    if not client_data.ip:
-                        raise Exception("La dirección IP es obligatoria para conexiones con IP Estática.")
-                    exists_ip = db.query(StaticIP).filter(
-                        StaticIP.router_id == client_data.router_id,
-                        StaticIP.ip == client_data.ip
-                    ).first()
-                    if exists_ip:
-                        raise Exception(f"La dirección IP {client_data.ip} ya está asignada en este router.")
-                
-                elif client_data.access_method == "pppoe":
-                    if not client_data.ppp_username:
-                        raise Exception("El usuario PPPoE es obligatorio para conexiones PPPoE.")
-                    if not client_data.ppp_password:
-                        raise Exception("La contraseña PPPoE es obligatoria para conexiones PPPoE.")
-                    if not client_data.plan_id:
-                        raise Exception("El plan es obligatorio para conexiones PPPoE.")
-                    
-                    exists_user = db.query(PPPoESecret).filter(
-                        PPPoESecret.router_id == client_data.router_id,
-                        PPPoESecret.ppp_username == client_data.ppp_username
-                    ).first()
-                    if exists_user:
-                        raise Exception(f"El usuario PPPoE '{client_data.ppp_username}' ya está asignado en este router.")
-                    
-                    plan = db.get(Plan, client_data.plan_id)
-                    profile = db.query(PPPoEProfile).filter(
-                        PPPoEProfile.router_id == client_data.router_id,
-                        PPPoEProfile.name == plan.name
-                    ).first()
-                    if not profile:
-                        profile = PPPoEProfile(
-                            name=plan.name,
-                            speed_down_mbps=plan.speed_down_mbps,
-                            speed_up_mbps=plan.speed_up_mbps,
-                            router_id=client_data.router_id
-                        )
-                        db.add(profile)
-                        db.flush()
-                    
-                client = Client(
-                    full_name=f"{client_data.last_name} {client_data.first_name}".strip(),
-                    last_name=client_data.last_name,
-                    first_name=client_data.first_name,
-                    cedula=client_data.cedula,
-                    phone=client_data.phone,
-                    address=client_data.address,
-                    latitude=client_data.latitude,
-                    longitude=client_data.longitude,
-                    router_id=client_data.router_id,
-                    access_method=client_data.access_method,
-                    medium=client_data.medium,
-                    active=True,
-                    email=client_data.email,
-                    billing_start=client_data.billing_start,
-                    billing_period_start_day=client_data.billing_period_start_day,
-                    invoice_advance_days=client_data.invoice_advance_days,
-                    billing_type=client_data.billing_type,
-                    auto_apply_payment=client_data.auto_apply_payment,
-                    use_auto_credit=client_data.use_auto_credit,
-                    separate_proration=client_data.separate_proration,
-                )
-                if client_data.custom_service_ids:
-                    client.custom_services = db.query(CustomService).filter(CustomService.id.in_(client_data.custom_service_ids)).all()
-                if client_data.created_at:
-                    client.created_at = client_data.created_at
-                db.add(client)
-                db.flush()
-                
-                if client_data.plan_id:
-                    client_plan = ClientPlan(
-                        cliente_id=client.id,
-                        plan_id=client_data.plan_id,
-                        fecha_inicio=datetime.now(),
-                        estado="activo",
-                    )
-                    db.add(client_plan)
-                
-                if client_data.access_method == "static" and client_data.ip:
-                    static_ip = StaticIP(
-                        client_id=client.id,
-                        ip=client_data.ip,
-                        mac=client_data.mac,
-                        router_id=client_data.router_id,
-                        notes=client_data.notes_ip,
-                    )
-                    db.add(static_ip)
-                    # Precalcular addr_list_name aquí (solo acceso a BD, no MikroTik)
-                    p = db.get(Plan, client_data.plan_id) if client_data.plan_id else None
-                    addr_list_name = get_clean_list_name(r.address_list or (p.address_list if p else None))
+    successes, failures = import_clients(db, payload.clients, on_duplicate=payload.on_duplicate)
+    updated_count = sum(1 for s in successes if s.get("updated"))
 
-                elif client_data.access_method == "pppoe" and client_data.ppp_username and client_data.ppp_password:
-                    pppoe_sec = PPPoESecret(
-                        client_id=client.id,
-                        ppp_username=client_data.ppp_username,
-                        ppp_password=encrypt_secret(client_data.ppp_password),
-                        profile_id=profile.id,
-                        router_id=client_data.router_id,
-                    )
-                    db.add(pppoe_sec)
-                    db.flush()  # genera pppoe_sec.id antes del commit
-
-            # ── Cliente en BD confirmado ──────────────────────────────────────
-            db.commit()
-
-            # ── Sync MikroTik (fuera del savepoint; falla → encolar, nunca revertir el cliente) ──
-            _sync_pending = False
-
-            if client_data.access_method == "static" and client_data.ip:
-                try:
-                    sync_ip_in_address_list(r, client_data.ip, client.full_name, list_name=addr_list_name)
-                except Exception as _e:
-                    enqueue_sync(db, client.router_id, client.id, "add_to_address_list", {
-                        "ip": client_data.ip,
-                        "client_name": client.full_name,
-                        "list_name": addr_list_name or "isp_clientes",
-                    })
-                    _sync_pending = True
-                    _logger.warning(f"[Import] address_list → encolado ({client_data.cedula}): {_e}")
-                if p:
-                    try:
-                        sync_client_queue(
-                            router=r,
-                            client_name=client.full_name,
-                            ip=client_data.ip,
-                            speed_up=p.speed_up_kbps,
-                            speed_down=p.speed_down_kbps,
-                            plan_name=p.name,
-                            limit_at_up=p.limit_at_up_kbps,
-                            limit_at_down=p.limit_at_down_kbps,
-                            burst_threshold_up=p.burst_threshold_up_kbps,
-                            burst_threshold_down=p.burst_threshold_down_kbps,
-                            priority=p.priority,
-                            parent=get_clean_parent_name(r.parent_queue or p.parent),
-                        )
-                    except Exception as _e:
-                        enqueue_sync(db, client.router_id, client.id, "add_queue", {
-                            "client_name": client.full_name,
-                            "ip": client_data.ip,
-                            "speed_up": p.speed_up_kbps,
-                            "speed_down": p.speed_down_kbps,
-                            "plan_name": p.name,
-                            "limit_at_up": p.limit_at_up_kbps,
-                            "limit_at_down": p.limit_at_down_kbps,
-                            "burst_threshold_up": p.burst_threshold_up_kbps,
-                            "burst_threshold_down": p.burst_threshold_down_kbps,
-                            "priority": p.priority,
-                            "parent": get_clean_parent_name(r.parent_queue or p.parent),
-                        })
-                        _sync_pending = True
-                        _logger.warning(f"[Import] queue → encolado ({client_data.cedula}): {_e}")
-
-            elif client_data.access_method == "pppoe" and client_data.ppp_username:
-                try:
-                    sync_pppoe_profile_in_router(r, plan)
-                except Exception as _e:
-                    enqueue_sync(db, client.router_id, client.id, "add_pppoe_profile", {
-                        "plan_id": str(plan.id),
-                    })
-                    _sync_pending = True
-                    _logger.warning(f"[Import] pppoe_profile → encolado ({plan.name}): {_e}")
-                try:
-                    sync_pppoe_secret_in_router(
-                        router=r,
-                        username=client_data.ppp_username,
-                        password=client_data.ppp_password,
-                        profile_name=profile.name,
-                        client_name=client.full_name,
-                        disabled=False,
-                    )
-                except Exception as _e:
-                    enqueue_sync(db, client.router_id, client.id, "add_pppoe_secret", {
-                        "pppoe_secret_id": str(pppoe_sec.id),
-                        "profile_name": profile.name,
-                        "client_name": client.full_name,
-                        "disabled": False,
-                    })
-                    _sync_pending = True
-                    _logger.warning(f"[Import] pppoe_secret → encolado ({client_data.cedula}): {_e}")
-
-            if _sync_pending:
-                db.commit()
-
-            successes.append({
-                "name": client_data.full_name,
-                "cedula": client_data.cedula,
-                "sync_pending": _sync_pending,
-            })
-        except Exception as e:
-            db.rollback()
-            failures.append({
-                "name": client_data.full_name,
-                "cedula": client_data.cedula,
-                "error": str(e)
-            })
-            
     sync_pending_count = sum(1 for s in successes if s.get("sync_pending"))
     log_event(
         db, AuditAction.IMPORT_CLIENT_FILE,
@@ -2268,14 +2387,16 @@ def commit_import_clients(
         user_id=current_user.id, user_name=current_user.name,
         detail=audit_detail(
             "Importación masiva de clientes finalizada",
-            total=len(payload.clients), imported_count=len(successes),
+            total=len(payload.clients), imported_count=len(successes) - updated_count,
+            updated_count=updated_count,
             failed_count=len(failures), sync_pending_count=sync_pending_count,
         ),
     )
     return {
         "success": len(failures) == 0,
         "total": len(payload.clients),
-        "imported_count": len(successes),
+        "imported_count": len(successes) - updated_count,
+        "updated_count": updated_count,
         "failed_count": len(failures),
         "sync_pending_count": sync_pending_count,
         "successes": successes,

@@ -20,4 +20,8 @@ class ImportValidationResponse(BaseModel):
     detected_plans: list[str] = Field(default_factory=list)
 
 class BulkImportPayload(BaseModel):
-    clients: list[ClientCreate]
+    # Filas crudas: cada una se valida contra ClientCreate dentro del commit,
+    # para que una fila mala se reporte como fallo y no rechace todo el lote (422).
+    clients: list[dict]
+    # skip: los clientes cuya cédula ya existe se omiten; update: se actualizan sus datos de contacto.
+    on_duplicate: str = Field(default="skip", pattern="^(skip|update)$")

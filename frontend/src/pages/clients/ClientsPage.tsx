@@ -8,11 +8,11 @@ import { useNavigate, useLocation } from 'react-router-dom'
 import { ToastContainer } from '@/components/Toast'
 import { useToast } from '@/hooks/useToast'
 import { RefreshCw, Search, Users, Wifi, UserCheck, UserX, SlidersHorizontal, ArrowUpDown, ChevronUp, ChevronDown,
-  Upload, Clock, RotateCcw, PlusCircle
+  Layers, Clock, RotateCcw, PlusCircle
 } from 'lucide-react'
 import api from '@/services/api'
 import { ClientFormDialog } from '@/pages/clients/ClientFormDialog'
-import { ClientImportDialog } from '@/pages/clients/ClientImportDialog'
+import { BulkManagementDialog } from '@/pages/clients/BulkManagementDialog'
 import { useDateFormat, useTimeFormat } from '@/hooks/useDateFormat'
 import { formatDate, formatDateTime } from '@/lib/utils'
 
@@ -181,8 +181,8 @@ export function ClientsPage() {
             className="bg-secondary hidden sm:flex items-center hover:bg-secondary-hover text-secondary-foreground font-semibold px-4 py-2.5 rounded-lg justify-center gap-1 transition-all shadow-lg shadow-secondary/20 cursor-pointer"
 
           >
-            <Upload className="w-4 h-4" />
-            Importar
+            <Layers className="w-4 h-4" />
+            Gestión masiva
           </button>
           <button
             onClick={handleCreate}
@@ -592,8 +592,8 @@ export function ClientsPage() {
         }}
       />
 
-      {/* Dialog para Importación de Clientes */}
-      <ClientImportDialog
+      {/* Gestión masiva: importar, exportar, cambiar de plan y migrar clientes */}
+      <BulkManagementDialog
         isOpen={importOpen}
         onClose={() => setImportOpen(false)}
         onSuccess={() => {

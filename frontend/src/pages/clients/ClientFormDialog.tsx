@@ -753,7 +753,7 @@ export function ClientFormDialog({ open, onClose, client, onSuccess }: ClientFor
           full_name: client.full_name,
           document_type: client.cedula?.length === 13 ? 'ruc' : 'cedula',
           cedula: client.cedula,
-          phone: client.phone,
+          phone: client.phone ?? '',
           address: client.address,
           latitude: client.latitude,
           longitude: client.longitude,
@@ -1228,7 +1228,7 @@ export function ClientFormDialog({ open, onClose, client, onSuccess }: ClientFor
                     <label className="block text-sm font-medium text-foreground mb-1.5">Latitud</label>
                     <input
                       type="number"
-                      step="0.000001"
+                      step="any"
                       placeholder="-0.180653"
                       {...register('latitude')}
                       className="input-field font-mono"
@@ -1238,7 +1238,7 @@ export function ClientFormDialog({ open, onClose, client, onSuccess }: ClientFor
                     <label className="block text-sm font-medium text-foreground mb-1.5">Longitud</label>
                     <input
                       type="number"
-                      step="0.000001"
+                      step="any"
                       placeholder="-78.467834"
                       {...register('longitude')}
                       className="input-field font-mono"

@@ -1,34 +1,98 @@
-# 📡 ISP SETUP – Sistema de Gestión de Red ISP de Nueva Generación
+# 📡 ISP SETUP – Sistema de Gestión de Red ISP 
 
-> **Sistema de gestión centralizada para ISPs / WISPs** con integración Routers RouterOS API, facturación electrónica ecuatoriana (SRI) y monitoreo en tiempo real.
+## 🚀 Inicio Rápido con Docker Compose
+
+El proyecto incluye un entorno Docker optimizado que arranca todas las dependencias requeridas.
+
+1. **Configurar el entorno:**
+   Copia el archivo `.env.example` de la raíz a `.env` y define las variables de entorno principales (como las llaves de encriptación y base de datos):
+
+   ```bash
+   cp .env.example .env
+   ```
+
+2. **Levantar la infraestructura completa:**
+
+   ```bash
+
+   docker compose up --build
+   ```
+
+Este comando iniciará:
+
+- **API Backend** en [http://localhost:8000](http://localhost:8000)
+- **Frontend Web** en [http://localhost:5173](http://localhost:5173)
+- **Adminer (Gestor DB)** en [http://localhost:8080](http://localhost:8080)
+- **Redis y PostgreSQL** como bases de datos
+- **Celery Worker & Beat** ejecutando tareas en segundo plano
+
+En el primer arranque, abre el frontend y crea el administrador en `/setup`. Alternativa: define `ADMIN_SEED_EMAIL` y `ADMIN_SEED_PASSWORD` en `.env`.
 
 ---
 
-## 🗺️ Arquitectura del Sistema
+## 💻 Desarrollo Local (Sin Docker)
 
-El sistema está diseñado para interactuar de forma segura y eficiente con múltiples Routers RouterOS remotos o locales. Aunque el diseño por defecto y recomendado en producción sugiere el uso de túneles VPN ZeroTier (para evadir CGNAT y simplificar el ruteo), el backend se comunica mediante peticiones API sobre sockets TCP convencionales. Esto significa que **se soporta cualquier tipo de conectividad de red** (como IPs locales LAN, direcciones WAN públicas, Tailscale, WireGuard u otros túneles VPN) con solo registrar la dirección IP o host correspondiente.
+Si prefieres ejecutar el código directamente en tu host local para un ciclo de desarrollo más ágil:
 
-A continuación se detallan los diagramas de arquitectura utilizando el flujo de referencia con ZeroTier:
+### Configuración del Backend
 
-### 1. Vista General de la Arquitectura
+1. **Crear e iniciar el entorno virtual:**
 
-![Vista General](architecture/isp_arch_overview.svg)
+   ```bash
+   cd backend
+   python3 -m venv .venv
+   source .venv/bin/activate
+   ```
 
-### 2. Flujo de Comunicación de Red
+2. **Instalar dependencias:**
 
-![Flujo de Red](architecture/isp_arch_network_flow.svg)
+   ```bash
+   pip install -r requirements.txt
+   ```
 
-### 3. Lógica Interna del Backend
+3. **Ejecutar el servidor Uvicorn en desarrollo:**
 
-![Lógica del Backend](architecture/isp_arch_backend_internals.svg)
+   ```bash
+   uvicorn app.main:lifespan_app --reload --port 8000
+   ```
 
-### 4. Orquestación y Contenedores con Docker (Composición de Servicios)
+   _(Nota: Asegúrate de tener instancias de PostgreSQL y Redis corriendo localmente y configuradas en el archivo `.env` del backend)._
 
-![Arquitectura Docker](architecture/isp_arch_docker.svg)
+### Configuración del Frontend
 
-### 5. Flujo de Trabajo Docker (Client - Host - Registry)
+1. **Navegar e instalar paquetes de Node:**
 
-![Componentes Docker](architecture/isp_arch_docker_components.svg)
+   ```bash
+   cd frontend
+   npm install
+   ```
+
+2. **Ejecutar en modo dev:**
+
+   ```bash
+   npm run dev
+   ```
+
+---
+
+## 🧪 Pruebas Unitarias y de Integración
+
+El backend cuenta con una completa suite de pruebas unitarias que validan la autenticación, flujos de sesión, endpoints de configuración e integración con ZeroTier (utilizando mocks de su API).
+
+Para correr las pruebas localmente usando una base de datos en memoria SQLite y mockeando Redis:
+
+1. Instala las dependencias de testing:
+
+   ```bash
+   cd backend
+   pip install -r requirements-test.txt
+   ```
+
+2. Corre la suite de pruebas mediante Pytest:
+
+   ```bash
+   DATABASE_URL="sqlite:///:memory:" REDIS_URL="redis://localhost:6379/0" SECRET_KEY="testkey123456789testkey123456789xx" FERNET_KEY="wlphuDlhKvtsvUg8lnnjWzNKJSP1dDzCZuYMFdhLcJg=" ENVIRONMENT=development python3 -m pytest tests/
+   ```
 
 ---
 
@@ -57,24 +121,6 @@ docker compose exec zerotier zerotier-cli join <NETWORK_ID>
 ```
 
 Luego autoriza el nuevo nodo desde **Ajustes → Integraciones → ZeroTier** en la app (aparecerá como pendiente). Como el contenedor usa `network_mode: host`, cualquier puerto que Docker ya publica (`5173`, `8000`, etc.) queda accesible también desde la IP ZeroTier del servidor, sin tocar el resto del stack.
-
----
-
-## 🧭 Módulos de la aplicación
-
-| Módulo | Qué hace |
-| --- | --- |
-| **Dashboard** | Resumen del estado de la red: routers y balanceadores por estado, clientes por medio y método de acceso, red de radio, alertas, actividad reciente, mini-mapa y (solo admin) finanzas e ingresos de los últimos 6 meses. Datos de `GET /api/dashboard/*`. |
-| **Dispositivos** | Routers MikroTik (colas, PPPoE, health check, ZeroTier) y **Balanceadores de carga** (PCC / Failover, monitoreo de interfaces WAN). |
-| **Suscriptores** | Clientes con medio (`radio` / `fiber`), método de acceso (`static` / `pppoe`), planes, suspensión y reactivación, tickets. |
-| **Servicios y facturación** | Planes, servicios personalizados, facturas (automáticas y manuales con prorrateo) y pagos. |
-| **Reportes** | Ingresos, Clientes, Tráfico, Consumo y Mora (`/reports/*`), con exportación PDF y Excel. |
-| **Mapas** | `/maps/radio` (routers, APs, PtP/PtMP, clientes) y `/maps/fiber` (routers y clientes), con clusters, capas y edición de ubicación. |
-| **Inventario** | Stock, proveedores y categorías, con alerta de mínimo. |
-| **Ajustes** | Empresa, router, facturación, seguridad, notificaciones, integraciones (ZeroTier), sistema y logs de auditoría. |
-
-> **Alertas:** el dashboard y la campana de notificaciones muestran alertas **derivadas** de datos
-> existentes. El motor de alertas con reglas configurables sigue pendiente (ver `Roadmap.md`, 3.2).
 
 ---
 
@@ -134,104 +180,6 @@ ispsetup/
 
 ---
 
-## 🚀 Inicio Rápido con Docker Compose
-
-El proyecto incluye un entorno Docker optimizado que arranca todas las dependencias requeridas (Base de datos, Caché, API y Worker).
-
-#### Arquitectura de Contenedores y Flujo de Trabajo
-
-Para entender cómo interactúan los componentes dentro y fuera de Docker en este proyecto, consulta los siguientes diagramas:
-
-- **Composición del Stack (docker-compose):**
-  ![Composición de Docker](architecture/isp_arch_docker.svg)
-
-- **Flujo de Trabajo (Cliente - Host - Registro):**
-  ![Flujo de Trabajo Docker](architecture/isp_arch_docker_components.svg)
-
-1. **Configurar el entorno:**
-   Copia el archivo `.env.example` de la raíz a `.env` y define las variables de entorno principales (como las llaves de encriptación y base de datos):
-
-   ```bash
-   cp .env.example .env
-   ```
-
-2. **Levantar la infraestructura completa:**
-   ```bash
-   docker compose up --build
-   ```
-
-Este comando iniciará:
-
-- **API Backend** en [http://localhost:8000](http://localhost:8000)
-- **Frontend Web** en [http://localhost:5173](http://localhost:5173)
-- **Adminer (Gestor DB)** en [http://localhost:8080](http://localhost:8080)
-- **Redis y PostgreSQL** como bases de datos
-- **Celery Worker & Beat** ejecutando tareas en segundo plano
-
----
-
-## 💻 Desarrollo Local (Sin Docker)
-
-Si prefieres ejecutar el código directamente en tu host local para un ciclo de desarrollo más ágil:
-
-### Configuración del Backend
-
-1. **Crear e iniciar el entorno virtual:**
-
-   ```bash
-   cd backend
-   python3 -m venv .venv
-   source .venv/bin/activate
-   ```
-
-2. **Instalar dependencias:**
-
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-3. **Ejecutar el servidor Uvicorn en desarrollo:**
-   ```bash
-   uvicorn app.main:lifespan_app --reload --port 8000
-   ```
-   _(Nota: Asegúrate de tener instancias de PostgreSQL y Redis corriendo localmente y configuradas en el archivo `.env` del backend)._
-
-### Configuración del Frontend
-
-1. **Navegar e instalar paquetes de Node:**
-
-   ```bash
-   cd frontend
-   npm install
-   ```
-
-2. **Ejecutar en modo dev:**
-   ```bash
-   npm run dev
-   ```
-
----
-
-## 🧪 Pruebas Unitarias y de Integración
-
-El backend cuenta con una completa suite de pruebas unitarias que validan la autenticación, flujos de sesión, endpoints de configuración e integración con ZeroTier (utilizando mocks de su API).
-
-Para correr las pruebas localmente usando una base de datos en memoria SQLite y mockeando Redis:
-
-1. Instala las dependencias de testing:
-
-   ```bash
-   cd backend
-   pip install -r requirements-test.txt
-   ```
-
-2. Corre la suite de pruebas mediante Pytest:
-   ```bash
-   DATABASE_URL="sqlite:///:memory:" REDIS_URL="redis://localhost:6379/0" SECRET_KEY="testkey123456789testkey123456789xx" FERNET_KEY="wlphuDlhKvtsvUg8lnnjWzNKJSP1dDzCZuYMFdhLcJg=" ENVIRONMENT=development python3 -m pytest tests/
-   ```
-
----
-
 ## 🩺 Solución de problemas
 
 ### La API no arranca y el login no responde
@@ -251,10 +199,3 @@ migraciones retengan bloqueos entre sentencias; si aun así ocurre, termina la s
 `select pg_terminate_backend(<pid>);` y reinicia `api`.
 
 ---
-
-## 🔒 Seguridad y Configuración Clave
-
-- **Cifrado Fernet:** Las contraseñas de las APIs de Routers y los API Tokens de la integración de ZeroTier se almacenan cifrados en la base de datos PostgreSQL utilizando una clave AES Fernet única declarada en la variable `FERNET_KEY`. Nunca compartas ni pierdas esta variable en entornos de producción.
-- **Primer arranque:** si el sistema no tiene usuarios, la interfaz redirige a `/setup`, donde se crea el administrador inicial (nombre, email, contraseña y nombre del ISP). El endpoint `POST /api/auth/first-run` se cierra con 409 en cuanto existe cualquier usuario.
-- **Seed opcional:** si defines `ADMIN_SEED_EMAIL` y `ADMIN_SEED_PASSWORD` en `.env`, el rol `migrate` crea ese administrador (sin sobrescribir contraseñas existentes) y se omite el sign-up.
-- **Endpoints de Auto-Configuración:** El sistema expone el endpoint `POST /api/auth/setup` para inicializar el administrador principal en instalaciones nuevas donde no exista ningún usuario en base de datos.

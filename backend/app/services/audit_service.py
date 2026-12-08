@@ -52,6 +52,10 @@ class AuditAction:
     ACTIVATE_CLIENT = "ACTIVATE_CLIENT"
     SYNC_CLIENT = "SYNC_CLIENT"
     IMPORT_CLIENT_FILE = "IMPORT_CLIENT_FILE"
+    EXPORT_CLIENTS = "EXPORT_CLIENTS"
+    BULK_CHANGE_PLAN = "BULK_CHANGE_PLAN"
+    BULK_MIGRATE_ROUTER = "BULK_MIGRATE_ROUTER"
+    IMPORT_FULL_CLIENTS = "IMPORT_FULL_CLIENTS"
     CREATE_TICKET = "CREATE_TICKET"
 
     # Planes y colas
@@ -145,6 +149,10 @@ ACTION_DEFAULTS: dict[str, tuple[str, str, str]] = {
     AuditAction.ACTIVATE_CLIENT: ("Client", "Cliente", "Activación de cliente"),
     AuditAction.SYNC_CLIENT: ("Client", "Cliente", "Cliente sincronizado con su router"),
     AuditAction.IMPORT_CLIENT_FILE: ("ClientImport", "Importación de clientes", "Archivo de clientes importado"),
+    AuditAction.EXPORT_CLIENTS: ("ClientExport", "Exportación de clientes", "Clientes exportados"),
+    AuditAction.IMPORT_FULL_CLIENTS: ("ClientBulk", "Importación completa de clientes", "Importación completa de clientes"),
+    AuditAction.BULK_MIGRATE_ROUTER: ("ClientBulk", "Migración de router masiva", "Migración masiva de clientes entre routers"),
+    AuditAction.BULK_CHANGE_PLAN: ("ClientBulk", "Cambio de plan masivo", "Cambio de plan masivo"),
     AuditAction.CREATE_TICKET: ("Ticket", "Ticket", "Ticket creado"),
     AuditAction.ASSIGN_PLAN: ("Client", "Cliente", "Plan asignado"),
     AuditAction.TOGGLE_QUEUE: ("Client", "Cliente", "Estado de cola modificado"),
