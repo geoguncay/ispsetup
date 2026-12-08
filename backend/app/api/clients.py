@@ -1,11 +1,13 @@
 """
 Endpoints CRUD de Clientes, historial de planes y asignación de planes.
 """
+import ipaddress
+import re
 import uuid
 import logging
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, File, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.core.deps import AdminOrTechnician, CurrentUser, DBSession
@@ -1820,6 +1822,54 @@ def get_client_traffic(client_id: uuid.UUID, db: DBSession, _: AdminOrTechnician
 from app.schemas.client_import import ImportValidationResponse, BulkImportPayload
 
 
+MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024
+MAX_IMPORT_ROWS = 5000
+
+
+def _xlsx_cell_to_str(value) -> str:
+    """Convierte una celda de Excel a texto sin perder cédulas/teléfonos numéricos."""
+    from datetime import date
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    if isinstance(value, datetime):
+        return value.date().isoformat() if value.time().replace(microsecond=0).isoformat() == "00:00:00" else value.isoformat(sep=" ")
+    if isinstance(value, date):
+        return value.isoformat()
+    return str(value).strip()
+
+
+@router.post("/import/parse")
+async def parse_import_file(_: AdminOrTechnician, file: UploadFile = File(...)) -> dict:
+    """Lee la primera hoja de un .xlsx y devuelve encabezados y filas como texto."""
+    import io
+    from openpyxl import load_workbook
+
+    if not (file.filename or "").lower().endswith(".xlsx"):
+        raise HTTPException(status_code=400, detail="Solo se admiten archivos .xlsx (o CSV).")
+    content = await file.read(MAX_IMPORT_FILE_BYTES + 1)
+    if len(content) > MAX_IMPORT_FILE_BYTES:
+        raise HTTPException(status_code=413, detail="El archivo supera el máximo de 5 MB.")
+    try:
+        wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+        ws = wb.worksheets[0]
+        rows = [[_xlsx_cell_to_str(c) for c in r] for r in ws.iter_rows(values_only=True)]
+        wb.close()
+    except Exception:
+        raise HTTPException(status_code=400, detail="No se pudo leer el archivo Excel. Verifica que no esté dañado ni protegido con contraseña.")
+    rows = [r for r in rows if any(v != "" for v in r)]
+    if not rows:
+        raise HTTPException(status_code=400, detail="El archivo está vacío.")
+    if len(rows) - 1 > MAX_IMPORT_ROWS:
+        raise HTTPException(status_code=413, detail=f"El archivo supera el máximo de {MAX_IMPORT_ROWS} clientes por importación.")
+    width = max(len(r) for r in rows)
+    rows = [r + [""] * (width - len(r)) for r in rows]
+    return {"headers": rows[0], "rows": rows[1:]}
+
+
 @router.post("/import/validate", response_model=ImportValidationResponse)
 def validate_import_data(
     payload: list[dict],
@@ -1889,10 +1939,32 @@ def validate_import_data(
             errors.append("Nombres son requeridos.")
         if not cedula:
             errors.append("La cédula es requerida.")
-        if not phone:
-            errors.append("El teléfono es requerido.")
         if not address:
             errors.append("La dirección es requerida.")
+
+        row["tipo"] = access_method
+        row["medio"] = medium
+
+        if len(phone) > 40:
+            errors.append("El teléfono no puede superar 40 caracteres.")
+        if address and len(address) < 5:
+            errors.append("La dirección debe tener al menos 5 caracteres.")
+        if len(address) > 255:
+            errors.append("La dirección no puede superar 255 caracteres.")
+        if len(last_name) > 60 or len(first_name) > 60:
+            errors.append("Apellidos y nombres no pueden superar 60 caracteres cada uno.")
+        _email = (row.get("email") or "").strip()
+        if _email and ("@" not in _email or len(_email) > 100):
+            errors.append("El correo electrónico no es válido.")
+        _day = str(row.get("dia_inicio_periodo") or "").strip()
+        if _day and not (_day.isdigit() and 1 <= int(_day) <= 31):
+            errors.append("El día de inicio de período debe ser un número entre 1 y 31.")
+        _bs = str(row.get("inicio_facturacion") or "").strip()
+        if _bs:
+            try:
+                datetime.fromisoformat(_bs)
+            except ValueError:
+                errors.append("La fecha de inicio de facturación debe tener formato AAAA-MM-DD.")
 
         if access_method not in ("static", "pppoe"):
             errors.append("El método de aprovisionamiento debe ser 'static' o 'pppoe'.")
@@ -1951,6 +2023,10 @@ def validate_import_data(
             if not ip:
                 errors.append("La dirección IP es requerida para conexiones con IP Estática.")
             else:
+                try:
+                    ipaddress.ip_address(ip)
+                except ValueError:
+                    errors.append(f"La IP '{ip}' no tiene un formato válido.")
                 router_key = str(router.id)
                 if router_key not in seen_ips:
                     seen_ips[router_key] = set()
@@ -1966,8 +2042,8 @@ def validate_import_data(
                     if exists_ip:
                         errors.append(f"La dirección IP '{ip}' ya está asignada a otro cliente en este router.")
 
-            if mac and len(mac) != 17:
-                errors.append("La dirección MAC debe tener formato válido de 17 caracteres (ej: XX:XX:XX:XX:XX:XX).")
+            if mac and not re.fullmatch(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", mac):
+                errors.append("La dirección MAC debe tener formato XX:XX:XX:XX:XX:XX.")
 
         elif router and access_method == "pppoe":
             ppp_username = row.get("ppp_username", "").strip() if row.get("ppp_username") else ""
@@ -2048,8 +2124,20 @@ def commit_import_clients(
     successes = []
     failures = []
     
-    for idx, client_data in enumerate(payload.clients):
+    from pydantic import ValidationError
+
+    for idx, raw_row in enumerate(payload.clients):
+        _raw_name = (raw_row.get("full_name") or f"{raw_row.get('last_name') or ''} {raw_row.get('first_name') or ''}".strip() or f"Fila {idx + 1}")
+        _raw_cedula = raw_row.get("cedula")
         try:
+            try:
+                client_data = ClientCreate.model_validate(raw_row)
+            except ValidationError as ve:
+                _msgs = "; ".join(
+                    f"{'.'.join(str(x) for x in err['loc'])}: {err['msg'].removeprefix('Value error, ')}"
+                    for err in ve.errors()
+                )
+                raise Exception(f"Datos inválidos: {_msgs}")
             with db.begin_nested():
                 r = db.get(Router, client_data.router_id)
                 if not r or not r.active:
@@ -2248,15 +2336,15 @@ def commit_import_clients(
                 db.commit()
 
             successes.append({
-                "name": client_data.full_name,
+                "name": client.full_name,
                 "cedula": client_data.cedula,
                 "sync_pending": _sync_pending,
             })
         except Exception as e:
             db.rollback()
             failures.append({
-                "name": client_data.full_name,
-                "cedula": client_data.cedula,
+                "name": _raw_name,
+                "cedula": _raw_cedula,
                 "error": str(e)
             })
             

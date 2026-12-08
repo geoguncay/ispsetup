@@ -20,4 +20,6 @@ class ImportValidationResponse(BaseModel):
     detected_plans: list[str] = Field(default_factory=list)
 
 class BulkImportPayload(BaseModel):
-    clients: list[ClientCreate]
+    # Filas crudas: cada una se valida contra ClientCreate dentro del commit,
+    # para que una fila mala se reporte como fallo y no rechace todo el lote (422).
+    clients: list[dict]
