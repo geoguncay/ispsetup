@@ -165,3 +165,19 @@ def test_huecos_de_cobertura_desde_agregados(db):
                                ticks_ok=0, ticks_with_data=60))
     db.commit()
     assert tr.router_coverage_gaps(db, uuid.UUID(int=5), start - timedelta(hours=1), start - timedelta(minutes=55)) == []
+
+
+def test_criterios_de_decision_del_reporte():
+    from scripts.traffic_storage_report import decide
+
+    sin_datos = decide(0, 0, 0, None, 45)
+    assert len(sin_datos) == 1 and "no se puede decidir" in sin_datos[0]
+
+    pequeno = decide(client_rows_24h=1_000_000, client_rows_1h=40_000, zero_rows_1h=4_000, bytes_per_row=300, raw_days=45)
+    assert "no conviene" in pequeno[0]
+    assert pequeno[1].endswith("no.") or "no." in pequeno[1]
+    assert pequeno[2].endswith("-> no.")
+
+    grande = decide(client_rows_24h=500_000_000, client_rows_1h=21_000_000, zero_rows_1h=9_000_000,
+                    bytes_per_row=300, raw_days=45)
+    assert "SÍ conviene" in grande[0] and "SÍ" in grande[1] and "SÍ, evaluar TimescaleDB" in grande[2]

@@ -251,9 +251,9 @@ def test_consumption_report_top_consumers_and_peak_hours():
 
     base = datetime(2026, 3, 1, 10, 0, tzinfo=timezone.utc)
     peak = datetime(2026, 3, 1, 20, 0, tzinfo=timezone.utc)
-    db.add(TrafficSample(id=uuid.uuid4(), router_id=router.id, client_id=c1.id, rx_delta_bytes=1000, tx_delta_bytes=1000, timestamp=base))
-    db.add(TrafficSample(id=uuid.uuid4(), router_id=router.id, client_id=c1.id, rx_delta_bytes=5000, tx_delta_bytes=5000, timestamp=peak))
-    db.add(TrafficSample(id=uuid.uuid4(), router_id=router.id, client_id=c2.id, rx_delta_bytes=100, tx_delta_bytes=100, timestamp=base))
+    db.add(TrafficSample(router_id=router.id, client_id=c1.id, rx_delta_bytes=1000, tx_delta_bytes=1000, timestamp=base))
+    db.add(TrafficSample(router_id=router.id, client_id=c1.id, rx_delta_bytes=5000, tx_delta_bytes=5000, timestamp=peak))
+    db.add(TrafficSample(router_id=router.id, client_id=c2.id, rx_delta_bytes=100, tx_delta_bytes=100, timestamp=base))
     db.commit()
 
     report = get_consumption_report(
@@ -288,7 +288,7 @@ def test_consumption_report_desde_rollups_coincide_con_el_crudo(monkeypatch):
     # Muestras en bordes de hora y de bucket, y otra pasada la marca de agua.
     for client, minute, rx in ((c1, 0, 1000), (c1, 7, 300), (c1, 59, 40), (c2, 5, 100),
                                (c1, 600, 5000), (c2, 1200, 70)):
-        db.add(TrafficSample(id=uuid.uuid4(), router_id=router.id, client_id=client.id, rx_delta_bytes=rx,
+        db.add(TrafficSample(router_id=router.id, client_id=client.id, rx_delta_bytes=rx,
                              tx_delta_bytes=rx, timestamp=datetime(2026, 3, 1, 0, 0, tzinfo=timezone.utc)
                              + timedelta(minutes=minute)))
     db.commit()

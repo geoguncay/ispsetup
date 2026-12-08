@@ -4,7 +4,7 @@ Modelo SQLAlchemy: TrafficSample
 import uuid
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, PrimaryKeyConstraint, String, Uuid
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -13,9 +13,6 @@ from app.core.database import Base
 class TrafficSample(Base):
     __tablename__ = "traffic_samples"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        Uuid(native_uuid=False), default=uuid.uuid4, nullable=False
-    )
     router_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(native_uuid=False), ForeignKey("routers.id", ondelete="CASCADE"), nullable=False
     )
@@ -37,10 +34,13 @@ class TrafficSample(Base):
         DateTime(timezone=True), nullable=False
     )
 
-    # El particionamiento en PostgreSQL por rango requiere que la columna de partición (timestamp)
-    # forme parte de la clave primaria.
+    # Sin clave primaria en la base (migración 0006_traffic_samples_no_pk): el UUID aleatorio
+    # de la PK anterior era el índice más caro de mantener (inserciones en posiciones al azar) y
+    # ninguna consulta lo usa. Las filas se identifican por (router, cliente/interfaz, instante).
+    # El mapper necesita alguna clave lógica; no existe como restricción.
+    __mapper_args__ = {"primary_key": [router_id, client_id, interface_name, timestamp]}
+
     __table_args__ = (
-        PrimaryKeyConstraint("id", "timestamp"),
         # Consultas por cliente/router + rango de tiempo (migración 0002_traffic_indexes).
         Index("ix_traffic_samples_client_ts", "client_id", "timestamp"),
         Index("ix_traffic_samples_router_ts", "router_id", "timestamp"),
@@ -56,4 +56,4 @@ class TrafficSample(Base):
 
     def __repr__(self) -> str:
         client_part = f"client={self.client_id}" if self.client_id else f"iface={self.interface_name}"
-        return f"<TrafficSample id={self.id} {client_part} rx_rate={self.rx_rate} tx_rate={self.tx_rate} ts={self.timestamp}>"
+        return f"<TrafficSample {client_part} rx_rate={self.rx_rate} tx_rate={self.tx_rate} ts={self.timestamp}>"

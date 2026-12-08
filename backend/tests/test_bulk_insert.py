@@ -14,7 +14,7 @@ def _session():
     return sessionmaker(bind=engine)()
 
 
-def test_bulk_insert_aplica_default_de_id_y_filas_mixtas():
+def test_bulk_insert_filas_mixtas_sin_id():
     import uuid
     db = _session()
     now = datetime.now(timezone.utc)
@@ -28,7 +28,7 @@ def test_bulk_insert_aplica_default_de_id_y_filas_mixtas():
     assert bulk_insert(db, TrafficSample, rows) == 2
     db.commit()
     assert db.scalar(select(func.count()).select_from(TrafficSample)) == 2
-    assert db.scalar(select(func.count(TrafficSample.id.distinct()))) == 2
+    assert db.scalar(select(func.count(TrafficSample.router_id.distinct()))) == 2
 
 
 def test_bulk_insert_vacio_no_hace_nada():

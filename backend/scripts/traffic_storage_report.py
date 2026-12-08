@@ -32,6 +32,37 @@ ORDER BY c.relname
 """
 
 
+# Criterios de decisión de las Fases 2 y 4 (valores de partida; ajustar con la experiencia real).
+ZERO_DELTA_THRESHOLD = 0.30          # Fase 2: no guardar filas con delta 0 si superan esta fracción
+INGEST_ROWS_PER_SECOND_LIMIT = 5000  # Fase 4: ingesta sostenida desde la que replantear (Postgres con lotes aguanta bastante más)
+RAW_WINDOW_BYTES_LIMIT = 300 * 1024 ** 3   # Fase 4: crudo retenido (filas/día x bytes/fila x días) desde el que mirar compresión
+DEFAULT_RAW_DAYS = 45                # retención del crudo supuesta si TRAFFIC_RAW_RETENTION_DAYS = 0
+
+
+def decide(client_rows_24h: int, client_rows_1h: int, zero_rows_1h: int, bytes_per_row: float | None,
+           raw_days: int) -> list[str]:
+    """Conclusiones sobre las Fases 2 y 4 a partir de lo medido. Función pura."""
+    out: list[str] = []
+    if client_rows_1h <= 0 or client_rows_24h <= 0:
+        return ["Sin filas de clientes en la última hora: no se puede decidir nada. Ejecutar en una base con clientes."]
+    zero_fraction = zero_rows_1h / client_rows_1h
+    verdict = "SÍ conviene" if zero_fraction > ZERO_DELTA_THRESHOLD else "no conviene"
+    out.append(f"Fase 2, no guardar filas con delta 0: {zero_fraction:.0%} de las filas de clientes (umbral "
+               f"{ZERO_DELTA_THRESHOLD:.0%}) -> {verdict}.")
+    rows_per_second = client_rows_24h / 86400
+    verdict = "SÍ" if rows_per_second > INGEST_ROWS_PER_SECOND_LIMIT else "no"
+    out.append(f"Fase 4, ingesta: {rows_per_second:,.1f} filas/s de clientes (límite {INGEST_ROWS_PER_SECOND_LIMIT:,}) "
+               f"-> replantear la arquitectura de ingesta: {verdict}. Revisar además la duración de poll_traffic en los logs.")
+    if bytes_per_row is None:
+        out.append("Fase 4, tamaño: no hay una partición con filas suficientes para estimar bytes/fila.")
+    else:
+        window = client_rows_24h * bytes_per_row * raw_days
+        verdict = "SÍ, evaluar TimescaleDB (compresión)" if window > RAW_WINDOW_BYTES_LIMIT else "no"
+        out.append(f"Fase 4, tamaño: ~{human(int(bytes_per_row))} por fila x {client_rows_24h:,} filas/día x {raw_days} d "
+                   f"= {human(int(window))} de crudo retenido (límite {human(RAW_WINDOW_BYTES_LIMIT)}) -> {verdict}.")
+    return out
+
+
 def human(n: int) -> str:
     size = float(n)
     for unit in ("B", "KB", "MB", "GB", "TB"):
@@ -87,12 +118,17 @@ def main() -> int:
         print(f"  rango: {row.first} -> {row.last}")
         zero = conn.execute(text(
             "SELECT count(*) FROM traffic_samples WHERE timestamp >= now() - interval '1 hour' "
-            "AND rx_bytes = 0 AND tx_bytes = 0"
+            "AND client_id IS NOT NULL AND rx_delta_bytes = 0 AND tx_delta_bytes = 0"
         )).scalar()
         total_1h = conn.execute(text(
-            "SELECT count(*) FROM traffic_samples WHERE timestamp >= now() - interval '1 hour'"
+            "SELECT count(*) FROM traffic_samples WHERE timestamp >= now() - interval '1 hour' "
+            "AND client_id IS NOT NULL"
         )).scalar()
-        print(f"  filas con delta 0 (última hora): {zero:,} de {total_1h:,}")
+        client_24h = conn.execute(text(
+            "SELECT count(*) FROM traffic_samples WHERE timestamp >= now() - interval '24 hours' "
+            "AND client_id IS NOT NULL"
+        )).scalar()
+        print(f"  filas de clientes con delta 0 (última hora): {zero:,} de {total_1h:,}")
 
         section("Crecimiento diario (traffic_samples, últimos 7 días)")
         for r in conn.execute(text(
@@ -112,6 +148,15 @@ def main() -> int:
             except Exception as e:  # noqa: BLE001
                 conn.rollback()
                 print(f"  {label}: (error: {e})")
+
+        section("Criterios de decisión (Fases 2 y 4)")
+        sized = conn.execute(text(PARTITIONS_SQL), {"t": "traffic_samples"}).all()
+        sized = [r for r in sized if r.est_rows and r.est_rows >= 10_000]
+        bytes_per_row = (sized[-1].total_bytes / sized[-1].est_rows) if sized else None
+        from app.core.config import settings
+        for line in decide(client_24h, total_1h, zero, bytes_per_row,
+                           settings.TRAFFIC_RAW_RETENTION_DAYS or DEFAULT_RAW_DAYS):
+            print("  " + line)
 
         if args.no_explain:
             return 0
