@@ -14,6 +14,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from app.models.client import Client
+from app.core.validators import normalize_person_name
 from app.schemas.client import ClientCreate
 
 _logger = logging.getLogger(__name__)
@@ -53,6 +54,11 @@ def import_clients(
         _raw_name = (raw_row.get("full_name") or f"{raw_row.get('last_name') or ''} {raw_row.get('first_name') or ''}".strip() or f"Fila {idx + 1}")
         _raw_cedula = raw_row.get("cedula")
         try:
+            # Nombres y apellidos siempre normalizados (el navegador no es la autoridad).
+            raw_row = {
+                **raw_row,
+                **{k: normalize_person_name(raw_row[k]) for k in ("last_name", "first_name") if raw_row.get(k)},
+            }
             try:
                 client_data = ClientCreate.model_validate(raw_row)
             except ValidationError as ve:

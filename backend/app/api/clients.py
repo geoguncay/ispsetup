@@ -1884,7 +1884,7 @@ def validate_import_data(
     """
     import uuid
     from app.schemas.client_import import ImportValidationResponse, CSVRowValidation
-    from app.core.validators import validate_ecuadorian_cedula
+    from app.core.validators import normalize_person_name, validate_ecuadorian_cedula
     from app.models.router import Router
     from app.models.plan import Plan
     from app.models.static_ip import StaticIP
@@ -1925,6 +1925,8 @@ def validate_import_data(
         if not last_name and not first_name and row.get("nombre"):
             last_name, first_name = split_name_helper(row.get("nombre"))
 
+        last_name = normalize_person_name(last_name)
+        first_name = normalize_person_name(first_name)
         name = f"{last_name} {first_name}".strip()
         row["nombre"] = name
         row["apellidos"] = last_name
@@ -2105,7 +2107,10 @@ MAX_IMPORT_JOB_ROWS = 5000
 def _import_job_dict(job) -> dict:
     return {
         "id": str(job.id),
+        "kind": job.kind,
         "status": job.status,
+        "created_at": job.created_at.isoformat() if job.created_at else None,
+        "finished_at": job.finished_at.isoformat() if job.finished_at else None,
         "total": job.total,
         "processed": job.processed,
         "imported_count": job.imported_count,
@@ -2139,6 +2144,18 @@ def create_import_job(payload: BulkImportPayload, db: DBSession, current_user: A
         db.commit()
         raise HTTPException(status_code=503, detail=job.error)
     return _import_job_dict(job)
+
+
+@router.get("/import/jobs")
+def list_import_jobs(db: DBSession, current_user: AdminOrTechnician, limit: int = 10) -> list[dict]:
+    """Operaciones masivas recientes (las propias; el administrador ve todas), sin el detalle de fallos."""
+    from app.models.client_import_job import ClientImportJob
+
+    q = db.query(ClientImportJob)
+    if current_user.role != "admin":
+        q = q.filter(ClientImportJob.user_id == current_user.id)
+    jobs = q.order_by(ClientImportJob.created_at.desc()).limit(max(1, min(limit, 50))).all()
+    return [{**_import_job_dict(j), "failures": []} for j in jobs]
 
 
 @router.get("/import/jobs/{job_id}")

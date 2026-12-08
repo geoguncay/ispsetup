@@ -18,6 +18,10 @@ class ClientImportJob(Base):
     user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         Uuid(native_uuid=False), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    # Tipo de operación masiva: import_quick (hoy); import_full, change_plan, migrate_router en fases siguientes.
+    kind: Mapped[str] = mapped_column(String(30), nullable=False, default="import_quick", server_default="import_quick", index=True)
+    # Parámetros propios de la operación (p. ej. plan destino, router destino).
+    params: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict, server_default="{}")
     # pending | running | done | failed
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending", index=True)
     total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

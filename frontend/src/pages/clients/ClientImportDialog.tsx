@@ -14,11 +14,15 @@ import {
 } from 'lucide-react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
+import { downloadCsv } from './csvDownload'
 
 interface ClientImportDialogProps {
   isOpen: boolean
   onClose: () => void
   onSuccess?: () => void
+  /** Dentro de «Gestión masiva»: sin overlay propio y con enlace para volver a las acciones. */
+  embedded?: boolean
+  onBack?: () => void
 }
 
 interface RouterOption {
@@ -126,6 +130,10 @@ const normalizeAccess = (v: unknown, fallback: string) => {
   if (t === 'pppoe') return 'pppoe'
   return t || fallback
 }
+// Nombres y apellidos: cada palabra con inicial mayúscula (igual que el backend, que es la autoridad).
+const normalizeName = (v: string) =>
+  v.trim().split(/\s+/).join(' ').toLowerCase().replace(/(^|[\s\-'’.])(\p{L})/gu, (_m, p: string, c: string) => p + c.toUpperCase())
+
 // Excel suele borrar el cero inicial de cédulas (9 dígitos) y celulares (9 dígitos que empiezan con 9).
 const normalizeCedula = (v: string) => {
   const d = v.replace(/[\s.-]/g, '')
@@ -151,20 +159,6 @@ function randomCoordNear(lat: number, lng: number, radiusM = 1000) {
   }
 }
 
-function downloadCsv(filename: string, rows: string[][]) {
-  const esc = (v: string) => (/[",\n\r;]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v)
-  const csv = '﻿' + rows.map(r => r.map(esc).join(',')).join('\r\n') + '\r\n'
-  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename
-  link.style.visibility = 'hidden'
-  document.body.appendChild(link)
-  link.click()
-  document.body.removeChild(link)
-  URL.revokeObjectURL(url)
-}
-
 const downloadTemplate = () =>
   downloadCsv('plantilla_clientes.csv', [
     ['apellidos', 'nombres', 'cedula', 'telefono', 'direccion', 'email', 'plan', 'tipo', 'ip', 'usuario_ppp', 'contraseña_ppp'],
@@ -179,7 +173,7 @@ const isDuplicateError = (e: string) => e.includes('ya está registrad') || e.in
 
 // ── Componente ────────────────────────────────────────────────────────────────
 
-export function ClientImportDialog({ isOpen, onClose, onSuccess }: ClientImportDialogProps) {
+export function ClientImportDialog({ isOpen, onClose, onSuccess, embedded = false, onBack }: ClientImportDialogProps) {
   const [step, setStep] = useState<1 | 2 | 3>(1)
   const [fileName, setFileName] = useState('')
   const [uploading, setUploading] = useState(false)
@@ -222,8 +216,13 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess }: ClientImportD
     enabled: isOpen,
   })
 
+  // Al cerrar o desmontar se deja de consultar el avance; la importación sigue en el servidor.
   useEffect(() => {
     openRef.current = isOpen
+    return () => { openRef.current = false }
+  }, [isOpen])
+
+  useEffect(() => {
     if (!isOpen) return
     setProgress(null)
     setStep(1)
@@ -356,6 +355,8 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess }: ClientImportD
       })
       Object.assign(obj, overrides[i] ?? {})
 
+      obj.apellidos = normalizeName(obj.apellidos)
+      obj.nombres = normalizeName(obj.nombres)
       obj.cedula = normalizeCedula(obj.cedula)
       obj.telefono = normalizePhone(obj.telefono)
       obj.mac = normalizeMac(obj.mac)
@@ -533,16 +534,20 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess }: ClientImportD
 
   const importing = importMutation.isPending
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+  const card = (
       <div className="glass-card w-full max-w-5xl shadow-2xl relative flex flex-col max-h-[92vh]">
         {/* Header */}
         <div className="flex items-center justify-between p-5 border-b border-border">
           <h3 className="text-lg font-bold text-foreground flex items-center gap-2">
+            {embedded && onBack && (
+              <button onClick={onBack} className="text-xs font-semibold text-brand-400 hover:underline cursor-pointer mr-1">
+                ← Gestión masiva
+              </button>
+            )}
             <FileSpreadsheet className="w-5 h-5 text-brand-400" />
-            Importar clientes
+            {embedded ? 'Importación rápida' : 'Importar clientes'}
           </h3>
-          <button onClick={onClose} disabled={importing} className="p-1 text-muted-foreground hover:text-foreground hover:bg-secondary/50 rounded-lg transition-all cursor-pointer disabled:opacity-40">
+          <button onClick={onClose} className="p-1 text-muted-foreground hover:text-foreground hover:bg-secondary/50 rounded-lg transition-all cursor-pointer">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -925,7 +930,7 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess }: ClientImportD
               {importing && progress && (
                 <div className="space-y-1.5">
                   <div className="flex justify-between text-xs text-muted-foreground">
-                    <span>Importando en segundo plano…</span>
+                    <span>Importando en segundo plano… puedes cerrar esta ventana; el avance queda en «Actividad».</span>
                     <span className="font-mono">{progress.processed} / {progress.total}</span>
                   </div>
                   <div className="h-2 rounded-full bg-secondary/50 overflow-hidden">
@@ -938,7 +943,7 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess }: ClientImportD
               )}
 
               <div className="flex items-center justify-between gap-3 pt-4 border-t border-border">
-                <button onClick={onClose} disabled={importing} className="btn-secondary px-4 py-2 disabled:opacity-40">Cancelar</button>
+                <button onClick={onClose} className="btn-secondary px-4 py-2">{importing ? 'Cerrar (sigue en segundo plano)' : 'Cancelar'}</button>
                 <button
                   onClick={handleImport}
                   disabled={importing || validating || importIndexes.length === 0}
@@ -1026,7 +1031,11 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess }: ClientImportD
           )}
         </div>
       </div>
-    </div>,
+  )
+
+  if (embedded) return card
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">{card}</div>,
     document.body,
   )
 }

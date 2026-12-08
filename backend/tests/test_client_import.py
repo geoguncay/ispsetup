@@ -199,3 +199,42 @@ def test_duplicate_update_mode_updates_contact_data_only(client):
     assert (c.phone, c.address, c.email) == ("0991234567", "Nueva direccion 456", "nuevo@example.com")
     assert db.query(Client).count() == 1
     db.close()
+
+
+def test_normalize_person_name():
+    from app.core.validators import normalize_person_name as n
+
+    assert n("  maría   de LA cruz ") == "María De La Cruz"
+    assert n("PÉREZ-gómez") == "Pérez-Gómez"
+    assert n("d'angelo") == "D'Angelo"
+    assert n("ñandú núñez") == "Ñandú Núñez"
+    assert n("") == "" and n(None) == ""
+
+
+def test_import_normalizes_names_in_validate_and_commit(client):
+    h = _token(client)
+    rid = _router_id()
+    row = {"apellidos": "  perez   GARCIA", "nombres": "juan ANDRES", "cedula": VALID_CEDULA,
+           "telefono": "", "direccion": "Av. Amazonas 123", "router": rid, "tipo": "static", "ip": "192.168.10.50"}
+    res = client.post("/api/clients/import/validate", headers=h, json=[row]).json()
+    assert res["rows"][0]["data"]["nombre"] == "Perez Garcia Juan Andres"
+
+    commit = dict(_commit_row(rid), last_name="perez   GARCIA", first_name="juan ANDRES")
+    with patch("app.services.router.address_list.sync_ip_in_address_list"), \
+         patch("app.services.router.queue.sync_client_queue"):
+        out = client.post("/api/clients/import/commit", headers=h, json={"clients": [commit]}).json()
+    assert out["imported_count"] == 1
+    db = TestingSessionLocal()
+    c = db.query(Client).filter(Client.cedula == VALID_CEDULA).one()
+    assert (c.last_name, c.first_name, c.full_name) == ("Perez Garcia", "Juan Andres", "Perez Garcia Juan Andres")
+    db.close()
+
+
+def test_list_import_jobs_returns_kind_without_failures(client):
+    h = _token(client)
+    with patch("app.workers.client_import.run_client_import.apply_async"):
+        created = client.post("/api/clients/import/jobs", headers=h, json={"clients": [_commit_row(_router_id())]}).json()
+    assert created["kind"] == "import_quick"
+    jobs = client.get("/api/clients/import/jobs", headers=h).json()
+    assert [j["id"] for j in jobs] == [created["id"]]
+    assert jobs[0]["failures"] == [] and jobs[0]["kind"] == "import_quick"
