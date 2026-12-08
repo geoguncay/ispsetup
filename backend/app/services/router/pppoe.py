@@ -69,7 +69,13 @@ def sync_pppoe_profile_in_router(router: Router, plan: Plan) -> str:
     Retorna el nombre del perfil creado/actualizado.
     """
     profile_name = plan.name
-    
+
+    if not router.settings_configured:
+        # Los ajustes operativos aún no se aplican: no se escribe en el router hasta entonces.
+        # Al aplicarlos por primera vez se sincronizan los clientes PPPoE existentes.
+        logger.info("Perfil PPPoE '%s' omitido: el router %s no tiene ajustes aplicados", profile_name, router.name)
+        return profile_name
+
     # Calcular el rate-limit (rx-rate/tx-rate: Upload/Download)
     if plan.speed_up_kbps > 0 and plan.speed_down_kbps > 0:
         rate_limit = f"{plan.speed_up_kbps}k/{plan.speed_down_kbps}k"
@@ -163,6 +169,10 @@ def sync_pppoe_secret_in_router(
     Sincroniza un secreto PPPoE en el MikroTik.
     Lo crea si no existe, o actualiza sus propiedades (contraseña, perfil, comentario, estado activo).
     """
+    if not router.settings_configured:
+        logger.info("Secreto PPPoE '%s' omitido: el router %s no tiene ajustes aplicados", username, router.name)
+        return
+
     try:
         with router_pool.connect_to(router) as api:
             name_key = Key('name')

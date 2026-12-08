@@ -943,3 +943,17 @@ def test_first_settings_save_syncs_clients_created_before(
         },
     )
     mock_sync_queue.assert_not_called()
+
+    # Cambiar el modo de velocidad sí vuelve a aplicar los planes de los clientes del router.
+    mock_sync_queue.reset_mock()
+    changed = client.put(
+        f"/api/routers/{router_id}/settings",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "security_mode": "none_api",
+            "traffic_accounting": "traffic_flow",
+            "speed_control_type": "pcq_addresslist",
+        },
+    )
+    assert changed.status_code == 200
+    mock_sync_queue.assert_called_once()

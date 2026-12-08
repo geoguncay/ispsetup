@@ -672,6 +672,11 @@ export function PlansPage() {
             </div>
 
             <div className="p-5 space-y-6">
+              <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-400">
+                Estos valores se aplican a los clientes con IP estática mediante colas simples. Los clientes PPPoE
+                usan solo la velocidad de subida y bajada del plan, a través del perfil PPP. Con PCQ o sin control
+                de velocidad en el router tampoco se aplican.
+              </p>
               {/* Limit At */}
               <div>
                 <label className="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">Limit At</label>

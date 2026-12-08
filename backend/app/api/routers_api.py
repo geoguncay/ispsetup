@@ -358,6 +358,7 @@ def update_router_settings(
 
     settings = payload.model_dump(exclude_none=True)
     first_apply = not router.settings_configured
+    previous_speed_control = router.speed_control_type
     resource_config_supplied = "resource_config" in settings
     old_parent_name = None
     old_resource_config = None
@@ -422,7 +423,8 @@ def update_router_settings(
         and old_resource_config['speed_control']['client_address_list']
         != settings["resource_config"]["speed_control"]["client_address_list"]
     )
-    if first_apply or client_list_changed:
+    speed_control_changed = router.speed_control_type != previous_speed_control
+    if first_apply or client_list_changed or speed_control_changed:
         # Clientes importados/creados antes de configurar el router: ahora sí se crean sus colas.
         from app.services.router.client_backfill import sync_router_clients
         sync_router_clients(db, router)

@@ -137,6 +137,32 @@ def fetch_clients_from_address_list(router: Router, list_name: str = "isp_client
         raise e
 
 
+def _regex_filter(key: str, pattern: str):
+    """Filtro de la API de RouterOS por expresión regular (`?~clave=patrón`)."""
+    yield f'?~{key}={pattern}'
+
+
+def drop_established_connections(api, ip: str) -> int:
+    """Elimina del seguimiento de conexiones las del cliente (origen o destino).
+
+    Una IP en la lista de suspendidos solo afecta a conexiones NUEVAS si hay FastTrack:
+    las ya establecidas siguen pasando hasta que expiran. Es un paso de mejor esfuerzo:
+    un fallo aquí nunca debe impedir la suspensión.
+    """
+    removed = 0
+    try:
+        for key in ('src-address', 'dst-address'):
+            pattern = f'^{ip.replace(".", chr(92) + ".")}:'
+            entries = list(api.path('/ip/firewall/connection').select().where(_regex_filter(key, pattern)))
+            for entry in entries:
+                if entry.get('.id'):
+                    list(api('/ip/firewall/connection/remove', **{'.id': entry['.id']}))
+                    removed += 1
+    except Exception as exc:
+        logger.warning("No se pudieron cerrar las conexiones establecidas de %s: %s", ip, exc)
+    return removed
+
+
 def suspend_ip_in_firewall(router: Router, ip: str, client_name: str) -> None:
     """
     Agrega una dirección IP a la lista de suspendidos configurada del router.
@@ -161,6 +187,7 @@ def suspend_ip_in_firewall(router: Router, ip: str, client_name: str) -> None:
             else:
                 list(api("/ip/firewall/address-list/add", list=suspend_list, address=ip, comment=client_name))
                 logger.info(f"IP {ip} agregada a lista '{suspend_list}' en {router.name}")
+            drop_established_connections(api, ip)
     except Exception as e:
         logger.error(f"Error al suspender IP {ip} en {router.name}: {e}")
         raise e

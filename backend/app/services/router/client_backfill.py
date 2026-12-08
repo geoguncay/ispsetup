@@ -90,6 +90,57 @@ def sync_router_clients(db: Session, router: Router) -> dict:
             pending += 1
             logger.warning("[Backfill] queue → encolado (%s): %s", client.full_name, exc)
 
+    pppoe_total, pppoe_synced = _sync_pppoe_clients(db, router)
+    pending += pppoe_total - pppoe_synced
+
     if pending:
         db.commit()
-    return {"total": len(rows), "synced": synced, "pending": pending}
+    return {"total": len(rows) + pppoe_total, "synced": synced + pppoe_synced, "pending": pending}
+
+
+def _sync_pppoe_clients(db: Session, router: Router) -> tuple[int, int]:
+    """Crea perfil y secret de cada cliente PPPoE activo del router. Falla → se encola."""
+    from app.core.security import decrypt_secret
+    from app.models.pppoe_secret import PPPoESecret
+    from app.services.router.pppoe import sync_pppoe_profile_in_router, sync_pppoe_secret_in_router
+
+    secrets = (
+        db.query(Client, PPPoESecret)
+        .join(PPPoESecret, PPPoESecret.client_id == Client.id)
+        .filter(
+            Client.router_id == router.id,
+            Client.access_method == "pppoe",
+            Client.active == True,  # noqa: E712
+        )
+        .all()
+    )
+    synced = 0
+    for client, secret in secrets:
+        client_plan = (
+            db.query(ClientPlan)
+            .filter(ClientPlan.cliente_id == client.id, ClientPlan.estado == "activo")
+            .first()
+        )
+        plan = client_plan.plan if client_plan else None
+        profile_name = secret.profile.name if secret.profile else (plan.name if plan else "default")
+        try:
+            if plan:
+                sync_pppoe_profile_in_router(router, plan)
+            sync_pppoe_secret_in_router(
+                router=router,
+                username=secret.ppp_username,
+                password=decrypt_secret(secret.ppp_password),
+                profile_name=profile_name,
+                client_name=client.full_name,
+                disabled=False,
+            )
+            synced += 1
+        except Exception as exc:
+            enqueue_sync(db, router.id, client.id, "add_pppoe_secret", {
+                "pppoe_secret_id": str(secret.id),
+                "profile_name": profile_name,
+                "client_name": client.full_name,
+                "disabled": False,
+            })
+            logger.warning("[Backfill] secret PPPoE → encolado (%s): %s", client.full_name, exc)
+    return len(secrets), synced
