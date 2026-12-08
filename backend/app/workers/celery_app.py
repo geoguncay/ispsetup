@@ -22,6 +22,7 @@ celery_app = Celery(
         "app.workers.lb_traffic",
         "app.workers.billing",
         "app.workers.backup",
+        "app.workers.client_import",
     ],
 )
 

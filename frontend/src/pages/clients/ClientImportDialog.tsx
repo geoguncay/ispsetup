@@ -198,6 +198,8 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess }: ClientImportD
   const [importResult, setImportResult] = useState<any>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
+  const [progress, setProgress] = useState<{ processed: number; total: number } | null>(null)
+  const openRef = useRef(isOpen)
   const validationSeq = useRef(0)
   const autoFilteredRef = useRef(false)
 
@@ -214,7 +216,9 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess }: ClientImportD
   })
 
   useEffect(() => {
+    openRef.current = isOpen
     if (!isOpen) return
+    setProgress(null)
     setStep(1)
     setFileName('')
     setUploading(false)
@@ -433,8 +437,24 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess }: ClientImportD
           ...coords,
         }
       })
-      const { data } = await api.post('/clients/import/commit', { clients }, { timeout: 180_000 })
-      return data
+      // La importación corre en segundo plano en el servidor: se encola y se consulta el avance.
+      const { data: job } = await api.post('/clients/import/jobs', { clients })
+      setProgress({ processed: 0, total: job.total })
+      let networkFailures = 0
+      for (;;) {
+        await new Promise(resolve => setTimeout(resolve, 1500))
+        if (!openRef.current) throw new Error('closed')
+        try {
+          const { data } = await api.get(`/clients/import/jobs/${job.id}`)
+          networkFailures = 0
+          setProgress({ processed: data.processed, total: data.total })
+          if (data.status === 'done') return data
+          if (data.status === 'failed') throw new Error(data.error || 'La importación falló en el servidor.')
+        } catch (err: any) {
+          if (err?.response || err?.message?.startsWith('La importación falló')) throw err
+          if (++networkFailures >= 5) throw new Error('Se perdió la conexión con el servidor. La importación continúa en segundo plano; recarga la lista de clientes para verificar.')
+        }
+      }
     },
     onSuccess: (data) => {
       setImportResult(data)
@@ -442,11 +462,8 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess }: ClientImportD
       onSuccess?.()
     },
     onError: (err: any) => {
-      if (err.code === 'ECONNABORTED') {
-        setErrorMsg('La importación está tardando más de lo esperado. Cierra el asistente y recarga la lista de clientes para verificar qué se importó.')
-      } else {
-        setErrorMsg(err.response?.data?.detail ?? 'Ocurrió un error al procesar la importación.')
-      }
+      if (err?.message === 'closed') return
+      setErrorMsg(err.response?.data?.detail ?? err.message ?? 'Ocurrió un error al procesar la importación.')
     },
   })
 
@@ -802,6 +819,21 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess }: ClientImportD
                     </p>
                   )}
                 </>
+              )}
+
+              {importing && progress && (
+                <div className="space-y-1.5">
+                  <div className="flex justify-between text-xs text-muted-foreground">
+                    <span>Importando en segundo plano…</span>
+                    <span className="font-mono">{progress.processed} / {progress.total}</span>
+                  </div>
+                  <div className="h-2 rounded-full bg-secondary/50 overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-500 transition-all duration-500"
+                      style={{ width: `${progress.total ? Math.round((progress.processed / progress.total) * 100) : 0}%` }}
+                    />
+                  </div>
+                </div>
               )}
 
               <div className="flex items-center justify-between gap-3 pt-4 border-t border-border">

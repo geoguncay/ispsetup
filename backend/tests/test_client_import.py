@@ -120,3 +120,53 @@ def test_phone_is_optional(client):
          patch("app.services.router.queue.sync_client_queue"):
         out = client.post("/api/clients/import/commit", headers=h, json={"clients": [commit]}).json()
     assert out["imported_count"] == 1
+
+
+def _commit_row(rid, cedula=VALID_CEDULA, ip="192.168.10.50"):
+    return {"last_name": "Perez", "first_name": "Juan", "cedula": cedula, "phone": None,
+            "address": "Av. Amazonas 123", "router_id": rid, "access_method": "static", "ip": ip}
+
+
+def test_import_job_runs_in_background_and_clears_payload(client):
+    from app.models.client_import_job import ClientImportJob
+    from app.workers.client_import import process_import_job
+
+    h = _token(client)
+    rid = _router_id()
+    with patch("app.workers.client_import.run_client_import.apply_async") as enqueue:
+        res = client.post("/api/clients/import/jobs", headers=h,
+                          json={"clients": [_commit_row(rid), _commit_row(rid, cedula="1234567890", ip="192.168.10.51")]})
+    assert res.status_code == 202
+    body = res.json()
+    assert body["status"] == "pending" and body["total"] == 2
+    enqueue.assert_called_once()
+
+    db = TestingSessionLocal()
+    try:
+        with patch("app.services.router.address_list.sync_ip_in_address_list"), \
+             patch("app.services.router.queue.sync_client_queue"):
+            import uuid as _uuid
+            process_import_job(db, _uuid.UUID(body["id"]))
+        job = db.get(ClientImportJob, _uuid.UUID(body["id"]))
+        assert job.status == "done" and job.processed == 2
+        assert job.imported_count == 1 and job.failed_count == 1
+        assert job.payload == []  # no deja contraseñas guardadas
+    finally:
+        db.close()
+
+    res = client.get(f"/api/clients/import/jobs/{body['id']}", headers=h)
+    assert res.status_code == 200
+    assert res.json()["status"] == "done" and len(res.json()["failures"]) == 1
+
+
+def test_import_job_enqueue_failure_marks_failed(client):
+    h = _token(client)
+    with patch("app.workers.client_import.run_client_import.apply_async", side_effect=RuntimeError("redis")):
+        res = client.post("/api/clients/import/jobs", headers=h, json={"clients": [_commit_row(_router_id())]})
+    assert res.status_code == 503
+
+
+def test_import_job_not_visible_to_other_technician(client):
+    import uuid as _uuid
+    res = client.get(f"/api/clients/import/jobs/{_uuid.uuid4()}", headers=_token(client))
+    assert res.status_code == 404
