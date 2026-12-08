@@ -60,6 +60,14 @@ interface OperationProfile {
   suspend_firewall_rule: boolean
 }
 
+interface RouterResources {
+  address_lists: string[]
+  queue_types: { name: string; kind: string | null }[]
+  simple_queues: string[]
+}
+
+type ResourceKind = 'address_list' | 'simple_queue' | 'queue_type' | 'pcq_type'
+
 interface Compatibility {
   profile: string | null
   valid: boolean
@@ -76,8 +84,8 @@ const DEFAULT_RESOURCES: RouterSettingsForm['resource_config'] = {
     simple_queue_upload_type: 'default-small',
     simple_queue_download_type: 'default-small',
     client_address_list: 'Clientes',
-    client_queue_name_template: '{plan_name} | {client_name}',
-    dhcp_comment_template: '{plan_name} | {client_name}',
+    client_queue_name_template: '{client_name} | {plan_name}',
+    dhcp_comment_template: '| {client_name} | {plan_name} ',
     pcq_upload_type: 'pcq_upload',
     pcq_download_type: 'pcq_download',
     upload_packet_mark: 'pcq_upload',
@@ -174,6 +182,14 @@ export function RouterServicesDialog({ open, onClose, router, onSuccess }: Route
   const trafficAccounting = watch('traffic_accounting')
   const speedControlMode = watch('speed_control_type')
   const securityModeValue = watch('security_mode')
+  // Recursos que ya existen en el router, para elegirlos o escribir un nombre nuevo (se crea al guardar).
+  const { data: routerResources, isError: resourcesUnavailable } = useQuery({
+    queryKey: ['router-resources', router.id],
+    queryFn: async () => (await api.get<RouterResources>(`/routers/${router.id}/resources`)).data,
+    enabled: open,
+    staleTime: 30_000,
+    retry: false,
+  })
   const { data: compatibility } = useQuery({
     queryKey: ['router-settings-compatibility', securityModeValue, trafficAccounting, speedControlMode],
     queryFn: async () => (await api.get<Compatibility>('/routers/settings-compatibility', {
@@ -206,6 +222,48 @@ export function RouterServicesDialog({ open, onClose, router, onSuccess }: Route
   const errorDetail = (saveMutation.error as { response?: { data?: { detail?: string } } } | null)
     ?.response?.data?.detail
   const fieldError = (message?: string) => message && <p className="mt-1 text-xs text-destructive">{message}</p>
+  const optionsFor = (kind: ResourceKind): string[] => {
+    if (!routerResources) return []
+    if (kind === 'address_list') return routerResources.address_lists
+    if (kind === 'simple_queue') return routerResources.simple_queues
+    if (kind === 'pcq_type') return routerResources.queue_types.filter((t) => t.kind === 'pcq').map((t) => t.name)
+    return routerResources.queue_types.map((t) => t.name)
+  }
+  // Estado del nombre escrito: existe en el router (se usa tal cual) o es nuevo (se crea al guardar).
+  const resourceStatus = (kind: ResourceKind, value: string | undefined) => {
+    const name = value?.trim()
+    if (!name || !routerResources) return null
+    if (optionsFor(kind).includes(name)) return { text: 'Existe en el router: se usará tal cual', tone: 'ok' as const }
+    if (kind === 'pcq_type' && routerResources.queue_types.some((t) => t.name === name)) {
+      return { text: 'Existe pero no es de tipo PCQ', tone: 'warn' as const }
+    }
+    if (kind === 'queue_type') return { text: 'No existe en el router: créelo antes en RouterOS', tone: 'warn' as const }
+    return { text: 'Nuevo: se creará al guardar', tone: 'new' as const }
+  }
+  const resourceInput = (
+    name: Parameters<typeof register>[0],
+    label: string,
+    kind: ResourceKind,
+    hint?: string,
+  ) => {
+    const listId = `resources-${name.replace(/\./g, '-')}`
+    const value = watch(name as never) as unknown as string | undefined
+    const status = resourceStatus(kind, value)
+    return (
+      <div>
+        <label className="mb-1.5 block text-xs font-medium text-foreground">{label}</label>
+        <input {...register(name)} list={listId} autoComplete="off" className="input-field font-mono" />
+        <datalist id={listId}>{optionsFor(kind).map((option) => <option key={option} value={option} />)}</datalist>
+        {status ? (
+          <p className={`mt-1 text-[11px] ${status.tone === 'warn' ? 'text-amber-400' : status.tone === 'ok' ? 'text-emerald-400' : 'text-brand-400'}`}>
+            {status.text}
+          </p>
+        ) : hint ? (
+          <p className="mt-1 text-[11px] text-muted-foreground">{hint}</p>
+        ) : null}
+      </div>
+    )
+  }
   const input = (name: Parameters<typeof register>[0], label: string, hint?: string) => (
     <div>
       <label className="mb-1.5 block text-xs font-medium text-foreground">{label}</label>
@@ -227,6 +285,12 @@ export function RouterServicesDialog({ open, onClose, router, onSuccess }: Route
           </div>
           <button type="button" onClick={onClose} className="text-muted-foreground hover:text-foreground"><X className="h-5 w-5" /></button>
         </div>
+
+        {resourcesUnavailable && (
+          <p className="mx-5 mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-400">
+            No se pudieron leer las listas y colas del router; escriba los nombres a mano. Se crearán si no existen.
+          </p>
+        )}
 
         {saveMutation.isError && (
           <p className="mx-5 mt-4 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
@@ -282,7 +346,7 @@ export function RouterServicesDialog({ open, onClose, router, onSuccess }: Route
 
               {usesSuspendList && (
                 <>
-                  {input('resource_config.security.suspend_list', 'Lista de clientes suspendidos')}
+                  {resourceInput('resource_config.security.suspend_list', 'Lista de clientes suspendidos', 'address_list', 'Elija una lista del router o escriba un nombre para crear una nueva')}
                   {fieldError(errors.resource_config?.security?.suspend_list?.message)}
                   <div className="flex items-start gap-3 rounded-lg border border-border/40 bg-secondary/20 p-3">
                     <label className="relative mt-0.5 inline-flex flex-shrink-0 cursor-pointer select-none items-center">
@@ -349,10 +413,10 @@ export function RouterServicesDialog({ open, onClose, router, onSuccess }: Route
                   </p>
                 </div>
                 <div className="grid gap-4 md:grid-cols-2">
-                  {input('resource_config.speed_control.simple_queue_upload_type', 'Queue Type de subida', 'Ejemplo: cake, fq-codel o default-small')}
-                  {input('resource_config.speed_control.simple_queue_download_type', 'Queue Type de descarga', 'Debe existir previamente en RouterOS')}
+                  {resourceInput('resource_config.speed_control.simple_queue_upload_type', 'Queue Type de subida', 'queue_type', 'Ejemplo: cake, fq-codel o default-small')}
+                  {resourceInput('resource_config.speed_control.simple_queue_download_type', 'Queue Type de descarga', 'queue_type', 'Debe existir previamente en RouterOS')}
                   {input('resource_config.speed_control.client_queue_name_template', 'Plantilla de cola de cliente', 'Variables: {client_name}, {plan_name}, {ip}')}
-                  {simpleQueueStructure === 'parented' && input('resource_config.speed_control.parent_queue', 'Nombre de la cola padre')}
+                  {simpleQueueStructure === 'parented' && resourceInput('resource_config.speed_control.parent_queue', 'Nombre de la cola padre', 'simple_queue', 'Elija una cola del router o escriba un nombre para crear una nueva')}
                 </div>
               </div>}
 
@@ -361,10 +425,10 @@ export function RouterServicesDialog({ open, onClose, router, onSuccess }: Route
               )}
 
               {speedMode === 'pcq_addresslist' && <div className="space-y-4">
-                {input('resource_config.speed_control.client_address_list', 'Address List de clientes')}
+                {resourceInput('resource_config.speed_control.client_address_list', 'Address List de clientes', 'address_list', 'Elija una lista del router o escriba un nombre para crear una nueva')}
                 <div className="grid gap-4 md:grid-cols-2">
-                  {input('resource_config.speed_control.pcq_upload_type', 'Tipo PCQ de subida')}
-                  {input('resource_config.speed_control.pcq_download_type', 'Tipo PCQ de descarga')}
+                  {resourceInput('resource_config.speed_control.pcq_upload_type', 'Tipo PCQ de subida', 'pcq_type', 'Un tipo PCQ existente se usa sin modificarlo')}
+                  {resourceInput('resource_config.speed_control.pcq_download_type', 'Tipo PCQ de descarga', 'pcq_type', 'Un tipo PCQ existente se usa sin modificarlo')}
                   {input('resource_config.speed_control.upload_packet_mark', 'Marca de paquetes de subida')}
                   {input('resource_config.speed_control.download_packet_mark', 'Marca de paquetes de descarga')}
                   {input('resource_config.speed_control.upload_queue_tree', 'Queue Tree de subida')}

@@ -417,7 +417,12 @@ def update_router_settings(
     router.settings_configured = True
     db.commit()
     db.refresh(router)
-    if first_apply:
+    client_list_changed = bool(
+        old_resource_config
+        and old_resource_config['speed_control']['client_address_list']
+        != settings["resource_config"]["speed_control"]["client_address_list"]
+    )
+    if first_apply or client_list_changed:
         # Clientes importados/creados antes de configurar el router: ahora sí se crean sus colas.
         from app.services.router.client_backfill import sync_router_clients
         sync_router_clients(db, router)
@@ -616,6 +621,24 @@ def get_router_logs(
         return {"logs": entries, "total": len(raw)}
     except RouterConnectionError as e:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+
+
+@router.get("/{router_id}/resources", response_model=dict)
+def get_router_resources(router_id: uuid.UUID, db: DBSession, _: AdminOrTechnician) -> dict:
+    """Address-lists, Queue Types y colas simples del router, para elegirlos o crear nuevos."""
+    r = db.get(Router, router_id)
+    if not r or not r.active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
+
+    from app.services.router.router_inventory import list_router_resources
+    try:
+        with router_pool.connect_to(r) as api_conn:
+            return list_router_resources(api_conn)
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Fallo al conectar con el router MikroTik: {str(e)}"
+        )
 
 
 @router.get("/{router_id}/address-lists", response_model=list[str])

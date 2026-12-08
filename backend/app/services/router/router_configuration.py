@@ -175,10 +175,15 @@ def configure_traffic_accounting(api, traffic_accounting: str) -> None:
     _ensure_traffic_flow_target(api)
 
 
-def _ensure_named_resource(api, path: str, add_command: str, name: str, params: dict) -> None:
+def _ensure_named_resource(
+    api, path: str, add_command: str, name: str, params: dict, *, update_existing: bool = True
+) -> None:
+    """Crea el recurso si falta. Si ya existe lo actualiza, salvo `update_existing=False`
+    (el recurso es del usuario: se adopta tal cual, sin modificar su definición)."""
     existing = list(api.path(path).select().where(Key('name') == name))
     if existing:
-        list(api(add_command.replace('/add', '/set'), **{'.id': existing[0]['.id'], **params}))
+        if update_existing:
+            list(api(add_command.replace('/add', '/set'), **{'.id': existing[0]['.id'], **params}))
     else:
         list(api(add_command, name=name, **params))
 
@@ -208,10 +213,12 @@ def ensure_pcq_parent_rules(api, address_list: str, names: dict | None = None) -
     _ensure_named_resource(
         api, '/queue/type', '/queue/type/add', names['pcq_upload_type'],
         {'kind': 'pcq', 'pcq-classifier': 'src-address'},
+        update_existing=False,
     )
     _ensure_named_resource(
         api, '/queue/type', '/queue/type/add', names['pcq_download_type'],
         {'kind': 'pcq', 'pcq-classifier': 'dst-address'},
+        update_existing=False,
     )
     _ensure_mangle_rule(api, names['upload_mangle_comment'], {
         'chain': 'forward',
@@ -296,6 +303,9 @@ def migrate_router_resource_names(router: Router, old_config: dict) -> None:
             ):
                 if old_name == new_name:
                     continue
+                if list(api.path('/ip/firewall/address-list').select().where(list_key == new_name)):
+                    # La lista elegida ya existe en el router: se adopta; no se mezclan entradas.
+                    continue
                 for entry in list(api.path('/ip/firewall/address-list').select().where(list_key == old_name)):
                     list(api('/ip/firewall/address-list/set', **{'.id': entry['.id'], 'list': new_name}))
 
@@ -307,6 +317,8 @@ def migrate_router_resource_names(router: Router, old_config: dict) -> None:
                     old_name, new_name = old_speed[key], new_speed[key]
                     if old_name == new_name:
                         continue
+                    if list(api.path(path).select().where(Key('name') == new_name)):
+                        continue  # el recurso elegido ya existe: se adopta, no se renombra otro sobre él
                     entries = list(api.path(path).select().where(Key('name') == old_name))
                     for entry in entries:
                         list(api(set_command, **{'.id': entry['.id'], 'name': new_name}))
