@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 
 from sqlalchemy.orm import Session, joinedload
 
+from app.services.router.plan_params import plan_burst_kwargs
 from app.core.security import decrypt_secret
 from app.models.client import Client
 from app.models.pppoe_profile import PPPoEProfile
@@ -167,9 +168,9 @@ def _create_in_destination(db: Session, client: Client, item: dict, dest: Router
             sync_client_queue(
                 router=dest, client_name=client.full_name, ip=item["to_ip"],
                 speed_up=plan.speed_up_kbps, speed_down=plan.speed_down_kbps, plan_name=plan.name,
-                limit_at_up=plan.limit_at_up_kbps, limit_at_down=plan.limit_at_down_kbps,
                 burst_threshold_up=plan.burst_threshold_up_kbps, burst_threshold_down=plan.burst_threshold_down_kbps,
-                priority=plan.priority, parent=get_clean_parent_name(dest.parent_queue or plan.parent),
+                **plan_burst_kwargs(plan),
+                parent=get_clean_parent_name(dest.parent_queue or plan.parent),
             )
     else:
         sync_pppoe_profile_in_router(dest, plan)

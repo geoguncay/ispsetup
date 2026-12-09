@@ -8,6 +8,7 @@ import importlib
 EXPECTED_TASKS = {
     "app.workers.health_check.check_all_routers",
     "app.workers.lb_health.check_all_load_balancers",
+    "app.workers.router_resources.sample_router_resources",
     "app.workers.suspension.daily_suspension_check",
     "app.workers.suspension.process_scheduled_reactivations",
     "app.workers.suspension.process_scheduled_suspensions",

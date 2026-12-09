@@ -2,11 +2,11 @@
  * RouterProfilePage — Ficha del router, listado de clientes asociados, ubicación geográfica y configuración del router.
  */
 import React, { useState } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft, RefreshCw, Wifi, Edit2, Settings2,
-  AlertCircle, Users, Network, Activity, ScrollText, ClipboardList,
+  AlertCircle, Users, Network, ClipboardList, Server, Waypoints,
 } from 'lucide-react'
 import api from '@/services/api'
 import { RouterStatusBadge } from '@/pages/devices/shared/RouterStatusBadge'
@@ -16,16 +16,14 @@ import { DeactivateDeviceDialog } from '@/pages/devices/shared/DeactivateDeviceD
 import { useAuthStore } from '@/stores/authStore'
 import type { Client, RouterProfileTab } from './types'
 import { useRouterLiveTraffic } from './useRouterLiveTraffic'
-import { RouterConnectionCard } from './RouterConnectionCard'
-import { RouterLocationCard } from './RouterLocationCard'
-import { RouterSettingsSummary } from './RouterSettingsSummary'
 import { ClientImportDialog } from '@/pages/clients/ClientImportDialog'
 import { StatsTab } from './tabs/StatsTab'
 import { ClientsTab } from './tabs/ClientsTab'
-import { QueuesTab } from './tabs/QueuesTab'
 import { PppoeTab } from './tabs/PppoeTab'
-import { LogsTab } from '@/pages/devices/shared/LogsTab'
+import { HistoryWithLogs } from '@/pages/devices/shared/HistoryWithLogs'
 import { HistoryTab } from './tabs/HistoryTab'
+import { InfoTab } from './tabs/InfoTab'
+import { TopologyTab } from './tabs/TopologyTab'
 
 export function RouterProfilePage() {
   const { id } = useParams<{ id: string }>()
@@ -34,7 +32,10 @@ export function RouterProfilePage() {
   const { user } = useAuthStore()
   const isAdmin = user?.role === 'admin'
 
-  const [activeTab, setActiveTab] = useState<RouterProfileTab>('stats')
+  // La pestaña vive en la URL (?tab=) para volver a ella desde el perfil de un cliente.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const activeTab = (searchParams.get('tab') ?? 'info') as RouterProfileTab
+  const setActiveTab = (tab: RouterProfileTab) => setSearchParams({ tab }, { replace: true })
   const [editOpen, setEditOpen] = useState(false)
   const [servicesOpen, setServicesOpen] = useState(false)
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
@@ -52,7 +53,7 @@ export function RouterProfilePage() {
   })
 
   // Ranking en vivo de clientes por consumo total
-  const { liveClients, bridgeBytes } = useRouterLiveTraffic(id, router?.settings_configured, router?.traffic_accounting)
+  const { liveClients, bridgeBytes, interfaceRates, interfaceHistory } = useRouterLiveTraffic(id, router?.settings_configured, router?.traffic_accounting)
 
   // Todos los clientes del router (para estadísticas y mapa de cobertura)
   const { data: allClients = [] } = useQuery<Client[]>({
@@ -110,23 +111,21 @@ export function RouterProfilePage() {
 
   const hasServiceConfig = router.settings_configured === true
   const debugEnabled = router.api_debug === true
-  const usesPpp = router.security_mode === 'ppp_api'
-  const usesSimpleQueues = router.speed_control_type === 'simple_queues'
-    || router.speed_control_type === 'dhcp_lease_dynamic'
+  const usesPpp = router.security_mode === 'ppp_api' || router.security_mode === 'ppp_static_api'
 
   const routerTabs: Array<{
     id: RouterProfileTab
     label: string
     icon: React.ComponentType<{ className?: string }>
   }> = [
-    { id: 'stats', label: 'Estadísticas', icon: Network },
-    { id: 'clients', label: 'Clientes Asociados', icon: Users },
-    ...(usesSimpleQueues ? [{ id: 'queues' as const, label: 'Colas de Tráfico', icon: Activity }] : []),
-    ...(usesPpp ? [{ id: 'pppoe' as const, label: 'Sesiones PPPoE', icon: Wifi }] : []),
-    ...(debugEnabled ? [{ id: 'logs' as const, label: 'Logs ROS', icon: ScrollText }] : []),
-    { id: 'historial', label: 'Historial ISP', icon: ClipboardList },
+    { id: 'info', label: 'Información', icon: Server },
+    ...(hasServiceConfig ? [{ id: 'clients' as const, label: 'Clientes', icon: Users }] : []),
+    ...(hasServiceConfig ? [{ id: 'stats' as const, label: 'Estadísticas', icon: Network }] : []),
+    ...(hasServiceConfig && usesPpp ? [{ id: 'pppoe' as const, label: 'Sesiones PPPoE', icon: Wifi }] : []),
+    ...(hasServiceConfig ? [{ id: 'topologia' as const, label: 'Topología', icon: Waypoints }] : []),
+    { id: 'historial', label: 'Historial', icon: ClipboardList },
   ]
-  const effectiveActiveTab = routerTabs.some((tab) => tab.id === activeTab) ? activeTab : 'stats'
+  const effectiveActiveTab = routerTabs.some((tab) => tab.id === activeTab) ? activeTab : 'info'
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -170,49 +169,9 @@ export function RouterProfilePage() {
       </div>
 
 
-      {/* ── Grid Principal ── */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Barra Lateral Izquierda - Detalles Rápidos */}
-        <div className="space-y-6">
-          <RouterConnectionCard router={router} />
-          <RouterLocationCard
-            router={router}
-            allClients={allClients}
-            isAdmin={isAdmin}
-            onEditLocation={() => setEditOpen(true)}
-          />
-        </div>
-
-        {/* Panel Principal - Tabs a la Derecha */}
-        <div className="lg:col-span-2 space-y-6">
-          {!hasServiceConfig ? (
-            <div className="glass-card flex min-h-[400px] flex-col items-center justify-center p-12 text-center">
-              <Settings2 className="mb-3 h-10 w-10 text-muted-foreground/30" />
-              <h3 className="mb-1 text-sm font-semibold text-foreground">
-                Configura los ajustes operativos del router
-              </h3>
-              <p className="mb-4 max-w-md text-xs leading-relaxed text-muted-foreground">
-                Configura los ajustes operativos del router para optimizar su rendimiento y seguridad.
-              </p>
-              {isAdmin ? (
-                <button type="button" onClick={() => setServicesOpen(true)} className="btn-primary text-sm">
-                  <Settings2 className="h-4 w-4" />
-                  Realizar ajustes
-                </button>
-              ) : (
-                <p className="text-xs text-amber-400">Un administrador debe completar esta configuración.</p>
-              )}
-            </div>
-          ) : (
-          <>
-          <RouterSettingsSummary
-            router={router}
-            isAdmin={isAdmin}
-            onOpenSettings={() => setServicesOpen(true)}
-          />
-
+      <div className="space-y-6">
           {/* Navegación de Tabs */}
-          <div className="flex gap-1 overflow-x-auto border-b border-border" role="tablist" aria-label="Secciones del router">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 border-b border-border" role="tablist" aria-label="Secciones del router">
             {routerTabs.map((tab) => {
               const Icon = tab.icon
               const isActive = effectiveActiveTab === tab.id
@@ -235,8 +194,35 @@ export function RouterProfilePage() {
             })}
           </div>
 
+          {effectiveActiveTab === 'info' && (
+            <InfoTab
+              routerId={id ?? ''}
+              router={router}
+              pollingPaused={anyModalOpen}
+              onSelectTab={setActiveTab}
+              allClients={allClients}
+              isAdmin={isAdmin}
+              onEditLocation={() => setEditOpen(true)}
+              onOpenSettings={() => setServicesOpen(true)}
+            />
+          )}
+
           {effectiveActiveTab === 'stats' && (
-            <StatsTab allClients={allClients} liveClients={liveClients} bridgeBytes={bridgeBytes} />
+            <StatsTab
+              routerId={id}
+              router={router}
+              allClients={allClients}
+              liveClients={liveClients}
+              bridgeBytes={bridgeBytes}
+              interfaceRates={interfaceRates}
+              interfaceHistory={interfaceHistory}
+              pollingPaused={anyModalOpen}
+              trafficAccounting={router?.traffic_accounting}
+            />
+          )}
+
+          {effectiveActiveTab === 'topologia' && router && (
+            <TopologyTab routerId={id} router={router} interfaceRates={interfaceRates} pollingPaused={anyModalOpen} isAdmin={isAdmin} />
           )}
 
           {effectiveActiveTab === 'clients' && (
@@ -245,10 +231,10 @@ export function RouterProfilePage() {
               router={router}
               isAdmin={isAdmin}
               onImportClick={() => setImportingOpen(true)}
+              liveClients={liveClients}
+              pollingPaused={anyModalOpen}
             />
           )}
-
-          {effectiveActiveTab === 'queues' && <QueuesTab routerId={id} router={router} />}
 
           {effectiveActiveTab === 'pppoe' && (
             <PppoeTab
@@ -260,16 +246,11 @@ export function RouterProfilePage() {
             />
           )}
 
-          {effectiveActiveTab === 'logs' && debugEnabled && (
-            <LogsTab devicePath={`/routers/${id}`} pollingPaused={anyModalOpen} />
-          )}
-
           {effectiveActiveTab === 'historial' && (
-            <HistoryTab routerId={id} pollingPaused={anyModalOpen} />
+            <HistoryWithLogs devicePath={`/routers/${id}`} showLogs={hasServiceConfig && debugEnabled} pollingPaused={anyModalOpen}>
+              <HistoryTab routerId={id} pollingPaused={anyModalOpen} />
+            </HistoryWithLogs>
           )}
-          </>
-          )}
-        </div>
       </div>
 
       {/* ── Dialog Seguridad, Tráfico y Velocidad ── */}

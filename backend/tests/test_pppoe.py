@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 import pytest
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 from sqlalchemy import create_engine
@@ -16,6 +17,7 @@ from app.models.client import Client
 from app.models.pppoe_profile import PPPoEProfile
 from app.models.pppoe_secret import PPPoESecret
 from app.services.router.pppoe import (
+    sync_pppoe_profile_in_router,
     parse_rate_limit,
     bytes_to_human,
     sync_pppoe_profiles_from_router,
@@ -74,6 +76,7 @@ def setup_db(monkeypatch):
         api_username="admin",
         password_enc="encrypted_pass",
         active=True,
+        settings_configured=True,
     ))
     db.commit()
     db.close()
@@ -389,3 +392,35 @@ def test_client_pppoe_flow_in_api(mock_connect_to, client: TestClient):
 
         # Verify reactivation call was made
         mock_sync_secret.assert_called_once()
+
+
+@patch("app.services.router.pppoe.router_pool.connect_to")
+def test_pppoe_sync_is_skipped_until_router_settings_are_applied(mock_connect_to):
+    router = SimpleNamespace(name="Sin ajustes", settings_configured=False)
+    plan = SimpleNamespace(name="Plan_10M", speed_up_kbps=0, speed_down_kbps=0, speed_up_mbps=5, speed_down_mbps=10)
+
+    assert sync_pppoe_profile_in_router(router, plan) == "Plan_10M"
+    sync_pppoe_secret_in_router(router, "user1", "pass", "Plan_10M", "Cliente")
+
+    mock_connect_to.assert_not_called()
+
+
+def test_drop_established_connections_removes_source_and_destination_flows():
+    from app.services.router.address_list import drop_established_connections
+
+    api = MagicMock()
+    api.path.return_value.select.return_value.where.return_value = [{".id": "*A"}, {".id": "*B"}]
+
+    removed = drop_established_connections(api, "192.168.10.15")
+
+    assert removed == 4  # dos filtros (origen y destino) x dos conexiones
+    api.assert_any_call("/ip/firewall/connection/remove", **{".id": "*A"})
+
+
+def test_drop_established_connections_never_raises():
+    from app.services.router.address_list import drop_established_connections
+
+    api = MagicMock()
+    api.path.side_effect = RuntimeError("sin acceso")
+
+    assert drop_established_connections(api, "192.168.10.15") == 0

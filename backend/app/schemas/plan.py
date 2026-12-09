@@ -3,7 +3,9 @@ Schemas Pydantic v2 para Planes de ancho de banda.
 """
 import uuid
 from datetime import datetime
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+from app.services.router.plan_params import validate_burst
 
 
 class PlanBase(BaseModel):
@@ -14,11 +16,11 @@ class PlanBase(BaseModel):
     speed_down_mbps: int = Field(default=0)
     speed_up_mbps: int = Field(default=0)
     description: str | None = Field(default=None, max_length=255)
-    limit_at_up_kbps: int | None = Field(default=None, ge=1)
-    limit_at_down_kbps: int | None = Field(default=None, ge=1)
     burst_threshold_up_kbps: int | None = Field(default=None, ge=1)
     burst_threshold_down_kbps: int | None = Field(default=None, ge=1)
-    priority: int | None = Field(default=8, ge=1, le=8)
+    burst_limit_up_kbps: int | None = Field(default=None, ge=1)
+    burst_limit_down_kbps: int | None = Field(default=None, ge=1)
+    burst_time_seconds: int | None = Field(default=None, ge=1, le=3600)
     address_list: str | None = Field(default=None, max_length=100)
     parent: str | None = Field(default=None, max_length=100)
     # Reducción de velocidad por consumo (FUP). Solo política de configuración;
@@ -38,7 +40,16 @@ class PlanBase(BaseModel):
 
 
 class PlanCreate(PlanBase):
-    pass
+    @model_validator(mode='after')
+    def _check_burst(self):
+        errors = validate_burst(
+            self.speed_up_kbps, self.speed_down_kbps,
+            self.burst_limit_up_kbps, self.burst_limit_down_kbps,
+            self.burst_threshold_up_kbps, self.burst_threshold_down_kbps, self.burst_time_seconds,
+        )
+        if errors:
+            raise ValueError(' '.join(errors))
+        return self
 
 
 class PlanUpdate(BaseModel):
@@ -47,11 +58,11 @@ class PlanUpdate(BaseModel):
     speed_up_kbps: int | None = Field(default=None, ge=1)
     price: float | None = Field(default=None, gt=0.0)
     description: str | None = Field(default=None, max_length=255)
-    limit_at_up_kbps: int | None = Field(default=None, ge=1)
-    limit_at_down_kbps: int | None = Field(default=None, ge=1)
     burst_threshold_up_kbps: int | None = Field(default=None, ge=1)
     burst_threshold_down_kbps: int | None = Field(default=None, ge=1)
-    priority: int | None = Field(default=None, ge=1, le=8)
+    burst_limit_up_kbps: int | None = Field(default=None, ge=1)
+    burst_limit_down_kbps: int | None = Field(default=None, ge=1)
+    burst_time_seconds: int | None = Field(default=None, ge=1, le=3600)
     address_list: str | None = Field(default=None, max_length=100)
     parent: str | None = Field(default=None, max_length=100)
     fup_enabled: bool | None = Field(default=None)

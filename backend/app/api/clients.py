@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, File, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 
+from app.services.router.plan_params import plan_burst_kwargs
 from app.core.deps import AdminOnly, AdminOrTechnician, CurrentUser, DBSession
 from app.models.client import Client
 from app.models.plan import Plan
@@ -445,11 +446,9 @@ def create_client(payload: ClientCreate, db: DBSession, current_user: AdminOrTec
                     speed_up=p.speed_up_kbps,
                     speed_down=p.speed_down_kbps,
                     plan_name=p.name,
-                    limit_at_up=p.limit_at_up_kbps,
-                    limit_at_down=p.limit_at_down_kbps,
                     burst_threshold_up=p.burst_threshold_up_kbps,
                     burst_threshold_down=p.burst_threshold_down_kbps,
-                    priority=p.priority,
+                    **plan_burst_kwargs(p),
                     parent=get_clean_parent_name(r.parent_queue or p.parent),
                 )
         except Exception as e:
@@ -733,11 +732,9 @@ def update_client(
                         speed_up=p.speed_up_kbps,
                         speed_down=p.speed_down_kbps,
                         plan_name=p.name,
-                        limit_at_up=p.limit_at_up_kbps,
-                        limit_at_down=p.limit_at_down_kbps,
                         burst_threshold_up=p.burst_threshold_up_kbps,
                         burst_threshold_down=p.burst_threshold_down_kbps,
-                        priority=p.priority,
+                        **plan_burst_kwargs(p),
                         parent=get_clean_parent_name(new_router.parent_queue or p.parent),
                     )
             except Exception as e:
@@ -1168,11 +1165,9 @@ def sync_client_router(client_id: uuid.UUID, db: DBSession, current_user: AdminO
                 speed_up=p.speed_up_kbps,
                 speed_down=p.speed_down_kbps,
                 plan_name=p.name,
-                limit_at_up=p.limit_at_up_kbps,
-                limit_at_down=p.limit_at_down_kbps,
                 burst_threshold_up=p.burst_threshold_up_kbps,
                 burst_threshold_down=p.burst_threshold_down_kbps,
-                priority=p.priority,
+                **plan_burst_kwargs(p),
                 parent=get_clean_parent_name(client.router.parent_queue or p.parent),
             )
         log_event(
@@ -1768,7 +1763,6 @@ def create_client_ticket(client_id: uuid.UUID, payload: TicketCreate, db: DBSess
         client_id=client_id,
         title=payload.title,
         description=payload.description,
-        priority=payload.priority,
         status="open",
     )
     db.add(ticket)

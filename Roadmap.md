@@ -133,7 +133,8 @@ isp-platform/
 
 - [x] Modelo `Router`: id, nombre, ip, api_port, api_username, contraseña (Fernet cifrada), activo, hw_model, notas, coordenadas
 - [x] Modelo `Site`: agrupa Routers por ubicación/nodo (nombre, coordenadas) — no estaba en el plan original
-- [x] Modos configurables por Router: `security_mode` (none_api / ppp_api / hotspot_api), `traffic_accounting` (polling / traffic_flow), `speed_control_type`
+- [x] Modos configurables por Router: `security_mode` (none_api / ppp_api / ppp_static_api), `traffic_accounting` (traffic_flow / accounting_v6 / queue_accounting / none), `speed_control_type`
+- [x] Seguridad por Router (2026-12-08): modo mixto **PPP + IP estática** (`ppp_static_api`); la lista de suspendidos solo se muestra en modos con IP estática y tiene una regla de firewall `drop` opcional (activar/desactivar) gestionada por el ISPSETUP; se retiró `hotspot_api` (nunca configuró nada; los routers pasan a `none_api` con la migración Alembic `0009`)
 - [x] Servicio: pool de conexiones `librouteros` con reconexión automática
 - [x] Health check automático cada 60 s (Celery Beat) → estado en Redis
 - [x] Endpoint `GET /routers/{id}/status`: ping, versión RouterOS, uptime, interfaces

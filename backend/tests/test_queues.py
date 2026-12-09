@@ -1,3 +1,5 @@
+import uuid
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -132,11 +134,11 @@ def test_create_client_creates_queue(mock_sync_queue, mock_sync_ip, client: Test
         speed_up=10000,
         speed_down=20000,
         plan_name="Plan Fibra 20M",
-        limit_at_up=None,
-        limit_at_down=None,
         burst_threshold_up=None,
         burst_threshold_down=None,
-        priority=8,
+        burst_limit_up=None,
+        burst_limit_down=None,
+        burst_time=None,
         parent="isp_padre"
     )
 
@@ -239,20 +241,95 @@ def test_update_router_operating_settings(mock_apply, client: TestClient):
         headers={"Authorization": f"Bearer {token}"},
         json={
             "security_mode": "ppp_api",
-            "traffic_accounting": "queue_accounting",
+            "traffic_accounting": "none",
             "speed_control_type": "pcq_addresslist",
         },
     )
 
     assert response.status_code == 200
     assert response.json()["security_mode"] == "ppp_api"
-    assert response.json()["traffic_accounting"] == "queue_accounting"
+    assert response.json()["traffic_accounting"] == "none"
     assert response.json()["speed_control_type"] == "pcq_addresslist"
     assert response.json()["settings_configured"] is True
     mock_apply.assert_called_once()
     assert mock_apply.call_args.args[1] == {
         "security_mode", "traffic_accounting", "speed_control_type"
     }
+
+
+@patch("app.api.routers_api.apply_router_configuration")
+def test_update_router_settings_rejects_incompatible_combination(mock_apply, client: TestClient):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@test.com", "password": "adminpass123"},
+    )
+    token = login.json()["access_token"]
+    db = TestingSessionLocal()
+    router_id = str(db.query(Router).first().id)
+    db.close()
+
+    response = client.put(
+        f"/api/routers/{router_id}/settings",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "security_mode": "none_api",
+            "traffic_accounting": "queue_accounting",
+            "speed_control_type": "pcq_addresslist",
+        },
+    )
+
+    assert response.status_code == 422
+    assert "PCQ" in response.json()["detail"]
+    mock_apply.assert_not_called()
+
+
+@patch("app.api.routers_api.apply_router_configuration")
+def test_accounting_v6_is_no_longer_accepted(mock_apply, client: TestClient):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@test.com", "password": "adminpass123"},
+    )
+    token = login.json()["access_token"]
+    db = TestingSessionLocal()
+    router_id = str(db.query(Router).first().id)
+    db.close()
+
+    response = client.put(
+        f"/api/routers/{router_id}/settings",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "security_mode": "none_api",
+            "traffic_accounting": "accounting_v6",
+            "speed_control_type": "simple_queues",
+        },
+    )
+
+    assert response.status_code == 422
+    mock_apply.assert_not_called()
+
+
+def test_operation_profiles_and_compatibility_endpoints(client: TestClient):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@test.com", "password": "adminpass123"},
+    )
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    profiles = client.get("/api/routers/operation-profiles", headers=headers)
+    assert profiles.status_code == 200
+    assert {p["key"] for p in profiles.json()["profiles"]} == {"static_small", "static_large", "own_speed_control", "pppoe", "mixed"}
+
+    check = client.get(
+        "/api/routers/settings-compatibility",
+        headers=headers,
+        params={
+            "security_mode": "none_api",
+            "traffic_accounting": "queue_accounting",
+            "speed_control_type": "pcq_addresslist",
+        },
+    )
+    assert check.status_code == 200
+    assert check.json()["valid"] is False
 
 
 @patch("app.services.router.router_configuration.migrate_router_resource_names")
@@ -268,13 +345,11 @@ def test_update_router_accepts_custom_resource_names(mock_apply, mock_migrate, c
     db.close()
 
     resources = {
-        "security": {"suspend_list": "bloqueados_norte"},
+        "security": {"suspend_list": "bloqueados_norte", "suspend_firewall_rule": False},
         "traffic": {},
         "speed_control": {
             "simple_queue_structure": "parented",
             "parent_queue": "principal_norte",
-            "simple_queue_upload_type": "default-small",
-            "simple_queue_download_type": "default-small",
             "client_address_list": "abonados_norte",
             "client_queue_name_template": "{client_name}",
             "dhcp_comment_template": "{plan_name} | {client_name}",
@@ -339,8 +414,6 @@ def test_standalone_settings_do_not_sync_parent_queue(
             "resource_config": {
                 "speed_control": {
                     "simple_queue_structure": "standalone",
-                    "simple_queue_upload_type": "cake",
-                    "simple_queue_download_type": "cake",
                 }
             },
         },
@@ -424,7 +497,7 @@ def test_router_settings_are_rolled_back_when_mikrotik_fails(mock_apply, client:
         headers={"Authorization": f"Bearer {token}"},
         json={
             "security_mode": "ppp_api",
-            "traffic_accounting": "accounting_v6",
+            "traffic_accounting": "traffic_flow",
             "speed_control_type": "pcq_addresslist",
         },
     )
@@ -792,3 +865,106 @@ def test_set_parent_queue_limit(mock_update_limit, client: TestClient):
     data = response.json()
     assert data["status"] == "success"
     mock_update_limit.assert_called_once_with(ANY, 50, 100)
+
+
+def test_queue_and_address_list_skipped_until_router_settings_applied():
+    """Sin ajustes aplicados no se escribe nada en el MikroTik."""
+    from types import SimpleNamespace
+    from app.services.router.address_list import sync_ip_in_address_list
+    from app.services.router.queue import sync_client_queue
+
+    router = SimpleNamespace(name="Sin ajustes", settings_configured=False, speed_control_type="simple_queues")
+    with patch("app.services.router.queue.router_pool.connect_to") as q_connect, \
+            patch("app.services.router.address_list.router_pool.connect_to") as a_connect:
+        sync_client_queue(
+            router=router, client_name="Cliente", ip="192.0.2.10",
+            speed_up=10000, speed_down=20000, plan_name="Plan",
+        )
+        sync_ip_in_address_list(router, "192.0.2.10", "Cliente")
+
+    q_connect.assert_not_called()
+    a_connect.assert_not_called()
+
+
+@patch("app.services.router.client_backfill.router_pool.connect_to")
+@patch("app.services.router.client_backfill.sync_ip_in_address_list")
+@patch("app.services.router.client_backfill.sync_client_queue")
+@patch("app.api.routers_api.apply_router_configuration")
+def test_first_settings_save_syncs_clients_created_before(
+    mock_apply, mock_sync_queue, mock_sync_ip, mock_connect, client: TestClient
+):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@test.com", "password": "adminpass123"},
+    )
+    token = login.json()["access_token"]
+
+    db = TestingSessionLocal()
+    router = db.query(Router).first()
+    plan = db.query(Plan).first()
+    c = Client(
+        full_name="Cliente Importado", cedula="1724024888", phone="0999999999",
+        address="Quito", router_id=router.id, access_method="static", active=True,
+    )
+    db.add(c)
+    db.flush()
+    db.add(StaticIP(client_id=c.id, ip="192.168.10.15", router_id=router.id))
+    db.add(ClientPlan(cliente_id=c.id, plan_id=plan.id, estado="activo"))
+    db.commit()
+    router_id = str(router.id)
+    db.close()
+
+    settings = {
+        "security_mode": "none_api",
+        "traffic_accounting": "traffic_flow",
+        "speed_control_type": "simple_queues",
+    }
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Guardar solo aplica los ajustes: los clientes se sincronizan en un trabajo aparte (con progreso).
+    response = client.put(f"/api/routers/{router_id}/settings", headers=headers, json=settings)
+    assert response.status_code == 200
+    mock_sync_queue.assert_not_called()
+
+    def run_sync_job() -> dict:
+        from app.workers.client_import import process_import_job
+
+        with patch("app.workers.client_import.run_client_import.apply_async"):
+            started = client.post(f"/api/routers/{router_id}/sync-clients", headers=headers)
+        assert started.status_code == 202
+        job_id = started.json()["id"]
+        session = TestingSessionLocal()
+        try:
+            process_import_job(session, uuid.UUID(job_id))
+        finally:
+            session.close()
+        return client.get(f"/api/clients/import/jobs/{job_id}", headers=headers).json()
+
+    job = run_sync_job()
+    assert job["kind"] == "router_sync"
+    assert job["status"] == "done"
+    assert (job["total"], job["processed"], job["imported_count"], job["sync_pending_count"]) == (1, 1, 1, 0)
+    mock_sync_queue.assert_called_once()
+    assert mock_sync_queue.call_args.kwargs["ip"] == "192.168.10.15"
+    assert mock_sync_queue.call_args.kwargs["speed_up"] == 10000
+    mock_sync_ip.assert_called_once()
+    # Todas las operaciones del lote comparten la misma conexión.
+    assert mock_sync_queue.call_args.kwargs["api"] is mock_connect.return_value.__enter__.return_value
+
+    # Repetirlo reconcilia de nuevo: recrea colas que falten (p. ej. borradas a mano en el router).
+    mock_sync_queue.reset_mock()
+    assert run_sync_job()["status"] == "done"
+    mock_sync_queue.assert_called_once()
+
+
+def test_router_sync_requires_configured_settings(client: TestClient):
+    token = client.post("/api/auth/login", json={"email": "admin@test.com", "password": "adminpass123"}).json()["access_token"]
+    db = TestingSessionLocal()
+    router = db.query(Router).first()
+    router.settings_configured = False
+    db.commit()
+    router_id = str(router.id)
+    db.close()
+
+    response = client.post(f"/api/routers/{router_id}/sync-clients", headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 409

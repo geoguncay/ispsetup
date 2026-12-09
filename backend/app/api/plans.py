@@ -6,6 +6,7 @@ import uuid
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy.exc import IntegrityError
 
+from app.services.router.plan_params import plan_burst_kwargs, validate_burst
 from app.core.deps import AdminOnly, CurrentUser, DBSession
 from app.models.plan import Plan
 from app.models.client_plan import ClientPlan
@@ -32,11 +33,11 @@ def create_plan(payload: PlanCreate, db: DBSession, current_user: AdminOnly) -> 
         speed_up_mbps=payload.speed_up_kbps // 1000,
         price=payload.price,
         description=payload.description,
-        limit_at_up_kbps=payload.limit_at_up_kbps,
-        limit_at_down_kbps=payload.limit_at_down_kbps,
         burst_threshold_up_kbps=payload.burst_threshold_up_kbps,
         burst_threshold_down_kbps=payload.burst_threshold_down_kbps,
-        priority=payload.priority,
+        burst_limit_up_kbps=payload.burst_limit_up_kbps,
+        burst_limit_down_kbps=payload.burst_limit_down_kbps,
+        burst_time_seconds=payload.burst_time_seconds,
         address_list=payload.address_list,
         parent=payload.parent,
         fup_enabled=payload.fup_enabled,
@@ -87,6 +88,20 @@ def update_plan(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plan no encontrado")
 
     update_data = payload.model_dump(exclude_unset=True)
+    burst_fields = {
+        "burst_limit_up_kbps", "burst_limit_down_kbps", "burst_threshold_up_kbps",
+        "burst_threshold_down_kbps", "burst_time_seconds", "speed_up_kbps", "speed_down_kbps",
+    }
+    if burst_fields.intersection(update_data):
+        merged = {key: update_data.get(key, getattr(p, key, None)) for key in burst_fields}
+        burst_errors = validate_burst(
+            merged["speed_up_kbps"], merged["speed_down_kbps"],
+            merged["burst_limit_up_kbps"], merged["burst_limit_down_kbps"],
+            merged["burst_threshold_up_kbps"], merged["burst_threshold_down_kbps"],
+            merged["burst_time_seconds"],
+        )
+        if burst_errors:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=" ".join(burst_errors))
     before = {key: getattr(p, key, None) for key in update_data}
     if "speed_down_kbps" in update_data:
         p.speed_down_mbps = update_data["speed_down_kbps"] // 1000
@@ -137,11 +152,9 @@ def update_plan(
                     speed_up=p.speed_up_kbps,
                     speed_down=p.speed_down_kbps,
                     plan_name=p.name,
-                    limit_at_up=p.limit_at_up_kbps,
-                    limit_at_down=p.limit_at_down_kbps,
                     burst_threshold_up=p.burst_threshold_up_kbps,
                     burst_threshold_down=p.burst_threshold_down_kbps,
-                    priority=p.priority,
+                    **plan_burst_kwargs(p),
                     parent=get_clean_parent_name(client.router.parent_queue or p.parent),
                 )
             except Exception as e:

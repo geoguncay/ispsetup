@@ -7,7 +7,13 @@ import asyncio
 import logging
 from datetime import datetime, timezone
 
-from app.core.redis import LB_HEALTH_PREFIX, LB_STATUS_TTL, redis_client
+from app.core.redis import (
+    HEALTH_FAILURE_ATTEMPTS,
+    HEALTH_RETRY_DELAY_SECONDS,
+    LB_HEALTH_PREFIX,
+    LB_STATUS_TTL,
+    redis_client,
+)
 from app.models.load_balancer import LoadBalancer
 from app.schemas.load_balancer import LoadBalancerStatus
 from app.services.router.router_pool import RouterConnectionError, router_pool
@@ -36,7 +42,7 @@ def _check_zerotier_tunnel_sync(node_id: str) -> bool | None:
     return member.online
 
 
-async def check_load_balancer_health(load_balancer: LoadBalancer) -> LoadBalancerStatus:
+async def check_load_balancer_health(load_balancer: LoadBalancer, cache=None) -> LoadBalancerStatus:
     """
     Conecta al balanceador, obtiene versión RouterOS y uptime, cachea en Redis.
     No lanza excepciones — siempre devuelve un LoadBalancerStatus.
@@ -44,25 +50,40 @@ async def check_load_balancer_health(load_balancer: LoadBalancer) -> LoadBalance
     now = datetime.now(timezone.utc)
     cache_key = f"{LB_HEALTH_PREFIX}{load_balancer.id}"
 
-    try:
-        with router_pool.connect_to(load_balancer, bypass_breaker=True) as api:
-            sys_resource = list(api("/system/resource/print"))
-            ros_version = sys_resource[0].get("version") if sys_resource else None
-            uptime = sys_resource[0].get("uptime") if sys_resource else None
-        new_status_val = "online"
-        error_msg = None
-    except RouterConnectionError as e:
-        logger.warning(f"Balanceador {load_balancer.name} offline: {e}")
-        new_status_val = "offline"
-        error_msg = str(e)
-        ros_version = None
-        uptime = None
-    except Exception as e:
-        logger.warning(f"Balanceador {load_balancer.name} error inesperado: {e}")
-        new_status_val = "offline"
-        error_msg = str(e)
-        ros_version = None
-        uptime = None
+    cache = cache if cache is not None else redis_client
+    # Si estaba en línea, un fallo se confirma con un segundo intento antes de darlo por caído.
+    was_online = False
+    has_previous = False
+    previous = await cache.get(cache_key)
+    if previous:
+        try:
+            was_online = LoadBalancerStatus.model_validate_json(previous).status == "online"
+            has_previous = True
+        except Exception:
+            was_online = False
+    attempts = HEALTH_FAILURE_ATTEMPTS if was_online else 1
+
+    ros_version = None
+    uptime = None
+    new_status_val = "offline"
+    error_msg: str | None = None
+    for attempt in range(1, attempts + 1):
+        try:
+            with router_pool.connect_to(load_balancer, bypass_breaker=True) as api:
+                sys_resource = list(api("/system/resource/print"))
+                ros_version = sys_resource[0].get("version") if sys_resource else None
+                uptime = sys_resource[0].get("uptime") if sys_resource else None
+            new_status_val = "online"
+            error_msg = None
+            break
+        except Exception as e:
+            logger.warning(f"Balanceador {load_balancer.name} sin respuesta (intento {attempt}/{attempts}): {e}")
+            new_status_val = "offline"
+            error_msg = str(e)
+            ros_version = None
+            uptime = None
+            if attempt < attempts:
+                await asyncio.sleep(HEALTH_RETRY_DELAY_SECONDS)
 
     zerotier_checked = False
     zerotier_online: bool | None = None
@@ -83,6 +104,29 @@ async def check_load_balancer_health(load_balancer: LoadBalancer) -> LoadBalance
                 f"(Detalle API: {error_msg})"
             )
 
+    # Cambio de conectividad (en línea ↔ caído) → evento de auditoría con su contexto.
+    # offline ↔ tunnel_down no genera ruido: se compara solo "en línea" o no.
+    if has_previous and was_online != (new_status_val == "online"):
+        try:
+            from app.services.audit_service import AuditAction, log_connectivity_change
+
+            is_online = new_status_val == "online"
+            await asyncio.to_thread(
+                log_connectivity_change,
+                str(load_balancer.id),
+                load_balancer.name,
+                AuditAction.LOAD_BALANCER_ONLINE if is_online else AuditAction.LOAD_BALANCER_OFFLINE,
+                None if is_online else new_status_val,
+                error=error_msg,
+                ip=load_balancer.ip,
+                ros_version=ros_version,
+                uptime=uptime,
+                zerotier_online=zerotier_online,
+                entity_type="LoadBalancer",
+            )
+        except Exception as exc:
+            logger.error(f"Error al registrar cambio de conectividad de {load_balancer.name}: {exc}")
+
     status = LoadBalancerStatus(
         load_balancer_id=load_balancer.id,
         status=new_status_val,
@@ -95,7 +139,7 @@ async def check_load_balancer_health(load_balancer: LoadBalancer) -> LoadBalance
         zerotier_online=zerotier_online,
     )
 
-    await redis_client.setex(cache_key, LB_STATUS_TTL, status.model_dump_json())
+    await cache.setex(cache_key, LB_STATUS_TTL, status.model_dump_json())
     return status
 
 

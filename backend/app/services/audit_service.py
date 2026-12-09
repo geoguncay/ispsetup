@@ -30,6 +30,8 @@ class AuditAction:
     DELETE_GATEWAY = "DELETE_GATEWAY"
     GATEWAY_ONLINE = "GATEWAY_ONLINE"
     GATEWAY_OFFLINE = "GATEWAY_OFFLINE"
+    LOAD_BALANCER_ONLINE = "LOAD_BALANCER_ONLINE"
+    LOAD_BALANCER_OFFLINE = "LOAD_BALANCER_OFFLINE"
     IMPORT_CLIENTS = "IMPORT_CLIENTS"
     TEST_GATEWAY_CONNECTION = "TEST_GATEWAY_CONNECTION"
     UPDATE_GATEWAY_QUEUE = "UPDATE_GATEWAY_QUEUE"
@@ -55,6 +57,7 @@ class AuditAction:
     EXPORT_CLIENTS = "EXPORT_CLIENTS"
     BULK_CHANGE_PLAN = "BULK_CHANGE_PLAN"
     BULK_MIGRATE_ROUTER = "BULK_MIGRATE_ROUTER"
+    ROUTER_CLIENT_SYNC = "ROUTER_CLIENT_SYNC"
     IMPORT_FULL_CLIENTS = "IMPORT_FULL_CLIENTS"
     CREATE_TICKET = "CREATE_TICKET"
 
@@ -131,6 +134,8 @@ ACTION_DEFAULTS: dict[str, tuple[str, str, str]] = {
     AuditAction.DELETE_GATEWAY: ("Router", "Router", "Router eliminado"),
     AuditAction.GATEWAY_ONLINE: ("Router", "Router", "Router en línea"),
     AuditAction.GATEWAY_OFFLINE: ("Router", "Router", "Router fuera de línea"),
+    AuditAction.LOAD_BALANCER_ONLINE: ("LoadBalancer", "Balanceador", "Balanceador en línea"),
+    AuditAction.LOAD_BALANCER_OFFLINE: ("LoadBalancer", "Balanceador", "Balanceador fuera de línea"),
     AuditAction.IMPORT_CLIENTS: ("Router", "Router", "Clientes importados desde el router"),
     AuditAction.TEST_GATEWAY_CONNECTION: ("Router", "Router", "Prueba de conexión ejecutada"),
     AuditAction.UPDATE_GATEWAY_QUEUE: ("Router", "Router", "Cola padre actualizada"),
@@ -152,6 +157,7 @@ ACTION_DEFAULTS: dict[str, tuple[str, str, str]] = {
     AuditAction.EXPORT_CLIENTS: ("ClientExport", "Exportación de clientes", "Clientes exportados"),
     AuditAction.IMPORT_FULL_CLIENTS: ("ClientBulk", "Importación completa de clientes", "Importación completa de clientes"),
     AuditAction.BULK_MIGRATE_ROUTER: ("ClientBulk", "Migración de router masiva", "Migración masiva de clientes entre routers"),
+    AuditAction.ROUTER_CLIENT_SYNC: ("Router", "Router", "Clientes sincronizados con el router"),
     AuditAction.BULK_CHANGE_PLAN: ("ClientBulk", "Cambio de plan masivo", "Cambio de plan masivo"),
     AuditAction.CREATE_TICKET: ("Ticket", "Ticket", "Ticket creado"),
     AuditAction.ASSIGN_PLAN: ("Client", "Cliente", "Plan asignado"),
@@ -283,24 +289,76 @@ def log_event(
 
 
 def log_connectivity_change(
-    router_id: str, router_name: str, action: str, reason: str | None = None
+    router_id: str,
+    router_name: str,
+    action: str,
+    reason: str | None = None,
+    *,
+    error: str | None = None,
+    ip: str | None = None,
+    ros_version: str | None = None,
+    uptime: str | None = None,
+    zerotier_online: bool | None = None,
+    entity_type: str = "Router",
 ) -> None:
     """
-    Registra cambios de conectividad de un router (online/offline).
+    Registra cambios de conectividad de un router o balanceador (online/offline) con su contexto.
     `reason` distingue la causa cuando el router sale de línea:
     "offline" (RouterOS no responde) o "tunnel_down" (túnel ZeroTier caído).
+    Al volver a línea calcula cuánto estuvo caído a partir del último evento de desconexión.
     Abre su propia sesión de BD — seguro de llamar desde Celery workers.
     """
+    from datetime import datetime, timezone
+
+    from sqlalchemy import desc
+
     from app.core.database import SessionLocal
-    detail = {"source": "health_check"}
-    if reason:
-        detail["reason"] = reason
+
+    detail: dict[str, Any] = {"source": "health_check"}
+    if ip:
+        detail["ip"] = ip
     db = SessionLocal()
     try:
+        offline_action = (
+            AuditAction.LOAD_BALANCER_OFFLINE if entity_type == "LoadBalancer" else AuditAction.GATEWAY_OFFLINE
+        )
+        if action == offline_action:
+            detail["reason"] = reason or "offline"
+            detail["summary"] = (
+                "Túnel ZeroTier caído" if reason == "tunnel_down" else "RouterOS no responde por la API"
+            )
+            if error:
+                detail["error"] = error[:300]
+            if zerotier_online is not None:
+                detail["zerotier_online"] = zerotier_online
+        else:
+            detail["summary"] = "Balanceador en línea" if entity_type == "LoadBalancer" else "Router en línea"
+            if ros_version:
+                detail["ros_version"] = ros_version
+            if uptime:
+                detail["uptime"] = uptime
+            last_down = (
+                db.query(AuditLog)
+                .filter(
+                    AuditLog.entity_type == entity_type,
+                    AuditLog.entity_id == str(router_id),
+                    AuditLog.action == offline_action,
+                )
+                .order_by(desc(AuditLog.created_at))
+                .first()
+            )
+            if last_down is not None and last_down.created_at is not None:
+                went_down = last_down.created_at
+                if went_down.tzinfo is None:
+                    went_down = went_down.replace(tzinfo=timezone.utc)
+                detail["downtime_seconds"] = max(0, int((datetime.now(timezone.utc) - went_down).total_seconds()))
+                previous_reason = (last_down.detail or {}).get("reason")
+                if previous_reason:
+                    detail["previous_reason"] = previous_reason
         log_event(
             db=db,
             action=action,
-            entity_type="Router",
+            entity_type=entity_type,
             entity_id=router_id,
             entity_name=router_name,
             detail=detail,

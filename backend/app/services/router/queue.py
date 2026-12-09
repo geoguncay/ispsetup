@@ -7,21 +7,10 @@ from app.services.router.router_pool import router_pool
 from app.services.router.router_resources import get_router_resource_config, render_resource_template
 from librouteros.query import Key
 
+from app.services.router.api_session import use_api
+from app.services.router.plan_params import burst_is_configured
+
 logger = logging.getLogger(__name__)
-
-
-def validate_simple_queue_types(api, resources: dict) -> None:
-    """Comprueba que los Queue Types elegidos existan antes de guardar la configuración."""
-    configured = {
-        resources['simple_queue_upload_type'],
-        resources['simple_queue_download_type'],
-    }
-    available = {entry.get('name') for entry in list(api.path('/queue/type'))}
-    missing = sorted(name for name in configured if name not in available)
-    if missing:
-        raise ValueError(
-            f"Los Queue Types no existen en RouterOS: {', '.join(missing)}"
-        )
 
 
 def get_clean_parent_name(name: str | None) -> str:
@@ -86,17 +75,24 @@ def sync_client_queue(
     speed_up: int,  # in Kbps
     speed_down: int,  # in Kbps
     plan_name: str,
-    limit_at_up: int | None = None,
-    limit_at_down: int | None = None,
     burst_threshold_up: int | None = None,
     burst_threshold_down: int | None = None,
-    priority: int | None = None,
+    burst_limit_up: int | None = None,
+    burst_limit_down: int | None = None,
+    burst_time: int | None = None,
     parent: str | None = None,
+    api=None,
 ) -> None:
     """
     Sincroniza la cola simple de un cliente en MikroTik.
     Busca por target IP o por nombre del cliente para crearla o actualizarla.
     """
+    if not router.settings_configured:
+        # Los ajustes operativos aún no se aplican: no se crean colas hasta entonces.
+        # Al aplicarlos por primera vez se sincronizan los clientes existentes.
+        logger.info("Cola de %s omitida: el router %s no tiene ajustes aplicados", ip, router.name)
+        return
+
     target_ip = f"{ip}/32"
     max_limit = f"{speed_up}k/{speed_down}k"
     resources = get_router_resource_config(router)['speed_control']
@@ -105,12 +101,12 @@ def sync_client_queue(
         from app.services.router.address_list import get_clean_list_name
         from app.services.router.router_configuration import ensure_pcq_parent_rules
 
-        with router_pool.connect_to(router) as api:
+        with use_api(router, api) as api:
             ensure_pcq_parent_rules(api, resources['client_address_list'], resources)
         return
     if router.speed_control_type == 'dhcp_lease_dynamic':
         try:
-            with router_pool.connect_to(router) as api:
+            with use_api(router, api) as api:
                 leases = list(
                     api.path('/ip/dhcp-server/lease').select().where(Key('address') == ip)
                 )
@@ -136,7 +132,7 @@ def sync_client_queue(
         return
 
     try:
-        with router_pool.connect_to(router) as api:
+        with use_api(router, api) as api:
             structure = resources['simple_queue_structure']
             parent_name = None
             if structure == 'parented':
@@ -159,28 +155,26 @@ def sync_client_queue(
                 "name": queue_name,
                 "target": target_ip,
                 "max-limit": max_limit,
-                "queue": f"{resources['simple_queue_upload_type']}/{resources['simple_queue_download_type']}",
                 "comment": plan_name,
                 "disabled": False
             }
             if parent_name and parent_name != 'none':
                 params["parent"] = parent_name
 
-            # Parámetros avanzados
-            if limit_at_up and limit_at_down:
-                params["limit-at"] = f"{limit_at_up}k/{limit_at_down}k"
-            else:
-                params["limit-at"] = "0/0"
+            # Sin limit-at ni prioridad por plan: se fijan valores neutros para que una cola
+            # que los tuviera configurados desde antes los pierda al sincronizarse.
+            params["limit-at"] = "0/0"
+            params["priority"] = "8/8"
 
-            if burst_threshold_up and burst_threshold_down:
+            if burst_is_configured(burst_limit_up, burst_limit_down, burst_threshold_up, burst_threshold_down, burst_time):
+                params["burst-limit"] = f"{burst_limit_up}k/{burst_limit_down}k"
                 params["burst-threshold"] = f"{burst_threshold_up}k/{burst_threshold_down}k"
+                params["burst-time"] = f"{burst_time}s/{burst_time}s"
             else:
+                # Sin ráfaga completa no se aplica ninguno de los tres valores.
+                params["burst-limit"] = "0/0"
                 params["burst-threshold"] = "0/0"
-
-            if priority:
-                params["priority"] = f"{priority}/{priority}"
-            else:
-                params["priority"] = "8/8"
+                params["burst-time"] = "0s/0s"
 
             if existing:
                 entry = existing[0]
@@ -365,28 +359,34 @@ def sync_router_parent_queue(router: Router, old_parent_name: str | None = None)
 
     try:
         with router_pool.connect_to(router) as api:
-            # 1. Si cambió el nombre de la cola padre, renombrar la existente
+            existing = list(api.path('/queue/simple').select().where(Key('name') == parent_name))
+            adopted = False
+
+            # 1. Si cambió el nombre de la cola padre, renombrar la anterior, salvo que la cola
+            #    elegida ya exista: entonces se adopta (renombrar chocaría: "already have such name").
             if old_parent_name:
                 clean_old = get_clean_parent_name(old_parent_name)
                 if clean_old != parent_name:
-                    query_old = api.path('/queue/simple').select().where(Key('name') == clean_old)
-                    existing_old = list(query_old)
-                    if existing_old:
-                        entry_id = existing_old[0].get(".id")
-                        list(api("/queue/simple/set", **{".id": entry_id, "name": parent_name, "max-limit": max_limit}))
-                        logger.info(f"Cola padre del router renombrada de '{clean_old}' a '{parent_name}' en {router.name}")
-                        return
+                    if existing:
+                        adopted = True
+                    else:
+                        existing_old = list(api.path('/queue/simple').select().where(Key('name') == clean_old))
+                        if existing_old:
+                            entry_id = existing_old[0].get(".id")
+                            list(api("/queue/simple/set", **{".id": entry_id, "name": parent_name, "max-limit": max_limit}))
+                            logger.info(f"Cola padre del router renombrada de '{clean_old}' a '{parent_name}' en {router.name}")
+                            return
 
-            # 2. Buscar si ya existe la cola con el nombre nuevo
-            query = api.path('/queue/simple').select().where(Key('name') == parent_name)
-            existing = list(query)
+            # 2. Crear la cola si no existe; si existe, actualizar su límite.
             if existing:
+                if adopted and max_limit == "0/0":
+                    # Cola adoptada sin ancho de banda configurado: se respeta su límite actual.
+                    logger.info(f"Cola padre '{parent_name}' adoptada sin cambios en {router.name}")
+                    return
                 entry_id = existing[0].get(".id")
-                # Si existe, actualizamos su límite
                 list(api("/queue/simple/set", **{".id": entry_id, "max-limit": max_limit}))
                 logger.info(f"Cola padre del router '{parent_name}' actualizada con límite {max_limit} en {router.name}")
             else:
-                # Si no existe, la creamos
                 list(api("/queue/simple/add", name=parent_name, target="0.0.0.0/0", **{"max-limit": max_limit}))
                 logger.info(f"Cola padre del router '{parent_name}' creada con límite {max_limit} en {router.name}")
     except Exception as e:
@@ -395,7 +395,7 @@ def sync_router_parent_queue(router: Router, old_parent_name: str | None = None)
 
 
 def apply_simple_queue_structure(router: Router, client_ips: list[str]) -> None:
-    """Valida Queue Types y aplica padre/independencia a las colas de clientes existentes."""
+    """Aplica padre/independencia a las colas de clientes existentes."""
     if router.speed_control_type != 'simple_queues':
         return
 
@@ -403,23 +403,17 @@ def apply_simple_queue_structure(router: Router, client_ips: list[str]) -> None:
     managed_targets = {f'{ip}/32' for ip in client_ips}
     try:
         with router_pool.connect_to(router) as api:
-            validate_simple_queue_types(api, resources)
             parent_name = None
             if resources['simple_queue_structure'] == 'parented':
                 parent_name = get_or_create_parent_queue(api, resources['parent_queue'])
                 if not parent_name or parent_name == 'none':
                     raise ValueError('No se pudo crear o localizar la cola padre')
 
-            queue_value = (
-                f"{resources['simple_queue_upload_type']}/"
-                f"{resources['simple_queue_download_type']}"
-            )
             for entry in list(api.path('/queue/simple')):
                 if entry.get('target') not in managed_targets or not entry.get('.id'):
                     continue
                 params = {
                     '.id': entry['.id'],
-                    'queue': queue_value,
                     'parent': parent_name if parent_name else 'none',
                 }
                 list(api('/queue/simple/set', **params))

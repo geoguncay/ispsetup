@@ -34,6 +34,9 @@ def process_import_job(db, job_id: uuid.UUID) -> None:
     if job.kind == "import_full":
         _run_import_full(db, job, rows)
         return
+    if job.kind == "router_sync":
+        _run_router_sync(db, job)
+        return
 
     def on_progress(processed: int, imported: int, failed: int) -> None:
         if processed % PROGRESS_EVERY and processed != len(rows):
@@ -198,6 +201,49 @@ def _run_import_full(db, job: ClientImportJob, items: list[dict]) -> None:
             "Importación completa de clientes finalizada",
             total=job.total, created_count=job.imported_count, updated_count=job.updated_count,
             failed_count=job.failed_count, groups=params.get("groups"), plan_apply=params.get("plan_apply"),
+        ),
+    )
+
+
+def _run_router_sync(db, job: ClientImportJob) -> None:
+    """Reconcilia los clientes del router con MikroTik: `params` trae `router_id` e `include_pppoe`."""
+    from app.models.router import Router
+    from app.services.router.client_backfill import sync_router_clients
+
+    params = dict(job.params or {})
+
+    def on_progress(processed: int, synced: int, pending: int) -> None:
+        job.processed, job.imported_count, job.sync_pending_count = processed, synced, pending
+        if processed % PROGRESS_EVERY and processed != job.total:
+            return
+        db.commit()
+
+    try:
+        router = db.get(Router, uuid.UUID(params["router_id"]))
+        if router is None:
+            raise ValueError("Router no encontrado.")
+        result = sync_router_clients(db, router, include_pppoe=params.get("include_pppoe", False), on_progress=on_progress)
+        job.processed, job.imported_count, job.sync_pending_count = result["total"], result["synced"], result["pending"]
+        job.total = max(job.total, result["total"])
+        job.status = "done"
+    except Exception as exc:
+        db.rollback()
+        logger.exception("[RouterSync] trabajo %s falló", job.id)
+        job.status = "failed"
+        job.error = str(exc)[:500]
+    finally:
+        job.finished_at = datetime.now(timezone.utc)
+        db.commit()
+
+    user = db.get(User, job.user_id) if job.user_id else None
+    log_event(
+        db, AuditAction.ROUTER_CLIENT_SYNC,
+        entity_type="Router", entity_id=params.get("router_id"),
+        entity_name=params.get("router_name"),
+        user_id=job.user_id, user_name=user.name if user else None,
+        detail=audit_detail(
+            "Sincronización de clientes con el router finalizada",
+            total=job.total, synced_count=job.imported_count, pending_count=job.sync_pending_count,
         ),
     )
 

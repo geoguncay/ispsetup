@@ -33,6 +33,10 @@ class Router(Base):
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # "Conectado a": equipo aguas arriba del que cuelga este router (topología). Manual.
+    # uplink_type: 'load_balancer' | 'router'.
+    uplink_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    uplink_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(native_uuid=False), nullable=True, index=True)
     traffic_monitoring: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     speed_control: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     sync_logs: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)

@@ -3,6 +3,7 @@ Servicio MikroTik para gestionar direcciones IP en el firewall address-list.
 """
 import logging
 from app.models.router import Router
+from app.services.router.api_session import use_api
 from app.services.router.router_pool import router_pool
 from app.services.router.router_resources import resource_name
 from librouteros.query import Key
@@ -33,18 +34,22 @@ def get_clean_list_name(name: str | None) -> str:
     return name_clean
 
 
-def sync_ip_in_address_list(router: Router, ip: str, client_name: str, list_name: str | None = None) -> None:
+def sync_ip_in_address_list(
+    router: Router, ip: str, client_name: str, list_name: str | None = None, api=None
+) -> None:
     """
     Sincroniza una IP estática en la lista de firewall especificada de MikroTik.
     Crea la entrada si no existe, o actualiza el comentario si difiere.
     Remueve la IP de otras listas (excepto suspendidos/suspendidos) si cambió de lista.
     """
+    if not router.settings_configured:
+        return
     if router.speed_control_type != 'pcq_addresslist':
         return
     list_name = list_name or resource_name(router, 'speed_control', 'client_address_list')
 
     try:
-        with router_pool.connect_to(router) as api:
+        with use_api(router, api) as api:
             list_key = Key('list')
             address_key = Key('address')
 
@@ -135,6 +140,32 @@ def fetch_clients_from_address_list(router: Router, list_name: str = "isp_client
         raise e
 
 
+def _regex_filter(key: str, pattern: str):
+    """Filtro de la API de RouterOS por expresión regular (`?~clave=patrón`)."""
+    yield f'?~{key}={pattern}'
+
+
+def drop_established_connections(api, ip: str) -> int:
+    """Elimina del seguimiento de conexiones las del cliente (origen o destino).
+
+    Una IP en la lista de suspendidos solo afecta a conexiones NUEVAS si hay FastTrack:
+    las ya establecidas siguen pasando hasta que expiran. Es un paso de mejor esfuerzo:
+    un fallo aquí nunca debe impedir la suspensión.
+    """
+    removed = 0
+    try:
+        for key in ('src-address', 'dst-address'):
+            pattern = f'^{ip.replace(".", chr(92) + ".")}:'
+            entries = list(api.path('/ip/firewall/connection').select().where(_regex_filter(key, pattern)))
+            for entry in entries:
+                if entry.get('.id'):
+                    list(api('/ip/firewall/connection/remove', **{'.id': entry['.id']}))
+                    removed += 1
+    except Exception as exc:
+        logger.warning("No se pudieron cerrar las conexiones establecidas de %s: %s", ip, exc)
+    return removed
+
+
 def suspend_ip_in_firewall(router: Router, ip: str, client_name: str) -> None:
     """
     Agrega una dirección IP a la lista de suspendidos configurada del router.
@@ -159,6 +190,7 @@ def suspend_ip_in_firewall(router: Router, ip: str, client_name: str) -> None:
             else:
                 list(api("/ip/firewall/address-list/add", list=suspend_list, address=ip, comment=client_name))
                 logger.info(f"IP {ip} agregada a lista '{suspend_list}' en {router.name}")
+            drop_established_connections(api, ip)
     except Exception as e:
         logger.error(f"Error al suspender IP {ip} en {router.name}: {e}")
         raise e

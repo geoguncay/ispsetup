@@ -26,8 +26,12 @@ from app.services.router.pppoe import (
 from app.services.router.address_list import fetch_clients_from_address_list
 from app.services.router.queue import fetch_queues, get_parent_queue_limit, update_parent_queue_limit
 from app.schemas.router import (
+    RouterUplinkUpdate,
     RouterCreate,
     RouterRead,
+    SecurityMode,
+    SpeedControlType,
+    TrafficAccounting,
     RouterStatus,
     RouterSettingsUpdate,
     RouterTestPayload,
@@ -212,6 +216,26 @@ def test_unsaved_router_connection(
         return result
 
 
+@router.get("/operation-profiles", response_model=dict)
+def list_operation_profiles(_: CurrentUser) -> dict:
+    """Perfiles de operación predefinidos (seguridad + tráfico + velocidad)."""
+    from dataclasses import asdict
+    from app.services.router.operation_profiles import PROFILES
+    return {"profiles": [asdict(p) for p in PROFILES]}
+
+
+@router.get("/settings-compatibility", response_model=dict)
+def check_settings_compatibility(
+    security_mode: SecurityMode,
+    traffic_accounting: TrafficAccounting,
+    speed_control_type: SpeedControlType,
+    _: CurrentUser,
+) -> dict:
+    """Evalúa una combinación de modos: errores que la bloquean y advertencias."""
+    from app.services.router.operation_profiles import check_compatibility
+    return check_compatibility(security_mode, traffic_accounting, speed_control_type)
+
+
 @router.get("/{router_id}", response_model=RouterRead)
 async def get_router(router_id: uuid.UUID, db: DBSession, _: CurrentUser) -> dict:
     r = db.get(Router, router_id)
@@ -323,7 +347,18 @@ def update_router_settings(
     if not router or not router.active:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
+    from app.services.router.operation_profiles import check_compatibility
+    compatibility = check_compatibility(
+        payload.security_mode, payload.traffic_accounting, payload.speed_control_type
+    )
+    if not compatibility["valid"]:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=" ".join(compatibility["errors"]),
+        )
+
     settings = payload.model_dump(exclude_none=True)
+    first_apply = not router.settings_configured
     resource_config_supplied = "resource_config" in settings
     old_parent_name = None
     old_resource_config = None
@@ -394,6 +429,184 @@ def update_router_settings(
         detail={"changed_settings": sorted(changes)},
     )
     return router
+
+
+TOPOLOGY_CACHE_TTL = 15  # segundos: evita que varias pestañas abiertas consulten el router a la vez
+
+
+async def _device_status(kind: str, device_id: str) -> str | None:
+    """Estado cacheado (health check) de un router o balanceador; None si no hay dato."""
+    if kind == "router":
+        cached = await get_cached_router_status(device_id)
+    else:
+        from app.services.load_balancer.health import get_cached_load_balancer_status
+
+        cached = await get_cached_load_balancer_status(device_id)
+    return cached.status if cached else None
+
+
+async def _topology_context(db, target: Router) -> dict:
+    """Relaciones de la topología guardadas en la base (no vienen del router, no se cachean)."""
+    from app.models.load_balancer import LoadBalancer
+    from app.services.router.uplinks import client_counts, get_downstream, get_upstream
+
+    upstream = get_upstream(db, target)
+    upstream_data = None
+    if upstream is not None:
+        kind = "load_balancer" if isinstance(upstream, LoadBalancer) else "router"
+        upstream_data = {
+            "type": kind, "id": str(upstream.id), "name": upstream.name, "ip": upstream.ip,
+            "status": await _device_status("router" if kind == "router" else "lb", str(upstream.id)),
+        }
+    downstream = []
+    for child in get_downstream(db, target):
+        counts = client_counts(db, child)
+        downstream.append({
+            "type": "router", "id": str(child.id), "name": child.name, "ip": child.ip,
+            "status": await _device_status("router", str(child.id)),
+            "clients": sum(counts.values()),
+        })
+    return {"upstream": upstream_data, "downstream": downstream, "clients": client_counts(db, target)}
+
+
+@router.get("/{router_id}/topology")
+async def get_router_topology(router_id: uuid.UUID, db: DBSession, _: CurrentUser) -> dict:
+    """Puertos del router, su función, y sus conexiones (aguas arriba y abajo). Solo lectura."""
+    import asyncio
+    import json
+
+    from app.core.redis import redis_client
+    from app.services.router.topology import read_router_topology
+
+    target = db.get(Router, router_id)
+    if not target or not target.active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
+    cache_key = f"router:topology:{router_id}"
+    cached = await redis_client.get(cache_key)
+    if cached:
+        topology = json.loads(cached)
+    else:
+        try:
+            topology = await asyncio.to_thread(read_router_topology, target)
+        except RouterConnectionError as exc:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=f"No se pudo leer el router: {exc}") from exc
+        except Exception as exc:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"No se pudo leer la topología: {exc}") from exc
+        await redis_client.setex(cache_key, TOPOLOGY_CACHE_TTL, json.dumps(topology))
+    from app.services.router.topology_alerts import build_alerts
+    from app.services.router.uplinks import match_neighbors
+
+    context = await _topology_context(db, target)
+    topology = {**topology, "neighbors": match_neighbors(db, target, topology)}
+    alerts = build_alerts(topology, context["upstream"], context["downstream"], sum(context["clients"].values()))
+    return {**topology, **context, "alerts": alerts}
+
+
+@router.put("/{router_id}/uplink", response_model=RouterRead)
+async def set_router_uplink(
+    router_id: uuid.UUID, payload: RouterUplinkUpdate, db: DBSession, current_user: AdminOnly
+) -> dict:
+    """Define de qué equipo cuelga el router (topología). No modifica ningún equipo."""
+    from app.services.router.uplinks import UplinkError, validate_uplink
+
+    target = db.get(Router, router_id)
+    if not target or not target.active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
+    try:
+        validate_uplink(db, target, payload.uplink_type, payload.uplink_id)
+    except UplinkError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    before = {"uplink_type": target.uplink_type, "uplink_id": str(target.uplink_id) if target.uplink_id else None}
+    target.uplink_type, target.uplink_id = payload.uplink_type, payload.uplink_id
+    db.commit()
+    db.refresh(target)
+    log_event(
+        db, AuditAction.UPDATE_GATEWAY,
+        entity_type="Router", entity_id=str(target.id), entity_name=target.name,
+        user_id=current_user.id, user_name=current_user.name,
+        detail=audit_detail(
+            "Conexión aguas arriba actualizada",
+            changes={"uplink": {"before": before, "after": {"uplink_type": payload.uplink_type, "uplink_id": str(payload.uplink_id) if payload.uplink_id else None}}},
+        ),
+    )
+    cached = await get_cached_router_status(str(target.id))
+    return _enrich_with_status(target, cached)
+
+
+@router.get("/{router_id}/stats")
+def get_router_stats(
+    router_id: uuid.UUID, db: DBSession, _: AdminOrTechnician, period: str = "24h",
+) -> dict:
+    """Disponibilidad del router y clientes con más consumo en el periodo (24h, 7d o 30d)."""
+    from app.services.router.stats import PERIODS, router_stats
+
+    if period not in PERIODS:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Periodo no válido")
+    target = db.get(Router, router_id)
+    if not target or not target.active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
+    return router_stats(db, router_id, period)
+
+
+@router.get("/{router_id}/stats/commercial")
+def get_router_commercial_stats(
+    router_id: uuid.UUID, db: DBSession, _: AdminOrTechnician, period: str = "7d",
+) -> dict:
+    """Planes e ingresos, clientes al tope de su plan, horas pico y clientes sin uso."""
+    from app.services.router.stats import PERIODS, commercial_stats
+
+    if period not in PERIODS:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Periodo no válido")
+    target = db.get(Router, router_id)
+    if not target or not target.active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
+    return commercial_stats(db, router_id, period)
+
+
+@router.get("/{router_id}/stats/resources")
+def get_router_resources_history(
+    router_id: uuid.UUID, db: DBSession, _: AdminOrTechnician, period: str = "24h",
+) -> dict:
+    """CPU, memoria, disco, temperatura y sesiones del router: valores actuales y serie del periodo."""
+    from app.services.router.resources import PERIOD_DELTA, read_resources
+
+    if period not in PERIOD_DELTA:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Periodo no válido")
+    target = db.get(Router, router_id)
+    if not target or not target.active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
+    return read_resources(db, router_id, period)
+
+
+@router.post("/{router_id}/sync-clients", status_code=status.HTTP_202_ACCEPTED)
+def start_router_client_sync(router_id: uuid.UUID, db: DBSession, current_user: AdminOrTechnician) -> dict:
+    """Reconcilia en segundo plano los clientes del router con MikroTik; devuelve el trabajo para ver su avance.
+
+    Recrea las colas y listas que falten (p. ej. borradas a mano). El primer guardado de ajustes
+    incluye también a los clientes PPPoE.
+    """
+    from app.api.clients import _enqueue_job
+    from app.models.client_import_job import ClientImportJob
+    from app.services.router.client_backfill import count_router_clients
+
+    target = db.get(Router, router_id)
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
+    if not target.settings_configured:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Configura y aplica los ajustes del router primero.")
+    include_pppoe = db.query(ClientImportJob).filter(
+        ClientImportJob.kind == "router_sync",
+        ClientImportJob.status == "done",
+        ClientImportJob.params["router_id"].as_string() == str(router_id),
+    ).first() is None
+    job = ClientImportJob(
+        user_id=current_user.id, kind="router_sync",
+        total=count_router_clients(db, target, include_pppoe),
+        params={"router_id": str(router_id), "router_name": target.name, "include_pppoe": include_pppoe},
+    )
+    db.add(job)
+    db.commit()
+    return _enqueue_job(db, job, [str(job.id)])
 
 
 @router.delete("/{router_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -578,6 +791,24 @@ def get_router_logs(
         return {"logs": entries, "total": len(raw)}
     except RouterConnectionError as e:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+
+
+@router.get("/{router_id}/resources", response_model=dict)
+def get_router_resources(router_id: uuid.UUID, db: DBSession, _: AdminOrTechnician) -> dict:
+    """Address-lists, Queue Types y colas simples del router, para elegirlos o crear nuevos."""
+    r = db.get(Router, router_id)
+    if not r or not r.active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
+
+    from app.services.router.router_inventory import list_router_resources
+    try:
+        with router_pool.connect_to(r) as api_conn:
+            return list_router_resources(api_conn)
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Fallo al conectar con el router MikroTik: {str(e)}"
+        )
 
 
 @router.get("/{router_id}/address-lists", response_model=list[str])

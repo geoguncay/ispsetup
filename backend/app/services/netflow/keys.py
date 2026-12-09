@@ -4,3 +4,9 @@
 # latido (`router_poll_ticks.flow_ok`). TTL > intervalo de volcado (5 s) con margen.
 NETFLOW_SEEN_KEY = "netflow:seen:{router_id}"
 NETFLOW_SEEN_TTL_SECONDS = 30
+
+# Sesiones PPPoE activas de un router: {ip: client_id}. Las escribe el sondeo (que lee
+# /ppp/active) y las lee el colector NetFlow para atribuir flujos a clientes PPPoE, cuya IP
+# cambia con cada sesión. TTL corto: si el sondeo deja de renovarla, las sesiones caducan.
+PPP_SESSIONS_KEY = "router:ppp_sessions:{router_id}"
+PPP_SESSIONS_TTL_SECONDS = 30

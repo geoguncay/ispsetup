@@ -39,7 +39,7 @@ export function RouterLocationCard({ router, allClients, isAdmin, onEditLocation
               <div className="space-y-3 text-xs">
 
                 {/* Mapa adaptado dentro de la tarjeta de coordenadas */}
-                <div className="rounded-lg overflow-hidden h-[240px] border border-border/40 relative shadow-sm z-10">
+                <div className="rounded-lg overflow-hidden h-80 border border-border/40 relative shadow-sm z-10">
                   <MapContainer
                     center={[router.latitude, router.longitude]}
                     zoom={13}

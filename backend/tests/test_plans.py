@@ -219,3 +219,53 @@ def test_delete_plan_success(client: TestClient):
         headers={"Authorization": f"Bearer {token}"},
     )
     assert get_resp.status_code == 404
+
+
+def _admin_headers(client: TestClient) -> dict:
+    login = client.post("/api/auth/login", json={"email": "admin@test.com", "password": "adminpass123"})
+    return {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+
+_PLAN = {
+    "name": "Plan Rafaga", "speed_down_kbps": 10000, "speed_up_kbps": 5000, "price": 20.0,
+}
+_BURST = {
+    "burst_limit_down_kbps": 20000, "burst_limit_up_kbps": 10000,
+    "burst_threshold_down_kbps": 5000, "burst_threshold_up_kbps": 2500,
+    "burst_time_seconds": 16,
+}
+
+
+def test_create_plan_with_burst(client: TestClient):
+    response = client.post("/api/plans", headers=_admin_headers(client), json={**_PLAN, **_BURST})
+    assert response.status_code == 201
+    assert response.json()["burst_time_seconds"] == 16
+    assert response.json()["burst_limit_down_kbps"] == 20000
+
+
+def test_create_plan_rejects_incomplete_burst(client: TestClient):
+    response = client.post(
+        "/api/plans", headers=_admin_headers(client),
+        json={**_PLAN, "burst_limit_down_kbps": 20000},
+    )
+    assert response.status_code == 422
+
+
+def test_create_plan_rejects_burst_not_above_plan_speed(client: TestClient):
+    response = client.post(
+        "/api/plans", headers=_admin_headers(client),
+        json={**_PLAN, **_BURST, "burst_limit_down_kbps": 10000},
+    )
+    assert response.status_code == 422
+
+
+def test_update_plan_validates_burst_against_new_speed(client: TestClient):
+    headers = _admin_headers(client)
+    plan_id = client.post("/api/plans", headers=headers, json={**_PLAN, **_BURST}).json()["id"]
+
+    # Subir la velocidad del plan por encima de la ráfaga la deja inválida.
+    response = client.put(f"/api/plans/{plan_id}", headers=headers, json={"speed_down_kbps": 30000})
+    assert response.status_code == 422
+
+    # Renombrar no toca la ráfaga y sigue siendo válido.
+    assert client.put(f"/api/plans/{plan_id}", headers=headers, json={"name": "Otro"}).status_code == 200

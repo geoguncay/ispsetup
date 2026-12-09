@@ -60,12 +60,49 @@ def _ispsetup_ip() -> str:
     return ip
 
 
+PPP_SECURITY_MODES = ('ppp_api', 'ppp_static_api')
+# Modos con clientes de IP estática: son los que suspenden con la lista de suspendidos.
+STATIC_SECURITY_MODES = ('none_api', 'ppp_static_api')
+SUSPEND_RULE_COMMENT = 'ISPSETUP suspendidos'
+
+
+def _remove_suspend_firewall_rule(api) -> None:
+    for entry in list(api.path('/ip/firewall/filter').select().where(Key('comment') == SUSPEND_RULE_COMMENT)):
+        list(api('/ip/firewall/filter/remove', **{'.id': entry['.id']}))
+
+
+def configure_suspend_firewall_rule(api, router: Router) -> None:
+    """Crea (o retira) la regla que bloquea el tráfico de la lista de suspendidos."""
+    security = get_router_resource_config(router)['security']
+    wanted = router.security_mode in STATIC_SECURITY_MODES and bool(security['suspend_firewall_rule'])
+    if not wanted:
+        _remove_suspend_firewall_rule(api)
+        return
+
+    params = {
+        'chain': 'forward',
+        'src-address-list': get_suspend_list_name(router),
+        'action': 'drop',
+        'disabled': 'no',
+    }
+    existing = list(api.path('/ip/firewall/filter').select().where(Key('comment') == SUSPEND_RULE_COMMENT))
+    if existing:
+        list(api('/ip/firewall/filter/set', **{'.id': existing[0]['.id'], **params}))
+        return
+    # Al inicio de la cadena, antes de las reglas que aceptan el tráfico.
+    first_rule = list(api.path('/ip/firewall/filter'))
+    if first_rule and first_rule[0].get('.id'):
+        params['place-before'] = first_rule[0]['.id']
+    list(api('/ip/firewall/filter/add', comment=SUSPEND_RULE_COMMENT, **params))
+
+
 def configure_security(api, router: Router) -> None:
-    """Configura el accounting local de PPP según el modo de seguridad del Router."""
+    """Configura el accounting local de PPP y la regla de suspendidos según el modo de seguridad."""
     list(api('/ppp/aaa/set', **{
         'use-radius': 'no',
-        'accounting': 'yes' if router.security_mode == 'ppp_api' else 'no',
+        'accounting': 'yes' if router.security_mode in PPP_SECURITY_MODES else 'no',
     }))
+    configure_suspend_firewall_rule(api, router)
 
 
 def _ensure_traffic_flow_target(api) -> None:
@@ -112,27 +149,6 @@ def _missing_accounting_menu(exc: Exception) -> bool:
 def configure_traffic_accounting(api, traffic_accounting: str) -> None:
     """Activa el modo de accounting seleccionado y desactiva los mecanismos alternativos."""
     routeros_major = _routeros_major_version(api)
-    if traffic_accounting == 'accounting_v6':
-        ip = _ispsetup_ip()
-        if routeros_major is not None and routeros_major >= 7:
-            raise RouterConfigurationError(
-                'Accounting solamente está disponible en RouterOS 6.x. Seleccione Traffic Flow para RouterOS 7.x.'
-            )
-        list(api('/ip/traffic-flow/set', enabled='no'))
-        try:
-            list(api('/ip/accounting/set', enabled='yes'))
-            list(api('/ip/accounting/web-access/set', **{
-                'accessible-via-web': 'yes',
-                'address': f'{ip}/32',
-            }))
-        except Exception as exc:
-            if _missing_accounting_menu(exc):
-                raise RouterConfigurationError(
-                    'Este Router no soporta IP Accounting. Seleccione Traffic Flow.'
-                ) from exc
-            raise
-        return
-
     if traffic_accounting in ('queue_accounting', 'none'):
         if routeros_major is None or routeros_major < 7:
             try:
@@ -159,10 +175,15 @@ def configure_traffic_accounting(api, traffic_accounting: str) -> None:
     _ensure_traffic_flow_target(api)
 
 
-def _ensure_named_resource(api, path: str, add_command: str, name: str, params: dict) -> None:
+def _ensure_named_resource(
+    api, path: str, add_command: str, name: str, params: dict, *, update_existing: bool = True
+) -> None:
+    """Crea el recurso si falta. Si ya existe lo actualiza, salvo `update_existing=False`
+    (el recurso es del usuario: se adopta tal cual, sin modificar su definición)."""
     existing = list(api.path(path).select().where(Key('name') == name))
     if existing:
-        list(api(add_command.replace('/add', '/set'), **{'.id': existing[0]['.id'], **params}))
+        if update_existing:
+            list(api(add_command.replace('/add', '/set'), **{'.id': existing[0]['.id'], **params}))
     else:
         list(api(add_command, name=name, **params))
 
@@ -192,10 +213,12 @@ def ensure_pcq_parent_rules(api, address_list: str, names: dict | None = None) -
     _ensure_named_resource(
         api, '/queue/type', '/queue/type/add', names['pcq_upload_type'],
         {'kind': 'pcq', 'pcq-classifier': 'src-address'},
+        update_existing=False,
     )
     _ensure_named_resource(
         api, '/queue/type', '/queue/type/add', names['pcq_download_type'],
         {'kind': 'pcq', 'pcq-classifier': 'dst-address'},
+        update_existing=False,
     )
     _ensure_mangle_rule(api, names['upload_mangle_comment'], {
         'chain': 'forward',
@@ -250,7 +273,7 @@ def apply_router_configuration(router: Router, changed_fields: set[str]) -> None
 
     try:
         with router_pool.connect_to(router) as api:
-            if 'security_mode' in changes:
+            if {'security_mode', 'resource_config'}.intersection(changes):
                 configure_security(api, router)
             if 'traffic_accounting' in changes:
                 configure_traffic_accounting(api, router.traffic_accounting)
@@ -280,6 +303,9 @@ def migrate_router_resource_names(router: Router, old_config: dict) -> None:
             ):
                 if old_name == new_name:
                     continue
+                if list(api.path('/ip/firewall/address-list').select().where(list_key == new_name)):
+                    # La lista elegida ya existe en el router: se adopta; no se mezclan entradas.
+                    continue
                 for entry in list(api.path('/ip/firewall/address-list').select().where(list_key == old_name)):
                     list(api('/ip/firewall/address-list/set', **{'.id': entry['.id'], 'list': new_name}))
 
@@ -291,6 +317,8 @@ def migrate_router_resource_names(router: Router, old_config: dict) -> None:
                     old_name, new_name = old_speed[key], new_speed[key]
                     if old_name == new_name:
                         continue
+                    if list(api.path(path).select().where(Key('name') == new_name)):
+                        continue  # el recurso elegido ya existe: se adopta, no se renombra otro sobre él
                     entries = list(api.path(path).select().where(Key('name') == old_name))
                     for entry in entries:
                         list(api(set_command, **{'.id': entry['.id'], 'name': new_name}))
@@ -339,6 +367,7 @@ def cleanup_router_configuration(
         'ppp_profiles': 0,
         'traffic_targets': 0,
         'radius_clients': 0,
+        'suspend_firewall_rules': 0,
     }
     targets = {f'{ip}/32' for ip in client_ips}
     configured_resources = get_router_resource_config(router)
@@ -371,6 +400,13 @@ def cleanup_router_configuration(
                     '/radius/remove',
                     lambda entry: entry.get('address') == ispsetup_ip,
                 )
+
+            summary['suspend_firewall_rules'] = _remove_entries(
+                api,
+                '/ip/firewall/filter',
+                '/ip/firewall/filter/remove',
+                lambda entry: entry.get('comment') == SUSPEND_RULE_COMMENT,
+            )
 
             # Exportadores de tráfico del ISPSETUP. Accounting no existe en RouterOS 7.
             remaining_traffic_targets = list(api.path('/ip/traffic-flow/target'))

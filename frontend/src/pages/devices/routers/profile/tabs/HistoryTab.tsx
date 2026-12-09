@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Server, Wifi, WifiOff, Download, UserPlus, UserX, UserCheck, Zap, ToggleLeft,
@@ -6,8 +6,12 @@ import {
 } from 'lucide-react'
 import api from '@/services/api'
 import { useTimeFormat } from '@/hooks/useDateFormat'
+import { PaginationBar } from '@/pages/devices/shared/PaginationBar'
+import { describeEvent } from '../eventDescription'
 
-const AUDIT_META: Record<string, { label: string; color: string; icon: React.ComponentType<any> }> = {
+const PAGE_SIZE = 10
+
+export const AUDIT_META: Record<string, { label: string; color: string; icon: React.ComponentType<any> }> = {
     CREATE_GATEWAY:  { label: 'Router creado',       color: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20', icon: Server },
     UPDATE_GATEWAY:  { label: 'Configuración editada', color: 'text-amber-400 bg-amber-500/10 border-amber-500/20',      icon: Server },
     DELETE_GATEWAY:  { label: 'Router eliminado',    color: 'text-red-400 bg-red-500/10 border-red-500/20',            icon: Server },
@@ -19,6 +23,11 @@ const AUDIT_META: Record<string, { label: string; color: string; icon: React.Com
     ACTIVATE_CLIENT: { label: 'Cliente activado',     color: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20', icon: UserCheck },
     ASSIGN_PLAN:     { label: 'Plan asignado',        color: 'text-brand-400 bg-brand-500/10 border-brand-500/20',      icon: Zap },
     TOGGLE_QUEUE:    { label: 'Cola modificada',      color: 'text-amber-400 bg-amber-500/10 border-amber-500/20',      icon: ToggleLeft },
+    TEST_GATEWAY_CONNECTION: { label: 'Prueba de conexión', color: 'text-sky-400 bg-sky-500/10 border-sky-500/20', icon: Wifi },
+    ROUTER_CLIENT_SYNC: { label: 'Clientes sincronizados', color: 'text-brand-400 bg-brand-500/10 border-brand-500/20', icon: RefreshCw },
+    SYNC_GATEWAY: { label: 'Router sincronizado', color: 'text-brand-400 bg-brand-500/10 border-brand-500/20', icon: RefreshCw },
+    SYNC_PPPOE_PROFILES: { label: 'Perfiles PPPoE sincronizados', color: 'text-brand-400 bg-brand-500/10 border-brand-500/20', icon: RefreshCw },
+    UPDATE_GATEWAY_QUEUE: { label: 'Cola padre actualizada', color: 'text-amber-400 bg-amber-500/10 border-amber-500/20', icon: ToggleLeft },
 }
 
 interface HistoryTabProps {
@@ -26,9 +35,10 @@ interface HistoryTabProps {
   pollingPaused: boolean
 }
 
-/** Historial ISP: eventos de auditoría de este router. */
+/** Historial: eventos de auditoría de este router. */
 export function HistoryTab({ routerId: id, pollingPaused }: HistoryTabProps) {
   const hour12 = useTimeFormat() === '12H'
+  const [page, setPage] = useState(1)
 
   const { data: auditData, isFetching: fetchingAudit, refetch: refetchAudit } = useQuery<{
     items: Array<{
@@ -38,13 +48,14 @@ export function HistoryTab({ routerId: id, pollingPaused }: HistoryTabProps) {
     }>
     total: number
   }>({
-    queryKey: ['router-audit', id],
+    queryKey: ['router-audit', id, page],
     queryFn: async () => {
       const { data } = await api.get('/audit-logs', {
-        params: { entity_id: id, limit: 100 }
+        params: { entity_id: id, skip: (page - 1) * PAGE_SIZE, limit: PAGE_SIZE }
       })
       return data
     },
+    placeholderData: (previous) => previous,
     refetchInterval: pollingPaused ? false : 15_000,
   })
 
@@ -97,24 +108,10 @@ export function HistoryTab({ routerId: id, pollingPaused }: HistoryTabProps) {
                           icon: ClipboardList,
                         }
                         const Icon = meta.icon
-                        const detail = entry.detail
-                        const detailText = detail
-                          ? Object.entries(detail)
-                              .filter(([k]) => k !== 'source')
-                              .map(([k, v]) => {
-                                if (k === 'reason') return `Motivo: ${v}`
-                                if (k === 'plan_name') return `Plan: ${v}`
-                                if (k === 'imported_count') return `${v} importados`
-                                if (k === 'disabled') return v ? 'Deshabilitada' : 'Habilitada'
-                                if (k === 'ip') return `IP: ${v}`
-                                return null
-                              })
-                              .filter(Boolean)
-                              .join(' · ')
-                          : ''
+                        const detailLines = describeEvent(entry.action, entry.detail)
                         return (
                           <tr key={entry.id} className="hover:bg-secondary/30 transition-colors">
-                            <td className="whitespace-nowrap">
+                            <td className="md:whitespace-nowrap">
                               <span className="text-xs font-mono text-muted-foreground">
                                 {new Date(entry.created_at).toLocaleString('es-EC', {
                                   day: '2-digit', month: '2-digit', year: '2-digit',
@@ -123,16 +120,20 @@ export function HistoryTab({ routerId: id, pollingPaused }: HistoryTabProps) {
                                 })}
                               </span>
                             </td>
-                            <td>
-                              <span className={`inline-flex items-center gap-1.5 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${meta.color}`}>
-                                <Icon className="w-3 h-3" />
+                            <td className="md:whitespace-nowrap">
+                              <span className={`inline-flex items-center gap-1.5 text-[10px] font-bold uppercase px-2 py-0.5 rounded-lg border ${meta.color}`}>
+                                <Icon className="h-3" />
                                 {meta.label}
                               </span>
                             </td>
                             <td>
-                              <span className="text-xs text-muted-foreground">
-                                {detailText || '—'}
-                              </span>
+                              {detailLines.length > 0 ? (
+                                <ul className="space-y-0.5 text-xs text-muted-foreground">
+                                  {detailLines.map((line) => <li key={line}>{line}</li>)}
+                                </ul>
+                              ) : (
+                                <span className="text-xs text-muted-foreground">—</span>
+                              )}
                             </td>
                             <td>
                               <span className="text-xs text-foreground font-medium">
@@ -152,6 +153,10 @@ export function HistoryTab({ routerId: id, pollingPaused }: HistoryTabProps) {
                   <ClipboardList className="w-8 h-8 mx-auto mb-2 opacity-30" />
                   <p>No hay eventos registrados para este router.</p>
                 </div>
+              )}
+
+              {auditData && (
+                <PaginationBar page={page} pageSize={PAGE_SIZE} total={auditData.total} noun="eventos" onPageChange={setPage} />
               )}
 
               <p className="text-[11px] text-muted-foreground text-center">

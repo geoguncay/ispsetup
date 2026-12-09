@@ -1,12 +1,11 @@
 export const SECURITY_MODE_LABELS: Record<string, string> = {
   none_api: 'Sin autenticación · API',
   ppp_api: 'PPP · API',
-  hotspot_api: 'Hotspot · API',
+  ppp_static_api: 'PPP + IP estática · API',
 }
 
 export const TRAFFIC_ACCOUNTING_LABELS: Record<string, string> = {
   traffic_flow: 'Traffic Flow',
-  accounting_v6: 'Accounting v6',
   queue_accounting: 'Colas / Queue accounting',
   none: 'Ninguno',
 }

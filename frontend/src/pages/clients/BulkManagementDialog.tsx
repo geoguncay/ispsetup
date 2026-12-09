@@ -64,6 +64,7 @@ const KIND_LABELS: Record<string, string> = {
   export: 'Exportación',
   change_plan: 'Cambio de plan',
   migrate_router: 'Migración de router',
+  router_sync: 'Sincronización de router',
 }
 
 const STATUS_LABELS: Record<BulkJob['status'], string> = {

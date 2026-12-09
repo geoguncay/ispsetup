@@ -26,12 +26,13 @@ from app.core.config import settings
 from app.core.logging_config import configure_logging
 from app.core.redis import new_cache_client
 from app.models.client import Client
+from app.models.pppoe_secret import PPPoESecret
 from app.models.router import Router
 from app.models.static_ip import StaticIP
 from app.models.traffic_sample import TrafficSample
 from app.services.netflow.parser import TemplateFields, TemplateKey, parse_packet
 from app.services.bulk_insert import bulk_insert
-from app.services.netflow.keys import NETFLOW_SEEN_KEY, NETFLOW_SEEN_TTL_SECONDS
+from app.services.netflow.keys import NETFLOW_SEEN_KEY, NETFLOW_SEEN_TTL_SECONDS, PPP_SESSIONS_KEY
 from app.services.partitions import ensure_partition_exists
 from app.services import traffic_metrics
 
@@ -68,6 +69,16 @@ def load_mappings() -> tuple[RouterMap, ClientMap, ClientNames]:
                 client_map[(router_id, ip)] = client_id
                 client_names[client_id] = full_name
 
+            # Clientes PPPoE: su IP no está en la base (la asigna el router por sesión; el
+            # sondeo la publica en Redis). Aquí solo se cargan sus nombres para mostrar.
+            for client_id, full_name in (
+                db.query(PPPoESecret.client_id, Client.full_name)
+                .join(Client, PPPoESecret.client_id == Client.id)
+                .filter(PPPoESecret.router_id.in_(router_ids), Client.active == True)
+                .all()
+            ):
+                client_names[client_id] = full_name
+
         return router_map, client_map, client_names
     except Exception:
         logger.error("No se pudieron cargar los mapeos de routers/clientes para NetFlow", exc_info=True)
@@ -84,9 +95,12 @@ class NetflowCollectorProtocol(asyncio.DatagramProtocol):
         self.templates: dict[TemplateKey, TemplateFields] = {}
         self.router_map: RouterMap = {}
         self.client_map: ClientMap = {}
+        # (router_id, ip_de_sesión) -> client_id de los clientes PPPoE conectados ahora mismo.
+        self.ppp_map: ClientMap = {}
         self.accumulator: dict[tuple[uuid.UUID, uuid.UUID], dict[str, int]] = {}
         # Routers de los que llegó algún datagrama desde el último volcado (latido de NetFlow).
         self.seen_routers: set[uuid.UUID] = set()
+        self._unknown_exporters: set[str] = set()
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         self.transport = transport
@@ -95,18 +109,30 @@ class NetflowCollectorProtocol(asyncio.DatagramProtocol):
         exporter_ip = addr[0]
         router_id = self.router_map.get(exporter_ip)
         if router_id is None:
-            return  # No es (o ya no es) un Router activo en modo Traffic Flow.
+            # No es (o ya no es) un Router activo en modo Traffic Flow. Se avisa una vez por
+            # origen: tras un NAT (p. ej. Docker Desktop) la IP de origen no coincide con la del router.
+            if exporter_ip not in self._unknown_exporters:
+                self._unknown_exporters.add(exporter_ip)
+                logger.warning(
+                    "NetFlow: datagramas descartados desde %s, que no corresponde a ningún router en modo Traffic Flow (%s).",
+                    exporter_ip, ", ".join(sorted(self.router_map)) or "ninguno",
+                )
+            return
         self.seen_routers.add(router_id)
 
         for record in parse_packet(data, exporter_ip, self.templates):
             if record.src_addr:
-                client_id = self.client_map.get((router_id, record.src_addr))
+                client_id = self._client_for(router_id, record.src_addr)
                 if client_id:
                     self._accumulate(router_id, client_id, tx=record.in_bytes)
             if record.dst_addr:
-                client_id = self.client_map.get((router_id, record.dst_addr))
+                client_id = self._client_for(router_id, record.dst_addr)
                 if client_id:
                     self._accumulate(router_id, client_id, rx=record.in_bytes)
+
+    def _client_for(self, router_id: uuid.UUID, addr: str) -> uuid.UUID | None:
+        key = (router_id, addr)
+        return self.client_map.get(key) or self.ppp_map.get(key)
 
     def _accumulate(self, router_id: uuid.UUID, client_id: uuid.UUID, rx: int = 0, tx: int = 0) -> None:
         bucket = self.accumulator.setdefault((router_id, client_id), {"rx": 0, "tx": 0})
@@ -125,6 +151,28 @@ async def _mapping_refresh_loop(protocol: NetflowCollectorProtocol, client_names
         client_names.clear()
         client_names.update(names)
         await asyncio.sleep(settings.NETFLOW_MAPPING_REFRESH_SECONDS)
+
+
+async def load_ppp_sessions(redis_conn, router_ids) -> ClientMap:
+    """Lee de Redis las sesiones PPPoE activas que publica el sondeo. Nunca lanza."""
+    sessions: ClientMap = {}
+    for router_id in router_ids:
+        try:
+            raw = await redis_conn.get(PPP_SESSIONS_KEY.format(router_id=router_id))
+            if not raw:
+                continue
+            for ip, client_id in json.loads(raw).items():
+                sessions[(router_id, ip)] = uuid.UUID(client_id)
+        except Exception:
+            logger.warning("No se pudieron leer las sesiones PPPoE del router %s", router_id, exc_info=True)
+    return sessions
+
+
+async def _ppp_refresh_loop(protocol: NetflowCollectorProtocol, redis_conn) -> None:
+    # La IP de un cliente PPPoE cambia con cada sesión: se refresca a la cadencia del sondeo.
+    while True:
+        protocol.ppp_map = await load_ppp_sessions(redis_conn, list(protocol.router_map.values()))
+        await asyncio.sleep(5)
 
 
 async def _flush(protocol: NetflowCollectorProtocol, redis_conn, client_names: ClientNames, interval: int) -> None:
@@ -267,12 +315,14 @@ async def run() -> None:
 
     refresh_task = asyncio.create_task(_mapping_refresh_loop(protocol, client_names))
     flush_task = asyncio.create_task(_flush_loop(protocol, redis_conn, client_names))
+    ppp_task = asyncio.create_task(_ppp_refresh_loop(protocol, redis_conn))
 
     try:
         await stop_event.wait()
     finally:
         refresh_task.cancel()
         flush_task.cancel()
+        ppp_task.cancel()
         transport.close()
         await redis_conn.aclose()
         logger.info("Colector NetFlow detenido.")

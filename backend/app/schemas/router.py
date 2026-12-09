@@ -7,13 +7,14 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-SecurityMode = Literal['none_api', 'ppp_api', 'hotspot_api']
-TrafficAccounting = Literal['traffic_flow', 'accounting_v6', 'queue_accounting', 'none']
+SecurityMode = Literal['none_api', 'ppp_api', 'ppp_static_api']
+TrafficAccounting = Literal['traffic_flow', 'queue_accounting', 'none']
 SpeedControlType = Literal['pcq_addresslist', 'simple_queues', 'dhcp_lease_dynamic', 'none']
 
 
 class SecurityResourceConfig(BaseModel):
     suspend_list: str = Field(default='suspendidos', min_length=1, max_length=100)
+    suspend_firewall_rule: bool = False
 
 
 class TrafficResourceConfig(BaseModel):
@@ -24,8 +25,6 @@ class TrafficResourceConfig(BaseModel):
 class SpeedControlResourceConfig(BaseModel):
     simple_queue_structure: Literal['parented', 'standalone'] = 'parented'
     parent_queue: str = Field(default='Clientes', min_length=1, max_length=100)
-    simple_queue_upload_type: str = Field(default='default-small', min_length=1, max_length=100)
-    simple_queue_download_type: str = Field(default='default-small', min_length=1, max_length=100)
     client_address_list: str = Field(default='=clientes', min_length=1, max_length=100)
     client_queue_name_template: str = Field(default='{client_name}', min_length=1, max_length=120)
     dhcp_comment_template: str = Field(default='{plan_name} | {client_name}', min_length=1, max_length=160)
@@ -99,6 +98,12 @@ class RouterCreate(BaseModel):
     zerotier_node_id: str | None = Field(default=None, max_length=20)
 
 
+class RouterUplinkUpdate(BaseModel):
+    """Equipo aguas arriba del router; `null` en ambos campos lo desvincula."""
+    uplink_type: Literal["load_balancer", "router"] | None = None
+    uplink_id: uuid.UUID | None = None
+
+
 class RouterUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=120)
     ip: str | None = Field(default=None, min_length=7, max_length=45)
@@ -162,6 +167,8 @@ class RouterRead(BaseModel):
     notes: str | None
     latitude: float | None
     longitude: float | None
+    uplink_type: str | None = None
+    uplink_id: uuid.UUID | None = None
     traffic_monitoring: bool
     speed_control: bool
     sync_logs: bool

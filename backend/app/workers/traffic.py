@@ -7,12 +7,14 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
+import re
 import uuid
 
 from sqlalchemy.orm import Session
 
 from app.core import database, redis_sync
 from app.models.router import Router
+from app.models.pppoe_secret import PPPoESecret
 from app.models.static_ip import StaticIP
 from app.models.client import Client
 from app.models.router_poll_tick import RouterPollTick
@@ -21,7 +23,8 @@ from app.core.redis import new_cache_client
 from app.workers.celery_app import celery_app
 from app.workers.locks import single_instance
 from app.services.bulk_insert import bulk_insert
-from app.services.netflow.keys import NETFLOW_SEEN_KEY
+from app.services.netflow.keys import NETFLOW_SEEN_KEY, PPP_SESSIONS_KEY, PPP_SESSIONS_TTL_SECONDS
+from app.services.router.operation_profiles import PPP_MODES
 from app.services import traffic_metrics
 from app.services.traffic_retention import run_retention
 from app.services.traffic_rollups import run_rollup
@@ -45,9 +48,28 @@ class PollResult:
     ok: bool = False
     error: str | None = None
     duration_ms: int | None = None
+    # {ip: client_id} de las sesiones PPPoE activas; None si no se pudo leer o el router no usa PPP.
+    ppp_sessions: dict[str, uuid.UUID] | None = None
 
 
-def sync_poll_router(router: Router, static_ips_map: dict, now: datetime) -> PollResult:
+# Nombre de la cola dinámica que RouterOS crea por sesión PPPoE: "<pppoe-usuario>".
+_PPPOE_QUEUE_NAME = re.compile(r"^<pppoe-(.+)>$")
+
+
+def read_ppp_sessions(api, router: Router, pppoe_users_map: dict) -> dict[str, uuid.UUID]:
+    """Lee /ppp/active y devuelve {ip_actual: client_id} de las sesiones de clientes conocidos."""
+    sessions: dict[str, uuid.UUID] = {}
+    for entry in api.path('/ppp/active'):
+        client_id = pppoe_users_map.get((router.id, entry.get("name")))
+        address = entry.get("address")
+        if client_id and address:
+            sessions[address] = client_id
+    return sessions
+
+
+def sync_poll_router(
+    router: Router, static_ips_map: dict, now: datetime, pppoe_users_map: dict | None = None
+) -> PollResult:
     """
     Consulta síncrona a un router MikroTik para obtener Simple Queues e Interfaces.
     Diseñado para ejecutarse concurridamente en un hilo separado.
@@ -59,6 +81,15 @@ def sync_poll_router(router: Router, static_ips_map: dict, now: datetime) -> Pol
 
     try:
         with router_pool.connect_to(router) as api:
+            # 0. Sesiones PPPoE activas: la IP de un cliente PPPoE la asigna el router en cada
+            # sesión, así que se relaciona con el cliente por el nombre de usuario.
+            pppoe_users_map = pppoe_users_map or {}
+            if router.security_mode in PPP_MODES and pppoe_users_map:
+                try:
+                    result.ppp_sessions = read_ppp_sessions(api, router, pppoe_users_map)
+                except Exception as ep:
+                    logger.error(f"Error al consultar sesiones PPPoE en {router.name}: {ep}")
+
             # 1. Obtener Simple Queues (Tráfico de Clientes)
             # En modo 'traffic_flow' el colector NetFlow (app.services.netflow)
             # ya reporta el tráfico por cliente a partir de lo que el propio
@@ -80,6 +111,12 @@ def sync_poll_router(router: Router, static_ips_map: dict, now: datetime) -> Pol
                         # Extraer dirección IP (ej: de "192.168.10.15/32" -> "192.168.10.15")
                         ip = target.split('/')[0]
                         client_id = static_ips_map.get((router.id, ip))
+                        if not client_id and result.ppp_sessions:
+                            client_id = result.ppp_sessions.get(ip)
+                        if not client_id and name:
+                            pppoe_match = _PPPOE_QUEUE_NAME.match(name)
+                            if pppoe_match:
+                                client_id = pppoe_users_map.get((router.id, pppoe_match.group(1)))
 
                         if not client_id:
                             continue
@@ -290,8 +327,13 @@ def poll_traffic():
         # Asegurar partición de este mes
         ensure_partition_exists(db, now)
 
-        # Cargar routers activos
-        routers = db.query(Router).filter(Router.active == True).all()
+        # Cargar routers activos. Los de registro "Ninguno" no se sondean: no se abre conexión
+        # ni se guardan muestras ni latidos para ellos.
+        routers = (
+            db.query(Router)
+            .filter(Router.active == True, Router.traffic_accounting != "none")
+            .all()
+        )
         if not routers:
             logger.debug("No hay routers activos para monitorear.")
             return
@@ -310,6 +352,15 @@ def poll_traffic():
             (router_id, ip): client_id
             for router_id, ip, client_id in static_ips
         }
+        pppoe_users_map = {
+            (router_id, username): client_id
+            for router_id, username, client_id in (
+                db.query(PPPoESecret.router_id, PPPoESecret.ppp_username, PPPoESecret.client_id)
+                .join(Client, PPPoESecret.client_id == Client.id)
+                .filter(Client.active == True)
+                .all()
+            )
+        }
 
         # Ejecutar recolección en paralelo usando subprocesos/hilos
         async def _run_async_gathering():
@@ -321,7 +372,7 @@ def poll_traffic():
                 for r in routers:
                     # Correr en un hilo separado de forma no bloqueante
                     task = asyncio.wait_for(
-                        loop.run_in_executor(None, sync_poll_router, r, static_ips_map, now),
+                        loop.run_in_executor(None, sync_poll_router, r, static_ips_map, now, pppoe_users_map),
                         timeout=POLL_TRAFFIC_GATEWAY_TIMEOUT_SECONDS,
                     )
                     tasks.append(task)
@@ -351,6 +402,16 @@ def poll_traffic():
                     tick_records.append(await build_tick(
                         r, now, local_redis, ok=result.ok, error=result.error, duration_ms=result.duration_ms,
                     ))
+                    if result.ppp_sessions is not None:
+                        # El colector NetFlow las usa para atribuir flujos a clientes PPPoE.
+                        try:
+                            await local_redis.setex(
+                                PPP_SESSIONS_KEY.format(router_id=r.id),
+                                PPP_SESSIONS_TTL_SECONDS,
+                                json.dumps({ip: str(cid) for ip, cid in result.ppp_sessions.items()}),
+                            )
+                        except Exception as ppp_err:
+                            logger.warning(f"No se pudieron guardar las sesiones PPPoE de {r.name}: {ppp_err}")
                     client_samples, interface_samples = result.client_samples, result.interface_samples
                     published_clients += len(client_samples)
 

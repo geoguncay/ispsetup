@@ -5,6 +5,7 @@ import asyncio
 import logging
 
 from app.core.database import SessionLocal
+from app.core.redis import new_cache_client
 from app.models.load_balancer import LoadBalancer
 from app.services.load_balancer.health import check_load_balancer_health
 from app.workers.celery_app import celery_app
@@ -26,13 +27,18 @@ def check_all_load_balancers(self):
         logger.info(f"Health check: revisando {len(load_balancers)} balanceadores activos")
 
         async def _run_checks():
-            tasks = [check_load_balancer_health(lb) for lb in load_balancers]
-            results = await asyncio.gather(*tasks, return_exceptions=True)
-            for lb, result in zip(load_balancers, results):
-                if isinstance(result, Exception):
-                    logger.error(f"Error en health check de {lb.name}: {result}")
-                else:
-                    logger.info(f"Balanceador {lb.name}: {result.status}")
+            cache = new_cache_client()  # cliente propio de este event loop
+            try:
+                tasks = [check_load_balancer_health(lb, cache) for lb in load_balancers]
+                results = await asyncio.gather(*tasks, return_exceptions=True)
+                for lb, result in zip(load_balancers, results):
+                    if isinstance(result, Exception):
+                        logger.error(f"Error en health check de {lb.name}: {result}")
+                    else:
+                        logger.info(f"Balanceador {lb.name}: {result.status}")
+
+            finally:
+                await cache.aclose()
 
         asyncio.run(_run_checks())
 
