@@ -124,7 +124,7 @@ export function RouterProfilePage() {
     ...(usesSimpleQueues ? [{ id: 'queues' as const, label: 'Colas de Tráfico', icon: Activity }] : []),
     ...(usesPpp ? [{ id: 'pppoe' as const, label: 'Sesiones PPPoE', icon: Wifi }] : []),
     ...(debugEnabled ? [{ id: 'logs' as const, label: 'Logs ROS', icon: ScrollText }] : []),
-    { id: 'historial', label: 'Historial ISP', icon: ClipboardList },
+    { id: 'historial', label: 'Historial', icon: ClipboardList },
   ]
   const effectiveActiveTab = routerTabs.some((tab) => tab.id === activeTab) ? activeTab : 'stats'
 

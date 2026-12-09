@@ -6,7 +6,8 @@ import {
 } from 'lucide-react'
 import api from '@/services/api'
 import { useTimeFormat } from '@/hooks/useDateFormat'
-import { PaginationBar } from '../PaginationBar'
+import { PaginationBar } from '@/pages/devices/shared/PaginationBar'
+import { describeEvent } from '../eventDescription'
 
 const PAGE_SIZE = 10
 
@@ -22,6 +23,11 @@ const AUDIT_META: Record<string, { label: string; color: string; icon: React.Com
     ACTIVATE_CLIENT: { label: 'Cliente activado',     color: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20', icon: UserCheck },
     ASSIGN_PLAN:     { label: 'Plan asignado',        color: 'text-brand-400 bg-brand-500/10 border-brand-500/20',      icon: Zap },
     TOGGLE_QUEUE:    { label: 'Cola modificada',      color: 'text-amber-400 bg-amber-500/10 border-amber-500/20',      icon: ToggleLeft },
+    TEST_GATEWAY_CONNECTION: { label: 'Prueba de conexión', color: 'text-sky-400 bg-sky-500/10 border-sky-500/20', icon: Wifi },
+    ROUTER_CLIENT_SYNC: { label: 'Clientes sincronizados', color: 'text-brand-400 bg-brand-500/10 border-brand-500/20', icon: RefreshCw },
+    SYNC_GATEWAY: { label: 'Router sincronizado', color: 'text-brand-400 bg-brand-500/10 border-brand-500/20', icon: RefreshCw },
+    SYNC_PPPOE_PROFILES: { label: 'Perfiles PPPoE sincronizados', color: 'text-brand-400 bg-brand-500/10 border-brand-500/20', icon: RefreshCw },
+    UPDATE_GATEWAY_QUEUE: { label: 'Cola padre actualizada', color: 'text-amber-400 bg-amber-500/10 border-amber-500/20', icon: ToggleLeft },
 }
 
 interface HistoryTabProps {
@@ -29,7 +35,7 @@ interface HistoryTabProps {
   pollingPaused: boolean
 }
 
-/** Historial ISP: eventos de auditoría de este router. */
+/** Historial: eventos de auditoría de este router. */
 export function HistoryTab({ routerId: id, pollingPaused }: HistoryTabProps) {
   const hour12 = useTimeFormat() === '12H'
   const [page, setPage] = useState(1)
@@ -102,21 +108,7 @@ export function HistoryTab({ routerId: id, pollingPaused }: HistoryTabProps) {
                           icon: ClipboardList,
                         }
                         const Icon = meta.icon
-                        const detail = entry.detail
-                        const detailText = detail
-                          ? Object.entries(detail)
-                              .filter(([k]) => k !== 'source')
-                              .map(([k, v]) => {
-                                if (k === 'reason') return `Motivo: ${v}`
-                                if (k === 'plan_name') return `Plan: ${v}`
-                                if (k === 'imported_count') return `${v} importados`
-                                if (k === 'disabled') return v ? 'Deshabilitada' : 'Habilitada'
-                                if (k === 'ip') return `IP: ${v}`
-                                return null
-                              })
-                              .filter(Boolean)
-                              .join(' · ')
-                          : ''
+                        const detailLines = describeEvent(entry.action, entry.detail)
                         return (
                           <tr key={entry.id} className="hover:bg-secondary/30 transition-colors">
                             <td className="whitespace-nowrap">
@@ -135,9 +127,13 @@ export function HistoryTab({ routerId: id, pollingPaused }: HistoryTabProps) {
                               </span>
                             </td>
                             <td>
-                              <span className="text-xs text-muted-foreground">
-                                {detailText || '—'}
-                              </span>
+                              {detailLines.length > 0 ? (
+                                <ul className="space-y-0.5 text-xs text-muted-foreground">
+                                  {detailLines.map((line) => <li key={line}>{line}</li>)}
+                                </ul>
+                              ) : (
+                                <span className="text-xs text-muted-foreground">—</span>
+                              )}
                             </td>
                             <td>
                               <span className="text-xs text-foreground font-medium">

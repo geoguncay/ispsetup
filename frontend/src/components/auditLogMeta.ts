@@ -5,6 +5,7 @@ export const ACTION_LABELS: Record<string, string> = {
   GATEWAY_ONLINE: 'Router en línea', GATEWAY_OFFLINE: 'Router fuera de línea', IMPORT_CLIENTS: 'Clientes importados del router',
   TEST_GATEWAY_CONNECTION: 'Conexión de router probada', UPDATE_GATEWAY_QUEUE: 'Cola padre actualizada',
   SYNC_PPPOE_PROFILES: 'Perfiles PPPoE sincronizados', SYNC_GATEWAY: 'Router sincronizado', TERMINATE_PPPOE_SESSION: 'Sesión PPPoE terminada',
+  LOAD_BALANCER_ONLINE: 'Balanceador en línea', LOAD_BALANCER_OFFLINE: 'Balanceador fuera de línea',
   CREATE_LOAD_BALANCER: 'Balanceador creado', UPDATE_LOAD_BALANCER: 'Balanceador actualizado', DELETE_LOAD_BALANCER: 'Balanceador eliminado',
   TEST_LOAD_BALANCER_CONNECTION: 'Conexión de balanceador probada', APPLY_LOAD_BALANCER_SCRIPT: 'Script de balanceo ejecutado',
   CREATE_CLIENT: 'Cliente creado', UPDATE_CLIENT: 'Cliente actualizado', DELETE_CLIENT: 'Cliente eliminado',

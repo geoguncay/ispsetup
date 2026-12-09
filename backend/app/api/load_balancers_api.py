@@ -776,6 +776,34 @@ def list_port_events(
     return query.order_by(LoadBalancerPortEvent.created_at.desc()).limit(limit).all()
 
 
+@router.get("/{load_balancer_id}/connection-events")
+def list_connection_events(
+    load_balancer_id: uuid.UUID,
+    db: DBSession,
+    _: CurrentUser,
+    limit: int = Query(100, ge=1, le=500),
+) -> list[dict]:
+    """Historial de conexiones y desconexiones del balanceador (más recientes primero)."""
+    lb = db.get(LoadBalancer, load_balancer_id)
+    if not lb:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Balanceador no encontrado")
+    rows = (
+        db.query(AuditLog)
+        .filter(
+            AuditLog.entity_type == "LoadBalancer",
+            AuditLog.entity_id == str(load_balancer_id),
+            AuditLog.action.in_([AuditAction.LOAD_BALANCER_ONLINE, AuditAction.LOAD_BALANCER_OFFLINE]),
+        )
+        .order_by(AuditLog.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    return [
+        {"id": str(r.id), "action": r.action, "detail": r.detail or {}, "created_at": r.created_at.isoformat()}
+        for r in rows
+    ]
+
+
 @router.get("/{load_balancer_id}/interfaces", response_model=list[LoadBalancerInterfaceRead])
 async def get_load_balancer_interfaces(load_balancer_id: uuid.UUID, db: DBSession, _: CurrentUser) -> list:
     """

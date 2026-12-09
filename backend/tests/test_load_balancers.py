@@ -334,3 +334,123 @@ def test_unsaved_test_connection_requires_password(client: TestClient):
         json={"ip": "10.0.0.56", "api_username": "admin"},
     )
     assert response.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_load_balancer_blip_is_not_reported_offline(monkeypatch):
+    from datetime import datetime, timezone
+
+    from app.schemas.load_balancer import LoadBalancerStatus
+    from app.services.load_balancer import health as lb_health
+    from app.services.router.router_pool import RouterConnectionError
+
+    lb = LoadBalancer(id=uuid.uuid4(), name="LB", ip="10.0.0.9", api_port=8728, api_username="a", password_enc="x")
+    previous = LoadBalancerStatus(
+        load_balancer_id=lb.id, status="online", ip=lb.ip, checked_at=datetime.now(timezone.utc)
+    ).model_dump_json()
+    cache = AsyncMock()
+    cache.get = AsyncMock(return_value=previous)
+    monkeypatch.setattr(lb_health, "HEALTH_RETRY_DELAY_SECONDS", 0)
+    attempts = []
+
+    @contextmanager
+    def connect(_device, **_kwargs):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise RouterConnectionError("timeout")
+        yield lambda _cmd: [{"version": "7.15", "uptime": "2d"}]
+
+    monkeypatch.setattr(lb_health.router_pool, "connect_to", connect)
+
+    status = await lb_health.check_load_balancer_health(lb, cache)
+
+    assert status.status == "online"
+    assert len(attempts) == 2
+
+
+def _lb_with_cached_status(cached_status):
+    from datetime import datetime, timezone
+
+    from app.schemas.load_balancer import LoadBalancerStatus
+
+    lb = LoadBalancer(id=uuid.uuid4(), name="LB", ip="10.0.0.9", api_port=8728, api_username="a", password_enc="x")
+    cache = AsyncMock()
+    cache.get = AsyncMock(
+        return_value=None if cached_status is None else LoadBalancerStatus(
+            load_balancer_id=lb.id, status=cached_status, ip=lb.ip, checked_at=datetime.now(timezone.utc)
+        ).model_dump_json()
+    )
+    return lb, cache
+
+
+def _down(monkeypatch):
+    from app.services.load_balancer import health as lb_health
+    from app.services.router.router_pool import RouterConnectionError
+
+    monkeypatch.setattr(lb_health, "HEALTH_RETRY_DELAY_SECONDS", 0)
+
+    @contextmanager
+    def connect(_device, **_kwargs):
+        raise RouterConnectionError("sin ruta")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(lb_health.router_pool, "connect_to", connect)
+
+
+@pytest.mark.asyncio
+async def test_load_balancer_going_down_logs_an_offline_event(monkeypatch):
+    from app.services.audit_service import AuditAction
+    from app.services.load_balancer import health as lb_health
+
+    lb, cache = _lb_with_cached_status("online")
+    _down(monkeypatch)
+    logged = []
+    monkeypatch.setattr(
+        "app.services.audit_service.log_connectivity_change", lambda *a, **k: logged.append((a, k))
+    )
+
+    status = await lb_health.check_load_balancer_health(lb, cache)
+
+    assert status.status == "offline"
+    (args, kwargs), = logged
+    assert args[2] == AuditAction.LOAD_BALANCER_OFFLINE
+    assert kwargs["entity_type"] == "LoadBalancer" and kwargs["error"] == "sin ruta"
+
+
+@pytest.mark.asyncio
+async def test_load_balancer_staying_down_or_first_check_logs_nothing(monkeypatch):
+    from app.services.load_balancer import health as lb_health
+
+    _down(monkeypatch)
+    logged = []
+    monkeypatch.setattr(
+        "app.services.audit_service.log_connectivity_change", lambda *a, **k: logged.append(a)
+    )
+    for cached in ("offline", None):
+        lb, cache = _lb_with_cached_status(cached)
+        await lb_health.check_load_balancer_health(lb, cache)
+
+    assert logged == []
+
+
+def test_connection_events_endpoint_lists_only_connectivity_events(client: TestClient):
+    from app.models.audit_log import AuditLog
+
+    headers = {"Authorization": f"Bearer {_admin_token(client)}"}
+    created = client.post(
+        "/api/load-balancers", headers=headers,
+        json={"name": "LB Hist", "ip": "10.0.0.88", "api_username": "admin", "password_api": "secret123"},
+    ).json()
+    db = TestingSessionLocal()
+    for action in ("LOAD_BALANCER_OFFLINE", "LOAD_BALANCER_ONLINE", "UPDATE_LOAD_BALANCER"):
+        db.add(AuditLog(
+            action=action, entity_type="LoadBalancer", entity_id=created["id"], entity_name="LB Hist",
+            detail={"summary": "x", "downtime_seconds": 90},
+        ))
+    db.commit()
+    db.close()
+
+    response = client.get(f"/api/load-balancers/{created['id']}/connection-events", headers=headers)
+
+    assert response.status_code == 200
+    assert sorted(e["action"] for e in response.json()) == ["LOAD_BALANCER_OFFLINE", "LOAD_BALANCER_ONLINE"]

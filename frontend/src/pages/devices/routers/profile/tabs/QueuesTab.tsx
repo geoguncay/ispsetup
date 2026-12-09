@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Loader2, Sliders } from 'lucide-react'
 import api from '@/services/api'
 import { formatQueueLimit } from '../format'
-import { PaginationBar } from '../PaginationBar'
+import { PaginationBar } from '@/pages/devices/shared/PaginationBar'
 
 const PAGE_SIZE = 10
 
