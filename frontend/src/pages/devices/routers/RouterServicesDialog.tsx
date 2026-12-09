@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import api from '@/services/api'
 import { getSystemSettings } from '@/services/systemSettings'
+import { ResourceCombobox } from './ResourceCombobox'
 
 const namedResource = z.string().trim().min(1, 'El nombre es obligatorio').max(160)
 const resourceTemplate = namedResource.refine((value) => {
@@ -31,8 +32,6 @@ const settingsSchema = z.object({
     speed_control: z.object({
       simple_queue_structure: z.enum(['parented', 'standalone']),
       parent_queue: namedResource,
-      simple_queue_upload_type: namedResource,
-      simple_queue_download_type: namedResource,
       client_address_list: namedResource,
       client_queue_name_template: resourceTemplate,
       dhcp_comment_template: resourceTemplate,
@@ -66,7 +65,7 @@ interface RouterResources {
   simple_queues: string[]
 }
 
-type ResourceKind = 'address_list' | 'simple_queue' | 'queue_type' | 'pcq_type'
+type ResourceKind = 'address_list' | 'simple_queue' | 'pcq_type'
 
 interface Compatibility {
   profile: string | null
@@ -81,11 +80,9 @@ const DEFAULT_RESOURCES: RouterSettingsForm['resource_config'] = {
   speed_control: {
     simple_queue_structure: 'parented',
     parent_queue: 'Clientes',
-    simple_queue_upload_type: 'default-small',
-    simple_queue_download_type: 'default-small',
     client_address_list: 'Clientes',
-    client_queue_name_template: '{client_name} | {plan_name}',
-    dhcp_comment_template: '| {client_name} | {plan_name} ',
+    client_queue_name_template: '{client_name}',
+    dhcp_comment_template: '| {client_name}',
     pcq_upload_type: 'pcq_upload',
     pcq_download_type: 'pcq_download',
     upload_packet_mark: 'pcq_upload',
@@ -134,6 +131,19 @@ function resourcesFor(router: RouterServicesDialogProps['router']): RouterSettin
   }
 }
 
+interface SyncJob {
+  status: 'pending' | 'running' | 'done' | 'failed'
+  total: number
+  processed: number
+  imported_count: number
+  sync_pending_count: number
+  error: string | null
+}
+
+function getErrorDetail(error: unknown): string | undefined {
+  return (error as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+}
+
 export function RouterServicesDialog({ open, onClose, router, onSuccess }: RouterServicesDialogProps) {
   const queryClient = useQueryClient()
   const { data: systemSettings } = useQuery({
@@ -154,6 +164,8 @@ export function RouterServicesDialog({ open, onClose, router, onSuccess }: Route
 
   useEffect(() => {
     if (open) {
+      setSyncJobId(null)
+      setSyncStartError(null)
       reset({
         security_mode: router.security_mode ?? 'none_api',
         traffic_accounting: router.traffic_accounting ?? 'traffic_flow',
@@ -163,8 +175,11 @@ export function RouterServicesDialog({ open, onClose, router, onSuccess }: Route
     }
   }, [router, open, reset])
 
+  const [syncJobId, setSyncJobId] = useState<string | null>(null)
+  const [syncStartError, setSyncStartError] = useState<string | null>(null)
+
   const saveMutation = useMutation({
-    mutationFn: async (values: RouterSettingsForm) => api.put(`/routers/${router.id}/settings`, values),
+    mutationFn: async (values: RouterSettingsForm) => api.put(`/routers/${router.id}/settings`, values, { timeout: 120_000 }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['router', router.id] })
       queryClient.invalidateQueries({ queryKey: ['routers'] })
@@ -172,6 +187,26 @@ export function RouterServicesDialog({ open, onClose, router, onSuccess }: Route
       onClose()
     },
   })
+
+  // Sincronizar: recrea en el router las colas y listas de los clientes (en segundo plano, con progreso).
+  const syncMutation = useMutation({
+    mutationFn: async () => (await api.post<{ id: string }>(`/routers/${router.id}/sync-clients`)).data.id,
+    onMutate: () => {
+      setSyncJobId(null)
+      setSyncStartError(null)
+    },
+    onSuccess: (jobId) => setSyncJobId(jobId),
+    onError: (error) => setSyncStartError(getErrorDetail(error) ?? 'No se pudo iniciar la sincronización de clientes.'),
+  })
+
+  const { data: syncJob } = useQuery({
+    queryKey: ['router-sync-job', syncJobId],
+    queryFn: async () => (await api.get<SyncJob>(`/clients/import/jobs/${syncJobId}`)).data,
+    enabled: !!syncJobId,
+    refetchInterval: (query) => (['done', 'failed'].includes(query.state.data?.status ?? '') ? false : 1000),
+  })
+  const syncRunning = !!syncJobId && (!syncJob || ['pending', 'running'].includes(syncJob.status))
+  const syncPercent = syncJob && syncJob.total > 0 ? Math.min(100, Math.round((syncJob.processed / syncJob.total) * 100)) : 0
 
   const { data: profilesData } = useQuery({
     queryKey: ['router-operation-profiles'],
@@ -227,7 +262,7 @@ export function RouterServicesDialog({ open, onClose, router, onSuccess }: Route
     if (kind === 'address_list') return routerResources.address_lists
     if (kind === 'simple_queue') return routerResources.simple_queues
     if (kind === 'pcq_type') return routerResources.queue_types.filter((t) => t.kind === 'pcq').map((t) => t.name)
-    return routerResources.queue_types.map((t) => t.name)
+    return []
   }
   // Estado del nombre escrito: existe en el router (se usa tal cual) o es nuevo (se crea al guardar).
   const resourceStatus = (kind: ResourceKind, value: string | undefined) => {
@@ -237,7 +272,6 @@ export function RouterServicesDialog({ open, onClose, router, onSuccess }: Route
     if (kind === 'pcq_type' && routerResources.queue_types.some((t) => t.name === name)) {
       return { text: 'Existe pero no es de tipo PCQ', tone: 'warn' as const }
     }
-    if (kind === 'queue_type') return { text: 'No existe en el router: créelo antes en RouterOS', tone: 'warn' as const }
     return { text: 'Nuevo: se creará al guardar', tone: 'new' as const }
   }
   const resourceInput = (
@@ -246,22 +280,17 @@ export function RouterServicesDialog({ open, onClose, router, onSuccess }: Route
     kind: ResourceKind,
     hint?: string,
   ) => {
-    const listId = `resources-${name.replace(/\./g, '-')}`
     const value = watch(name as never) as unknown as string | undefined
-    const status = resourceStatus(kind, value)
     return (
-      <div>
-        <label className="mb-1.5 block text-xs font-medium text-foreground">{label}</label>
-        <input {...register(name)} list={listId} autoComplete="off" className="input-field font-mono" />
-        <datalist id={listId}>{optionsFor(kind).map((option) => <option key={option} value={option} />)}</datalist>
-        {status ? (
-          <p className={`mt-1 text-[11px] ${status.tone === 'warn' ? 'text-amber-400' : status.tone === 'ok' ? 'text-emerald-400' : 'text-brand-400'}`}>
-            {status.text}
-          </p>
-        ) : hint ? (
-          <p className="mt-1 text-[11px] text-muted-foreground">{hint}</p>
-        ) : null}
-      </div>
+      <ResourceCombobox
+        label={label}
+        registration={register(name)}
+        value={value}
+        options={optionsFor(kind)}
+        onSelect={(selected) => setValue(name as never, selected as never, { shouldDirty: true, shouldValidate: true })}
+        status={resourceStatus(kind, value)}
+        hint={hint}
+      />
     )
   }
   const input = (name: Parameters<typeof register>[0], label: string, hint?: string) => (
@@ -417,10 +446,9 @@ export function RouterServicesDialog({ open, onClose, router, onSuccess }: Route
                   </p>
                 </div>
                 <div className="grid gap-4 md:grid-cols-2">
-                  {resourceInput('resource_config.speed_control.simple_queue_upload_type', 'Queue Type de subida', 'queue_type', 'Ejemplo: cake, fq-codel o default-small')}
-                  {resourceInput('resource_config.speed_control.simple_queue_download_type', 'Queue Type de descarga', 'queue_type', 'Debe existir previamente en RouterOS')}
-                  {input('resource_config.speed_control.client_queue_name_template', 'Plantilla de cola de cliente', 'Variables: {client_name}, {plan_name}, {ip}')}
                   {simpleQueueStructure === 'parented' && resourceInput('resource_config.speed_control.parent_queue', 'Nombre de la cola padre', 'simple_queue', 'Elija una cola del router o escriba un nombre para crear una nueva')}
+                  {input('resource_config.speed_control.client_queue_name_template', 'Plantilla de cola hija', 'Variables: {client_name}, {plan_name}, {ip}')}
+                  
                 </div>
               </div>}
 
@@ -442,14 +470,67 @@ export function RouterServicesDialog({ open, onClose, router, onSuccess }: Route
                 </div>
               </div>}
               {speedMode === 'none' && <p className="text-xs text-muted-foreground">No se crearán colas, reglas PCQ ni límites DHCP.</p>}
+              {speedMode !== 'none' && (
+                <div className="space-y-3 border-t border-border/50 pt-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="text-xs text-muted-foreground">
+                      Recrea en el router las colas y listas de los clientes que falten (por ejemplo, si las borraste a mano).
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => syncMutation.mutate()}
+                      disabled={!router.settings_configured || syncMutation.isPending || syncRunning || saveMutation.isPending}
+                      title={router.settings_configured ? 'Recrea en el router las colas y listas de los clientes' : 'Aplica los ajustes primero'}
+                      className="btn-secondary shrink-0"
+                    >
+                      {(syncMutation.isPending || syncRunning) && <Loader2 className="h-4 w-4 animate-spin" />}
+                      {syncRunning ? 'Sincronizando…' : 'Sincronizar'}
+                    </button>
+                  </div>
+      {(syncMutation.isPending || syncJobId || syncStartError) && (
+        <div className="rounded-lg border border-border/50 bg-background/40 px-3 py-2.5 text-sm" role="status" aria-live="polite">
+          {syncStartError ? (
+            <p className="text-destructive">{syncStartError}</p>
+          ) : !syncJobId ? (
+            <p className="flex items-center gap-2 text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin" /> Iniciando sincronización…
+            </p>
+          ) : syncJob?.status === 'failed' ? (
+            <p className="text-destructive">La sincronización de clientes falló: {syncJob.error ?? 'error desconocido'}</p>
+          ) : (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="flex items-center gap-2 text-foreground">
+                  {syncRunning && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  {syncRunning ? 'Sincronizando clientes con el router…' : 'Sincronización terminada'}
+                </span>
+                <span className="font-mono text-muted-foreground">
+                  {syncJob?.processed ?? 0} / {syncJob?.total ?? 0}
+                </span>
+              </div>
+              <div className="h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={syncRunning ? syncPercent : 100}>
+                <div className="h-full rounded-full bg-primary transition-all duration-300" style={{ width: `${syncRunning ? syncPercent : 100}%` }} />
+              </div>
+              {!syncRunning && (
+                <p className="text-xs text-muted-foreground">
+                  {syncJob?.imported_count ?? 0} sincronizados
+                  {(syncJob?.sync_pending_count ?? 0) > 0 && ` · ${syncJob?.sync_pending_count} pendientes de reintento (se aplicarán cuando el router responda)`}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+                </div>
+              )}
             </section>
           </div>
 
           <div className="flex justify-end gap-3 border-t border-border/50 px-5 py-4">
-            <button type="button" onClick={onClose} className="btn-secondary">Cancelar</button>
-            <button type="submit" disabled={saveMutation.isPending || compatibility?.valid === false} className="btn-primary">
+            <button type="button" onClick={onClose} className="btn-secondary">Cerrar</button>
+            <button type="submit" disabled={saveMutation.isPending || syncRunning || compatibility?.valid === false} className="btn-primary">
               {saveMutation.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
-              {saveMutation.isPending ? 'Guardando…' : 'Guardar y aplicar'}
+              {saveMutation.isPending ? 'Aplicando…' : 'Guardar y aplicar'}
             </button>
           </div>
         </form>

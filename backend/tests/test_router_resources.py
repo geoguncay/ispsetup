@@ -33,7 +33,11 @@ def test_list_router_resources_returns_sorted_unique_names():
     api = _api({
         '/ip/firewall/address-list': [{'list': 'Suspendidos'}, {'list': 'Clientes'}, {'list': 'Clientes'}],
         '/queue/type': [{'name': 'pcq_mio', 'kind': 'pcq'}, {'name': 'default-small', 'kind': 'pfifo'}],
-        '/queue/simple': [{'name': 'Clientes'}, {'name': 'Otra'}],
+        '/queue/simple': [
+            {'name': 'Clientes', 'parent': 'none'},
+            {'name': 'Otra', 'parent': 'none'},
+            {'name': 'Juan', 'parent': 'Clientes'},  # hija: no puede ser cola padre
+        ],
     })
 
     result = list_router_resources(api)

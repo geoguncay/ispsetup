@@ -358,7 +358,6 @@ def update_router_settings(
 
     settings = payload.model_dump(exclude_none=True)
     first_apply = not router.settings_configured
-    previous_speed_control = router.speed_control_type
     resource_config_supplied = "resource_config" in settings
     old_parent_name = None
     old_resource_config = None
@@ -418,16 +417,6 @@ def update_router_settings(
     router.settings_configured = True
     db.commit()
     db.refresh(router)
-    client_list_changed = bool(
-        old_resource_config
-        and old_resource_config['speed_control']['client_address_list']
-        != settings["resource_config"]["speed_control"]["client_address_list"]
-    )
-    speed_control_changed = router.speed_control_type != previous_speed_control
-    if first_apply or client_list_changed or speed_control_changed:
-        # Clientes importados/creados antes de configurar el router: ahora sí se crean sus colas.
-        from app.services.router.client_backfill import sync_router_clients
-        sync_router_clients(db, router)
     log_event(
         db,
         AuditAction.UPDATE_GATEWAY,
@@ -439,6 +428,37 @@ def update_router_settings(
         detail={"changed_settings": sorted(changes)},
     )
     return router
+
+
+@router.post("/{router_id}/sync-clients", status_code=status.HTTP_202_ACCEPTED)
+def start_router_client_sync(router_id: uuid.UUID, db: DBSession, current_user: AdminOrTechnician) -> dict:
+    """Reconcilia en segundo plano los clientes del router con MikroTik; devuelve el trabajo para ver su avance.
+
+    Recrea las colas y listas que falten (p. ej. borradas a mano). El primer guardado de ajustes
+    incluye también a los clientes PPPoE.
+    """
+    from app.api.clients import _enqueue_job
+    from app.models.client_import_job import ClientImportJob
+    from app.services.router.client_backfill import count_router_clients
+
+    target = db.get(Router, router_id)
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
+    if not target.settings_configured:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Configura y aplica los ajustes del router primero.")
+    include_pppoe = db.query(ClientImportJob).filter(
+        ClientImportJob.kind == "router_sync",
+        ClientImportJob.status == "done",
+        ClientImportJob.params["router_id"].as_string() == str(router_id),
+    ).first() is None
+    job = ClientImportJob(
+        user_id=current_user.id, kind="router_sync",
+        total=count_router_clients(db, target, include_pppoe),
+        params={"router_id": str(router_id), "router_name": target.name, "include_pppoe": include_pppoe},
+    )
+    db.add(job)
+    db.commit()
+    return _enqueue_job(db, job, [str(job.id)])
 
 
 @router.delete("/{router_id}", status_code=status.HTTP_204_NO_CONTENT)

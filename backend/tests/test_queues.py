@@ -1,3 +1,5 @@
+import uuid
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -348,8 +350,6 @@ def test_update_router_accepts_custom_resource_names(mock_apply, mock_migrate, c
         "speed_control": {
             "simple_queue_structure": "parented",
             "parent_queue": "principal_norte",
-            "simple_queue_upload_type": "default-small",
-            "simple_queue_download_type": "default-small",
             "client_address_list": "abonados_norte",
             "client_queue_name_template": "{client_name}",
             "dhcp_comment_template": "{plan_name} | {client_name}",
@@ -414,8 +414,6 @@ def test_standalone_settings_do_not_sync_parent_queue(
             "resource_config": {
                 "speed_control": {
                     "simple_queue_structure": "standalone",
-                    "simple_queue_upload_type": "cake",
-                    "simple_queue_download_type": "cake",
                 }
             },
         },
@@ -888,11 +886,12 @@ def test_queue_and_address_list_skipped_until_router_settings_applied():
     a_connect.assert_not_called()
 
 
+@patch("app.services.router.client_backfill.router_pool.connect_to")
 @patch("app.services.router.client_backfill.sync_ip_in_address_list")
 @patch("app.services.router.client_backfill.sync_client_queue")
 @patch("app.api.routers_api.apply_router_configuration")
 def test_first_settings_save_syncs_clients_created_before(
-    mock_apply, mock_sync_queue, mock_sync_ip, client: TestClient
+    mock_apply, mock_sync_queue, mock_sync_ip, mock_connect, client: TestClient
 ):
     login = client.post(
         "/api/auth/login",
@@ -915,45 +914,57 @@ def test_first_settings_save_syncs_clients_created_before(
     router_id = str(router.id)
     db.close()
 
-    response = client.put(
-        f"/api/routers/{router_id}/settings",
-        headers={"Authorization": f"Bearer {token}"},
-        json={
-            "security_mode": "none_api",
-            "traffic_accounting": "traffic_flow",
-            "speed_control_type": "simple_queues",
-        },
-    )
+    settings = {
+        "security_mode": "none_api",
+        "traffic_accounting": "traffic_flow",
+        "speed_control_type": "simple_queues",
+    }
+    headers = {"Authorization": f"Bearer {token}"}
 
+    # Guardar solo aplica los ajustes: los clientes se sincronizan en un trabajo aparte (con progreso).
+    response = client.put(f"/api/routers/{router_id}/settings", headers=headers, json=settings)
     assert response.status_code == 200
+    mock_sync_queue.assert_not_called()
+
+    def run_sync_job() -> dict:
+        from app.workers.client_import import process_import_job
+
+        with patch("app.workers.client_import.run_client_import.apply_async"):
+            started = client.post(f"/api/routers/{router_id}/sync-clients", headers=headers)
+        assert started.status_code == 202
+        job_id = started.json()["id"]
+        session = TestingSessionLocal()
+        try:
+            process_import_job(session, uuid.UUID(job_id))
+        finally:
+            session.close()
+        return client.get(f"/api/clients/import/jobs/{job_id}", headers=headers).json()
+
+    job = run_sync_job()
+    assert job["kind"] == "router_sync"
+    assert job["status"] == "done"
+    assert (job["total"], job["processed"], job["imported_count"], job["sync_pending_count"]) == (1, 1, 1, 0)
     mock_sync_queue.assert_called_once()
     assert mock_sync_queue.call_args.kwargs["ip"] == "192.168.10.15"
     assert mock_sync_queue.call_args.kwargs["speed_up"] == 10000
     mock_sync_ip.assert_called_once()
+    # Todas las operaciones del lote comparten la misma conexión.
+    assert mock_sync_queue.call_args.kwargs["api"] is mock_connect.return_value.__enter__.return_value
 
-    # Un segundo guardado ya no vuelve a sincronizar a todos los clientes.
+    # Repetirlo reconcilia de nuevo: recrea colas que falten (p. ej. borradas a mano en el router).
     mock_sync_queue.reset_mock()
-    client.put(
-        f"/api/routers/{router_id}/settings",
-        headers={"Authorization": f"Bearer {token}"},
-        json={
-            "security_mode": "none_api",
-            "traffic_accounting": "traffic_flow",
-            "speed_control_type": "simple_queues",
-        },
-    )
-    mock_sync_queue.assert_not_called()
-
-    # Cambiar el modo de velocidad sí vuelve a aplicar los planes de los clientes del router.
-    mock_sync_queue.reset_mock()
-    changed = client.put(
-        f"/api/routers/{router_id}/settings",
-        headers={"Authorization": f"Bearer {token}"},
-        json={
-            "security_mode": "none_api",
-            "traffic_accounting": "traffic_flow",
-            "speed_control_type": "pcq_addresslist",
-        },
-    )
-    assert changed.status_code == 200
+    assert run_sync_job()["status"] == "done"
     mock_sync_queue.assert_called_once()
+
+
+def test_router_sync_requires_configured_settings(client: TestClient):
+    token = client.post("/api/auth/login", json={"email": "admin@test.com", "password": "adminpass123"}).json()["access_token"]
+    db = TestingSessionLocal()
+    router = db.query(Router).first()
+    router.settings_configured = False
+    db.commit()
+    router_id = str(router.id)
+    db.close()
+
+    response = client.post(f"/api/routers/{router_id}/sync-clients", headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 409

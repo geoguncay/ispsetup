@@ -55,6 +55,7 @@ class AuditAction:
     EXPORT_CLIENTS = "EXPORT_CLIENTS"
     BULK_CHANGE_PLAN = "BULK_CHANGE_PLAN"
     BULK_MIGRATE_ROUTER = "BULK_MIGRATE_ROUTER"
+    ROUTER_CLIENT_SYNC = "ROUTER_CLIENT_SYNC"
     IMPORT_FULL_CLIENTS = "IMPORT_FULL_CLIENTS"
     CREATE_TICKET = "CREATE_TICKET"
 
@@ -152,6 +153,7 @@ ACTION_DEFAULTS: dict[str, tuple[str, str, str]] = {
     AuditAction.EXPORT_CLIENTS: ("ClientExport", "Exportación de clientes", "Clientes exportados"),
     AuditAction.IMPORT_FULL_CLIENTS: ("ClientBulk", "Importación completa de clientes", "Importación completa de clientes"),
     AuditAction.BULK_MIGRATE_ROUTER: ("ClientBulk", "Migración de router masiva", "Migración masiva de clientes entre routers"),
+    AuditAction.ROUTER_CLIENT_SYNC: ("Router", "Router", "Clientes sincronizados con el router"),
     AuditAction.BULK_CHANGE_PLAN: ("ClientBulk", "Cambio de plan masivo", "Cambio de plan masivo"),
     AuditAction.CREATE_TICKET: ("Ticket", "Ticket", "Ticket creado"),
     AuditAction.ASSIGN_PLAN: ("Client", "Cliente", "Plan asignado"),

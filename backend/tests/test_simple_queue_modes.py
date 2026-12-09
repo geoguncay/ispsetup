@@ -9,7 +9,7 @@ from app.services.router.queue import (
 )
 
 
-def _router(structure: str = 'standalone', upload: str = 'cake', download: str = 'cake'):
+def _router(structure: str = 'standalone'):
     return SimpleNamespace(
         name='Router CAKE',
         settings_configured=True,
@@ -18,8 +18,6 @@ def _router(structure: str = 'standalone', upload: str = 'cake', download: str =
         resource_config={
             'speed_control': {
                 'simple_queue_structure': structure,
-                'simple_queue_upload_type': upload,
-                'simple_queue_download_type': download,
                 'parent_queue': 'isp_padre',
                 'client_queue_name_template': '{plan_name} | {client_name}',
             },
@@ -55,7 +53,7 @@ def test_standalone_queue_is_created_without_parent(monkeypatch):
     params = add_calls[0].kwargs
     assert params['name'] == 'Plan 20M | Cliente Uno'
     assert params['target'] == '192.0.2.10/32'
-    assert params['queue'] == 'cake/cake'
+    assert 'queue' not in params  # el tipo de cola lo decide RouterOS
     assert 'parent' not in params
 
 
@@ -82,14 +80,14 @@ def test_standalone_transition_detaches_existing_client_queues(monkeypatch):
 
     api.assert_any_call(
         '/queue/simple/set',
-        **{'.id': '*1', 'queue': 'cake/cake', 'parent': 'none'},
+        **{'.id': '*1', 'parent': 'none'},
     )
     changed_ids = [call.kwargs.get('.id') for call in api.call_args_list if call.args[0] == '/queue/simple/set']
     assert '*2' not in changed_ids
 
 
 def test_parented_transition_assigns_configured_parent(monkeypatch):
-    router = _router('parented', 'default-small', 'default-small')
+    router = _router('parented')
     api = MagicMock()
 
     def path_entries(path):
@@ -113,19 +111,54 @@ def test_parented_transition_assigns_configured_parent(monkeypatch):
 
     api.assert_any_call(
         '/queue/simple/set',
-        **{'.id': '*1', 'queue': 'default-small/default-small', 'parent': 'isp_padre'},
+        **{'.id': '*1', 'parent': 'isp_padre'},
     )
 
 
-def test_queue_types_must_exist_before_applying_structure(monkeypatch):
+def _parent_router(parent='Nueva', bandwidth=(0, 0)):
+    router = _router('parented')
+    router.resource_config['speed_control']['parent_queue'] = parent
+    router.bandwidth_up, router.bandwidth_down = bandwidth
+    return router
+
+
+def _queue_api(rows):
+    """API simulada: `where(Key('name') == x)` devuelve las colas con ese nombre."""
     api = MagicMock()
-    api.path.side_effect = lambda path: [{'name': 'default-small'}] if path == '/queue/type' else []
-    monkeypatch.setattr(
-        'app.services.router.queue.router_pool.connect_to',
-        MagicMock(return_value=_connection(api)),
-    )
 
-    with pytest.raises(ValueError, match='cake'):
-        apply_simple_queue_structure(_router(), [])
+    def path(_):
+        node = MagicMock()
+        node.select.return_value.where.side_effect = lambda cond: [
+            row for row in rows
+            if all(row.get(k) == v for k, v in (i.removeprefix('?=').split('=', 1) for i in cond if i.startswith('?=')))
+        ]
+        return node
 
-    assert not any(call.args[0] == '/queue/simple/set' for call in api.call_args_list)
+    api.path.side_effect = path
+    return api
+
+
+def _run_parent_sync(monkeypatch, router, rows, old):
+    from app.services.router.queue import sync_router_parent_queue
+    api = _queue_api(rows)
+    monkeypatch.setattr('app.services.router.queue.router_pool.connect_to', MagicMock(return_value=_connection(api)))
+    sync_router_parent_queue(router, old_parent_name=old)
+    return [(c.args[0], c.kwargs) for c in api.call_args_list]
+
+
+def test_parent_queue_is_renamed_when_the_new_name_is_free(monkeypatch):
+    calls = _run_parent_sync(monkeypatch, _parent_router('Nueva'), [{'.id': '*1', 'name': 'Vieja'}], 'Vieja')
+    assert ('/queue/simple/set', {'.id': '*1', 'name': 'Nueva', 'max-limit': '0/0'}) in calls
+
+
+def test_parent_queue_is_adopted_instead_of_renamed_when_the_new_name_exists(monkeypatch):
+    rows = [{'.id': '*1', 'name': 'Vieja'}, {'.id': '*2', 'name': 'Nueva'}]
+    calls = _run_parent_sync(monkeypatch, _parent_router('Nueva'), rows, 'Vieja')
+    # Sin renombrar (chocaría con "already have such name") y sin tocar el límite de la adoptada.
+    assert calls == []
+
+
+def test_adopted_parent_queue_gets_the_router_bandwidth_when_configured(monkeypatch):
+    rows = [{'.id': '*1', 'name': 'Vieja'}, {'.id': '*2', 'name': 'Nueva'}]
+    calls = _run_parent_sync(monkeypatch, _parent_router('Nueva', (50, 100)), rows, 'Vieja')
+    assert calls == [('/queue/simple/set', {'.id': '*2', 'max-limit': '50M/100M'})]

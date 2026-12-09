@@ -3,6 +3,7 @@ Servicio MikroTik para gestionar direcciones IP en el firewall address-list.
 """
 import logging
 from app.models.router import Router
+from app.services.router.api_session import use_api
 from app.services.router.router_pool import router_pool
 from app.services.router.router_resources import resource_name
 from librouteros.query import Key
@@ -33,7 +34,9 @@ def get_clean_list_name(name: str | None) -> str:
     return name_clean
 
 
-def sync_ip_in_address_list(router: Router, ip: str, client_name: str, list_name: str | None = None) -> None:
+def sync_ip_in_address_list(
+    router: Router, ip: str, client_name: str, list_name: str | None = None, api=None
+) -> None:
     """
     Sincroniza una IP estática en la lista de firewall especificada de MikroTik.
     Crea la entrada si no existe, o actualiza el comentario si difiere.
@@ -46,7 +49,7 @@ def sync_ip_in_address_list(router: Router, ip: str, client_name: str, list_name
     list_name = list_name or resource_name(router, 'speed_control', 'client_address_list')
 
     try:
-        with router_pool.connect_to(router) as api:
+        with use_api(router, api) as api:
             list_key = Key('list')
             address_key = Key('address')
 

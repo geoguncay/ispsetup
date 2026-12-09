@@ -11,8 +11,6 @@ DEFAULT_RESOURCE_CONFIG = {
     "speed_control": {
         "simple_queue_structure": "parented",
         "parent_queue": "isp_padre",
-        "simple_queue_upload_type": "default-small",
-        "simple_queue_download_type": "default-small",
         "client_address_list": "isp_clientes",
         "client_queue_name_template": "{plan_name} |{client_name}",
         "dhcp_comment_template": "{plan_name} | {client_name}",

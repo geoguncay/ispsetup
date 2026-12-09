@@ -25,8 +25,6 @@ class TrafficResourceConfig(BaseModel):
 class SpeedControlResourceConfig(BaseModel):
     simple_queue_structure: Literal['parented', 'standalone'] = 'parented'
     parent_queue: str = Field(default='Clientes', min_length=1, max_length=100)
-    simple_queue_upload_type: str = Field(default='default-small', min_length=1, max_length=100)
-    simple_queue_download_type: str = Field(default='default-small', min_length=1, max_length=100)
     client_address_list: str = Field(default='=clientes', min_length=1, max_length=100)
     client_queue_name_template: str = Field(default='{client_name}', min_length=1, max_length=120)
     dhcp_comment_template: str = Field(default='{plan_name} | {client_name}', min_length=1, max_length=160)

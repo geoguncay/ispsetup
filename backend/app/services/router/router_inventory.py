@@ -2,7 +2,7 @@
 
 
 def list_router_resources(api) -> dict:
-    """Address-lists, Queue Types y colas simples existentes en el router."""
+    """Address-lists, Queue Types y colas simples de nivel superior existentes en el router."""
     address_lists = sorted({
         entry.get('list') for entry in api.path('/ip/firewall/address-list') if entry.get('list')
     })
@@ -13,8 +13,10 @@ def list_router_resources(api) -> dict:
         ),
         key=lambda item: item['name'],
     )
+    # Solo colas de nivel superior (parent=none): son las únicas que pueden ser cola padre.
     simple_queues = sorted({
-        entry.get('name') for entry in api.path('/queue/simple') if entry.get('name')
+        entry.get('name') for entry in api.path('/queue/simple')
+        if entry.get('name') and entry.get('parent') in (None, '', 'none')
     })
     return {
         'address_lists': address_lists,
