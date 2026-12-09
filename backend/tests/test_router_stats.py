@@ -249,3 +249,18 @@ def test_inactive_clients_is_unreliable_when_the_whole_router_has_no_traffic(db)
 
     for totals in (None, {}, {client.id: 0}):
         assert stats.inactive_clients([client], {}, totals, BASE)["reliable"] is False
+
+
+def test_availability_of_a_load_balancer_uses_its_own_events(db):
+    def event(action, entity_type, at):
+        db.add(AuditLog(action=action, entity_type=entity_type, entity_id=str(ROUTER_ID), entity_name="X", detail={}, created_at=at))
+        db.commit()
+
+    event(AuditAction.LOAD_BALANCER_ONLINE, "LoadBalancer", START - timedelta(days=1))
+    event(AuditAction.LOAD_BALANCER_OFFLINE, "LoadBalancer", START + timedelta(hours=6))
+    event(AuditAction.LOAD_BALANCER_ONLINE, "LoadBalancer", START + timedelta(hours=9))
+    event(AuditAction.GATEWAY_OFFLINE, "Router", START + timedelta(hours=1))        # no debe contarse
+
+    result = stats.availability(db, ROUTER_ID, START, NOW, entity_type="LoadBalancer")
+
+    assert result["outages"] == 1 and result["down_seconds"] == 3 * 3600

@@ -3,7 +3,12 @@ import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { formatUptime } from '@/lib/utils'
-import type { LoadBalancer } from '../types'
+import type { LbInterface, LbProfileTab, LoadBalancer } from '../types'
+import { OverviewCards } from '../info/OverviewCards'
+import { WanSummaryCard } from '../info/WanSummaryCard'
+import { LanSummaryCard } from '../info/LanSummaryCard'
+import { DownstreamRoutersCard } from '../info/DownstreamRoutersCard'
+import { RecentActivityCard } from '../info/RecentActivityCard'
 
 const markerSvg = `data:image/svg+xml;utf8,${encodeURIComponent(`
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="%23f59e0b" width="38" height="38">
@@ -20,12 +25,19 @@ const lbIcon = L.icon({
 
 interface InfoTabProps {
   lb: LoadBalancer
+  interfaces: LbInterface[]
+  pollingPaused: boolean
   isAdmin: boolean
   onEditLocation: () => void
+  onSelectTab: (tab: LbProfileTab) => void
 }
 
-export function InfoTab({ lb, isAdmin, onEditLocation }: InfoTabProps) {
+/** Información del balanceador: resumen, conexión y ubicación, enlaces WAN y LAN, routers conectados y actividad reciente. */
+export function InfoTab({ lb, interfaces, pollingPaused, isAdmin, onEditLocation, onSelectTab }: InfoTabProps) {
   return (
+    <div className="space-y-6">
+        <OverviewCards lb={lb} interfaces={interfaces} pollingPaused={pollingPaused} onSelectTab={onSelectTab} />
+
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="space-y-6">
             <div className="glass-card p-5 space-y-4">
@@ -116,5 +128,16 @@ export function InfoTab({ lb, isAdmin, onEditLocation }: InfoTabProps) {
             )}
           </div>
         </div>
+
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <WanSummaryCard lb={lb} interfaces={interfaces} onOpen={() => onSelectTab('balanceo')} />
+          <LanSummaryCard lb={lb} onOpen={() => onSelectTab('balanceo')} />
+        </div>
+
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <DownstreamRoutersCard lbId={lb.id} pollingPaused={pollingPaused} onOpenTopology={() => onSelectTab('topologia')} />
+          <RecentActivityCard lbId={lb.id} pollingPaused={pollingPaused} onOpenHistory={() => onSelectTab('historial')} />
+        </div>
+    </div>
   )
 }

@@ -48,11 +48,12 @@ def get_upstream(db: Session, router: Router):
     return db.get(model, router.uplink_id)
 
 
-def get_downstream(db: Session, router: Router) -> list[Router]:
-    """Routers que declaran colgar de este."""
+def get_downstream(db: Session, device) -> list[Router]:
+    """Routers que declaran colgar de este equipo (un router o un balanceador)."""
+    kind = "load_balancer" if isinstance(device, LoadBalancer) else "router"
     return (
         db.query(Router)
-        .filter(Router.uplink_type == "router", Router.uplink_id == router.id, Router.active == True)  # noqa: E712
+        .filter(Router.uplink_type == kind, Router.uplink_id == device.id, Router.active == True)  # noqa: E712
         .order_by(Router.name)
         .all()
     )
