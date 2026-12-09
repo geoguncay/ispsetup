@@ -196,7 +196,10 @@ export function RouterProfilePage() {
 
           {effectiveActiveTab === 'info' && (
             <InfoTab
+              routerId={id ?? ''}
               router={router}
+              pollingPaused={anyModalOpen}
+              onSelectTab={setActiveTab}
               allClients={allClients}
               isAdmin={isAdmin}
               onEditLocation={() => setEditOpen(true)}

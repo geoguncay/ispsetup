@@ -11,7 +11,7 @@ import { describeEvent } from '../eventDescription'
 
 const PAGE_SIZE = 10
 
-const AUDIT_META: Record<string, { label: string; color: string; icon: React.ComponentType<any> }> = {
+export const AUDIT_META: Record<string, { label: string; color: string; icon: React.ComponentType<any> }> = {
     CREATE_GATEWAY:  { label: 'Router creado',       color: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20', icon: Server },
     UPDATE_GATEWAY:  { label: 'Configuración editada', color: 'text-amber-400 bg-amber-500/10 border-amber-500/20',      icon: Server },
     DELETE_GATEWAY:  { label: 'Router eliminado',    color: 'text-red-400 bg-red-500/10 border-red-500/20',            icon: Server },
