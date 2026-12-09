@@ -7,7 +7,13 @@ import logging
 from datetime import datetime, timezone
 from typing import Any
 
-from app.core.redis import GATEWAY_HEALTH_PREFIX, ROUTER_STATUS_TTL, redis_client
+from app.core.redis import (
+    GATEWAY_HEALTH_PREFIX,
+    HEALTH_FAILURE_ATTEMPTS,
+    HEALTH_RETRY_DELAY_SECONDS,
+    ROUTER_STATUS_TTL,
+    redis_client,
+)
 from app.models.router import Router
 from app.schemas.router import RouterStatus
 from app.services.router.router_pool import RouterConnectionError, router_pool
@@ -46,7 +52,7 @@ def _check_zerotier_tunnel_sync(node_id: str) -> bool | None:
     return member.online
 
 
-async def check_router_health(router: Router) -> RouterStatus:
+async def check_router_health(router: Router, cache=None) -> RouterStatus:
     """
     Conecta al router, obtiene versión ROS e interfaces, cachea en Redis.
     No lanza excepciones — siempre devuelve un RouterStatus.
@@ -54,53 +60,62 @@ async def check_router_health(router: Router) -> RouterStatus:
     Si el router no responde y tiene un nodo ZeroTier vinculado, se cruza el
     estado con ZeroTier Central para distinguir "túnel caído" de "RouterOS caído".
     """
+    # Los workers corren cada ciclo en un event loop nuevo (asyncio.run): deben pasar un cliente
+    # propio, porque el global queda atado al primer loop y falla con "Event loop is closed".
+    cache = cache if cache is not None else redis_client
     now = datetime.now(timezone.utc)
     cache_key = f"{GATEWAY_HEALTH_PREFIX}{router.id}"
 
-    try:
-        ros_version: str | None = None
-        uptime: str | None = None
-        interfaces: list[dict[str, Any]] = []
+    # Si estaba en línea, un fallo se confirma con un segundo intento antes de darlo por caído.
+    old_data = await cache.get(cache_key)
+    was_online = False
+    if old_data:
+        try:
+            was_online = RouterStatus.model_validate_json(old_data).status == "online"
+        except Exception:
+            was_online = False
+    attempts = HEALTH_FAILURE_ATTEMPTS if was_online else 1
 
-        with router_pool.connect_to(router, bypass_breaker=True) as api:
-            sys_resource = list(api("/system/resource/print"))
-            if sys_resource:
-                resource = sys_resource[0]
-                ros_version = resource.get("version")
-                uptime = resource.get("uptime")
+    ros_version: str | None = None
+    uptime: str | None = None
+    interfaces: list[dict[str, Any]] = []
+    new_status_val = "offline"
+    error_msg: str | None = None
 
-            iface_list = list(api("/interface/print"))
-            interfaces = [
-                {
-                    "name": iface.get("name"),
-                    "type": iface.get("type"),
-                    "running": iface.get("running") == "true" or iface.get("running") is True,
-                    "disabled": iface.get("disabled") == "true" or iface.get("disabled") is True,
-                    "rx_byte": iface.get("rx-byte"),
-                    "tx_byte": iface.get("tx-byte"),
-                }
-                for iface in iface_list[:20]
-            ]
+    for attempt in range(1, attempts + 1):
+        try:
+            with router_pool.connect_to(router, bypass_breaker=True) as api:
+                sys_resource = list(api("/system/resource/print"))
+                if sys_resource:
+                    resource = sys_resource[0]
+                    ros_version = resource.get("version")
+                    uptime = resource.get("uptime")
 
-        new_status_val = "online"
-        error_msg = None
-
-    except RouterConnectionError as e:
-        logger.warning(f"Router {router.name} offline: {e}")
-        new_status_val = "offline"
-        error_msg = str(e)
-        ros_version = None
-        uptime = None
-        interfaces = []
-
-    except Exception as e:
-        # Cualquier otro error de librouteros (conexión caída mid-command, etc.)
-        logger.warning(f"Router {router.name} error inesperado: {e}")
-        new_status_val = "offline"
-        error_msg = str(e)
-        ros_version = None
-        uptime = None
-        interfaces = []
+                iface_list = list(api("/interface/print"))
+                interfaces = [
+                    {
+                        "name": iface.get("name"),
+                        "type": iface.get("type"),
+                        "running": iface.get("running") == "true" or iface.get("running") is True,
+                        "disabled": iface.get("disabled") == "true" or iface.get("disabled") is True,
+                        "rx_byte": iface.get("rx-byte"),
+                        "tx_byte": iface.get("tx-byte"),
+                    }
+                    for iface in iface_list[:20]
+                ]
+            new_status_val = "online"
+            error_msg = None
+            break
+        except Exception as e:
+            # RouterConnectionError u otro error de librouteros (conexión caída a mitad de un comando).
+            logger.warning(f"Router {router.name} sin respuesta (intento {attempt}/{attempts}): {e}")
+            new_status_val = "offline"
+            error_msg = str(e)
+            ros_version = None
+            uptime = None
+            interfaces = []
+            if attempt < attempts:
+                await asyncio.sleep(HEALTH_RETRY_DELAY_SECONDS)
 
     # ── Cruce con ZeroTier: túnel caído vs. RouterOS caído ──────────────────
     zerotier_checked = False
@@ -126,11 +141,9 @@ async def check_router_health(router: Router) -> RouterStatus:
     # ── Detectar cambio de conectividad y registrar en audit log ────────────
     # Se compara el booleano "en línea" (no el string) para que las
     # transiciones offline ↔ tunnel_down no generen ruido en la auditoría.
-    old_data = await redis_client.get(cache_key)
     if old_data:
         try:
             old_cached = RouterStatus.model_validate_json(old_data)
-            was_online = old_cached.status == "online"
             is_online = new_status_val == "online"
             if was_online != is_online:
                 from app.services.audit_service import AuditAction, log_connectivity_change
@@ -142,6 +155,11 @@ async def check_router_health(router: Router) -> RouterStatus:
                     router.name,
                     action,
                     reason,
+                    error=error_msg,
+                    ip=router.ip,
+                    ros_version=ros_version,
+                    uptime=uptime,
+                    zerotier_online=zerotier_online,
                 )
                 logger.info(
                     f"Connectivity change logged: {router.name} "
@@ -169,7 +187,7 @@ async def check_router_health(router: Router) -> RouterStatus:
     )
 
     # Cachear en Redis
-    await redis_client.setex(
+    await cache.setex(
         cache_key,
         ROUTER_STATUS_TTL,
         status.model_dump_json(),

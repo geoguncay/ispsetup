@@ -5,6 +5,7 @@ import asyncio
 import logging
 
 from app.core.database import SessionLocal
+from app.core.redis import new_cache_client
 from app.models.router import Router
 from app.services.router.health import check_router_health
 from app.workers.celery_app import celery_app
@@ -26,13 +27,18 @@ def check_all_routers(self):
         logger.info(f"Health check: revisando {len(routers)} routers activos")
 
         async def _run_checks():
-            tasks = [check_router_health(g) for g in routers]
-            results = await asyncio.gather(*tasks, return_exceptions=True)
-            for router, result in zip(routers, results):
-                if isinstance(result, Exception):
-                    logger.error(f"Error en health check de {router.name}: {result}")
-                else:
-                    logger.info(f"Router {router.name}: {result.status}")
+            cache = new_cache_client()  # cliente propio de este event loop
+            try:
+                tasks = [check_router_health(g, cache) for g in routers]
+                results = await asyncio.gather(*tasks, return_exceptions=True)
+                for router, result in zip(routers, results):
+                    if isinstance(result, Exception):
+                        logger.error(f"Error en health check de {router.name}: {result}")
+                    else:
+                        logger.info(f"Router {router.name}: {result.status}")
+
+            finally:
+                await cache.aclose()
 
         asyncio.run(_run_checks())
 
