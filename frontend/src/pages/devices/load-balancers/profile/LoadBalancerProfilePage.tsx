@@ -14,6 +14,7 @@ import { RouterStatusBadge } from '@/pages/devices/shared/RouterStatusBadge'
 import { HistoryWithLogs } from '@/pages/devices/shared/HistoryWithLogs'
 import { useAuthStore } from '@/stores/authStore'
 import type { LoadBalancer, LbInterface, LbProfileTab, ScriptRun } from './types'
+import { hasPendingChanges } from './pendingChanges'
 import { DeactivateDeviceDialog } from '@/pages/devices/shared/DeactivateDeviceDialog'
 import { ScriptRunDetailDialog } from './ScriptRunDetailDialog'
 import { InfoTab } from './tabs/InfoTab'
@@ -173,13 +174,14 @@ export function LoadBalancerProfilePage() {
       {visibleTab === 'balanceo' && (
         <div className="space-y-5">
           <BalancingTab
-            loadBalancerId={id}
+            id={id}
             algorithm={lb.algorithm || 'pcc'}
             wanLinks={lb.wan_links ?? []}
             lanLinks={lb.lan_links ?? []}
             config={lb.network_config ?? null}
             interfaces={interfaces}
             pollingPaused={anyModalOpen}
+            pendingApply={hasPendingChanges(lb)}
           />
           {/* <LanTab
             loadBalancerId={id}
