@@ -26,6 +26,7 @@ from app.services.router.pppoe import (
 from app.services.router.address_list import fetch_clients_from_address_list
 from app.services.router.queue import fetch_queues, get_parent_queue_limit, update_parent_queue_limit
 from app.schemas.router import (
+    RouterUplinkUpdate,
     RouterCreate,
     RouterRead,
     SecurityMode,
@@ -428,6 +429,108 @@ def update_router_settings(
         detail={"changed_settings": sorted(changes)},
     )
     return router
+
+
+TOPOLOGY_CACHE_TTL = 15  # segundos: evita que varias pestañas abiertas consulten el router a la vez
+
+
+async def _device_status(kind: str, device_id: str) -> str | None:
+    """Estado cacheado (health check) de un router o balanceador; None si no hay dato."""
+    if kind == "router":
+        cached = await get_cached_router_status(device_id)
+    else:
+        from app.services.load_balancer.health import get_cached_load_balancer_status
+
+        cached = await get_cached_load_balancer_status(device_id)
+    return cached.status if cached else None
+
+
+async def _topology_context(db, target: Router) -> dict:
+    """Relaciones de la topología guardadas en la base (no vienen del router, no se cachean)."""
+    from app.models.load_balancer import LoadBalancer
+    from app.services.router.uplinks import client_counts, get_downstream, get_upstream
+
+    upstream = get_upstream(db, target)
+    upstream_data = None
+    if upstream is not None:
+        kind = "load_balancer" if isinstance(upstream, LoadBalancer) else "router"
+        upstream_data = {
+            "type": kind, "id": str(upstream.id), "name": upstream.name, "ip": upstream.ip,
+            "status": await _device_status("router" if kind == "router" else "lb", str(upstream.id)),
+        }
+    downstream = []
+    for child in get_downstream(db, target):
+        counts = client_counts(db, child)
+        downstream.append({
+            "type": "router", "id": str(child.id), "name": child.name, "ip": child.ip,
+            "status": await _device_status("router", str(child.id)),
+            "clients": sum(counts.values()),
+        })
+    return {"upstream": upstream_data, "downstream": downstream, "clients": client_counts(db, target)}
+
+
+@router.get("/{router_id}/topology")
+async def get_router_topology(router_id: uuid.UUID, db: DBSession, _: CurrentUser) -> dict:
+    """Puertos del router, su función, y sus conexiones (aguas arriba y abajo). Solo lectura."""
+    import asyncio
+    import json
+
+    from app.core.redis import redis_client
+    from app.services.router.topology import read_router_topology
+
+    target = db.get(Router, router_id)
+    if not target or not target.active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
+    cache_key = f"router:topology:{router_id}"
+    cached = await redis_client.get(cache_key)
+    if cached:
+        topology = json.loads(cached)
+    else:
+        try:
+            topology = await asyncio.to_thread(read_router_topology, target)
+        except RouterConnectionError as exc:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=f"No se pudo leer el router: {exc}") from exc
+        except Exception as exc:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"No se pudo leer la topología: {exc}") from exc
+        await redis_client.setex(cache_key, TOPOLOGY_CACHE_TTL, json.dumps(topology))
+    from app.services.router.topology_alerts import build_alerts
+    from app.services.router.uplinks import match_neighbors
+
+    context = await _topology_context(db, target)
+    topology = {**topology, "neighbors": match_neighbors(db, target, topology)}
+    alerts = build_alerts(topology, context["upstream"], context["downstream"], sum(context["clients"].values()))
+    return {**topology, **context, "alerts": alerts}
+
+
+@router.put("/{router_id}/uplink", response_model=RouterRead)
+async def set_router_uplink(
+    router_id: uuid.UUID, payload: RouterUplinkUpdate, db: DBSession, current_user: AdminOnly
+) -> dict:
+    """Define de qué equipo cuelga el router (topología). No modifica ningún equipo."""
+    from app.services.router.uplinks import UplinkError, validate_uplink
+
+    target = db.get(Router, router_id)
+    if not target or not target.active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
+    try:
+        validate_uplink(db, target, payload.uplink_type, payload.uplink_id)
+    except UplinkError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    before = {"uplink_type": target.uplink_type, "uplink_id": str(target.uplink_id) if target.uplink_id else None}
+    target.uplink_type, target.uplink_id = payload.uplink_type, payload.uplink_id
+    db.commit()
+    db.refresh(target)
+    log_event(
+        db, AuditAction.UPDATE_GATEWAY,
+        entity_type="Router", entity_id=str(target.id), entity_name=target.name,
+        user_id=current_user.id, user_name=current_user.name,
+        detail=audit_detail(
+            "Conexión aguas arriba actualizada",
+            changes={"uplink": {"before": before, "after": {"uplink_type": payload.uplink_type, "uplink_id": str(payload.uplink_id) if payload.uplink_id else None}}},
+        ),
+    )
+    cached = await get_cached_router_status(str(target.id))
+    return _enrich_with_status(target, cached)
 
 
 @router.post("/{router_id}/sync-clients", status_code=status.HTTP_202_ACCEPTED)

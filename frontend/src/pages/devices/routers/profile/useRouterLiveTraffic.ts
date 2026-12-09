@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import type { InterfaceRates } from './topologyTypes'
 
 /**
  * Ranking en vivo de clientes por consumo y bytes del bridge, vía WebSocket
@@ -11,6 +12,7 @@ export function useRouterLiveTraffic(
   trafficAccounting: string | undefined,
 ) {
   const [liveClients, setLiveClients] = useState<any[]>([])
+  const [interfaceRates, setInterfaceRates] = useState<InterfaceRates>({})
   const [bridgeBytes, setBridgeBytes] = useState<{ rx: number; tx: number } | null>(null)
 
   useEffect(() => {
@@ -49,6 +51,11 @@ export function useRouterLiveTraffic(
           const sortedClients = [...clients].sort((a: any, b: any) => (b.rx_rate + b.tx_rate) - (a.rx_rate + a.tx_rate))
           setLiveClients(sortedClients)
         }
+        if (interfaces.length > 0) {
+          setInterfaceRates(Object.fromEntries(
+            interfaces.map((i: any) => [i.name, { rx_rate: i.rx_rate || 0, tx_rate: i.tx_rate || 0 }]),
+          ))
+        }
         const bridge = interfaces.find((i: any) => i.name === 'bridge1')
         if (bridge) setBridgeBytes({ rx: bridge.rx_bytes || 0, tx: bridge.tx_bytes || 0 })
       } catch (err) {
@@ -61,5 +68,5 @@ export function useRouterLiveTraffic(
     }
   }, [routerId, settingsConfigured, trafficAccounting])
 
-  return { liveClients, bridgeBytes }
+  return { liveClients, bridgeBytes, interfaceRates }
 }

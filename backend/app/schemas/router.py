@@ -98,6 +98,12 @@ class RouterCreate(BaseModel):
     zerotier_node_id: str | None = Field(default=None, max_length=20)
 
 
+class RouterUplinkUpdate(BaseModel):
+    """Equipo aguas arriba del router; `null` en ambos campos lo desvincula."""
+    uplink_type: Literal["load_balancer", "router"] | None = None
+    uplink_id: uuid.UUID | None = None
+
+
 class RouterUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=120)
     ip: str | None = Field(default=None, min_length=7, max_length=45)
@@ -161,6 +167,8 @@ class RouterRead(BaseModel):
     notes: str | None
     latitude: float | None
     longitude: float | None
+    uplink_type: str | None = None
+    uplink_id: uuid.UUID | None = None
     traffic_monitoring: bool
     speed_control: bool
     sync_logs: bool

@@ -101,7 +101,7 @@ export interface ApplyResult {
   output?: string | null
 }
 
-export type LbProfileTab = 'info' | 'balanceo' | 'topologia' | 'estadisticas' | 'logs' | 'historial'
+export type LbProfileTab = 'info' | 'balanceo' | 'topologia' | 'estadisticas' | 'historial'
 
 export type PortEventType =
   | 'link_down' | 'link_up' | 'disabled' | 'enabled'

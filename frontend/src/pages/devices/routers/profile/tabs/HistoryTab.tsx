@@ -111,7 +111,7 @@ export function HistoryTab({ routerId: id, pollingPaused }: HistoryTabProps) {
                         const detailLines = describeEvent(entry.action, entry.detail)
                         return (
                           <tr key={entry.id} className="hover:bg-secondary/30 transition-colors">
-                            <td className="whitespace-nowrap">
+                            <td className="md:whitespace-nowrap">
                               <span className="text-xs font-mono text-muted-foreground">
                                 {new Date(entry.created_at).toLocaleString('es-EC', {
                                   day: '2-digit', month: '2-digit', year: '2-digit',
@@ -120,9 +120,9 @@ export function HistoryTab({ routerId: id, pollingPaused }: HistoryTabProps) {
                                 })}
                               </span>
                             </td>
-                            <td>
-                              <span className={`inline-flex items-center gap-1.5 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${meta.color}`}>
-                                <Icon className="w-3 h-3" />
+                            <td className="md:whitespace-nowrap">
+                              <span className={`inline-flex items-center gap-1.5 text-[10px] font-bold uppercase px-2 py-0.5 rounded-lg border ${meta.color}`}>
+                                <Icon className="h-3" />
                                 {meta.label}
                               </span>
                             </td>

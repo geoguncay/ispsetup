@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Search, Download, Users } from 'lucide-react'
 import api from '@/services/api'
+import { formatSpeed } from '@/components/charts/TrafficChart'
+import { formatQueueLimit } from '../format'
 import type { Client } from '../types'
 
 const CLIENTS_PER_PAGE = 10
@@ -12,10 +14,21 @@ interface ClientsTabProps {
   router: any
   isAdmin: boolean
   onImportClick: () => void
+  /** Ranking en vivo del canal de tráfico (respaldo del tráfico actual cuando no hay cola). */
+  liveClients: Array<{ client_id: string; rx_rate: number; tx_rate: number }>
+  pollingPaused: boolean
 }
 
+interface RouterQueue {
+  target: string
+  max_limit: string | undefined
+  rate_human: string | undefined
+}
+
+const queueIp = (target: string) => target.split('/')[0]
+
 /** Clientes asociados al router, con búsqueda y paginación. */
-export function ClientsTab({ routerId: id, router, isAdmin, onImportClick }: ClientsTabProps) {
+export function ClientsTab({ routerId: id, router, isAdmin, onImportClick, liveClients, pollingPaused }: ClientsTabProps) {
   const navigate = useNavigate()
   const [searchTerm, setSearchTerm] = useState('')
   const [clientsPage, setClientsPage] = useState(1)
@@ -37,6 +50,36 @@ export function ClientsTab({ routerId: id, router, isAdmin, onImportClick }: Cli
     },
     enabled: router?.settings_configured === true,
   })
+
+  // Colas simples del router: límite aplicado y tráfico actual de cada cliente (se cruzan por IP).
+  const usesSimpleQueues = router?.speed_control_type === 'simple_queues'
+    || router?.speed_control_type === 'dhcp_lease_dynamic'
+  const { data: queues = [] } = useQuery<RouterQueue[]>({
+    queryKey: ['router-queues', id],
+    queryFn: async () => (await api.get(`/routers/${id}/queues`)).data,
+    enabled: router?.settings_configured === true && usesSimpleQueues,
+    refetchInterval: pollingPaused ? false : 10_000,
+  })
+  const queueByIp = new Map(queues.map((queue) => [queueIp(queue.target), queue]))
+  const liveByClient = new Map(liveClients.map((live) => [live.client_id, live]))
+
+  const speedOf = (client: Client): string => {
+    const queue = client.static_ip?.ip ? queueByIp.get(client.static_ip.ip) : undefined
+    if (queue) return formatQueueLimit(queue.max_limit)
+    const plan = client.plan_activo
+    if (plan?.speed_up_mbps != null && plan.speed_down_mbps != null) {
+      return `↑ ${plan.speed_up_mbps} Mbps / ↓ ${plan.speed_down_mbps} Mbps`
+    }
+    return '—'
+  }
+
+  const trafficOf = (client: Client): string => {
+    const queue = client.static_ip?.ip ? queueByIp.get(client.static_ip.ip) : undefined
+    if (queue?.rate_human) return queue.rate_human
+    const live = liveByClient.get(client.id)
+    // En el canal en vivo, tx es lo que sube el cliente y rx lo que descarga.
+    return live ? `↑ ${formatSpeed(live.tx_rate)} / ↓ ${formatSpeed(live.rx_rate)}` : '—'
+  }
 
   const totalPages = Math.ceil((paginatedClientsData.total || 0) / clientsLimit)
 
@@ -83,6 +126,8 @@ export function ClientsTab({ routerId: id, router, isAdmin, onImportClick }: Cli
                           <th className="hidden sm:table-cell">Cédula</th>
                           <th>IP</th>
                           <th>Plan</th>
+                          <th>Upload / Download</th>
+                          <th className="hidden md:table-cell">Tráfico actual</th>
                           <th>Estado</th>
                         </tr>
                       </thead>
@@ -110,6 +155,8 @@ export function ClientsTab({ routerId: id, router, isAdmin, onImportClick }: Cli
                             <td className="text-xs text-brand-400 font-medium">
                               {client.plan_activo?.name ? client.plan_activo.name : 'Sin plan'}
                             </td>
+                            <td className="text-xs font-mono font-medium text-foreground whitespace-nowrap">{speedOf(client)}</td>
+                            <td className="hidden md:table-cell text-xs font-mono font-semibold text-brand-400 whitespace-nowrap">{trafficOf(client)}</td>
                             <td>
                               <span className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded-full ${client.active
                                 ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'

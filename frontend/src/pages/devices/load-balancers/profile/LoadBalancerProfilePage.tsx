@@ -6,12 +6,12 @@ import React, { useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
-  ArrowLeft, Shuffle, Settings2, Edit2, RefreshCw, AlertCircle, History, Server, Waypoints, ScrollText, BarChart3,
+  ArrowLeft, Shuffle, Settings2, Edit2, RefreshCw, AlertCircle, History, Server, Waypoints, BarChart3,
 } from 'lucide-react'
 import api from '@/services/api'
 import { LoadBalancerFormDialog } from '@/pages/devices/load-balancers/LoadBalancerFormDialog'
 import { RouterStatusBadge } from '@/pages/devices/shared/RouterStatusBadge'
-import { LogsTab } from '@/pages/devices/shared/LogsTab'
+import { HistoryWithLogs } from '@/pages/devices/shared/HistoryWithLogs'
 import { useAuthStore } from '@/stores/authStore'
 import type { LoadBalancer, LbInterface, LbProfileTab, ScriptRun } from './types'
 import { DeactivateDeviceDialog } from '@/pages/devices/shared/DeactivateDeviceDialog'
@@ -103,11 +103,10 @@ export function LoadBalancerProfilePage() {
     { id: 'balanceo', label: 'Balanceo', icon: Shuffle },
     { id: 'topologia', label: 'Topología', icon: Waypoints },
     { id: 'estadisticas', label: 'Estadísticas', icon: BarChart3 },
-    ...(lb.api_debug ? [{ id: 'logs' as const, label: 'Logs ROS', icon: ScrollText }] : []),
     { id: 'historial', label: 'Historial', icon: History },
   ]
 
-  // Si se quita el Debug estando en Logs ROS, se vuelve a Información.
+  // Si la pestaña activa deja de existir, se vuelve a Información.
   const visibleTab = tabs.some((tab) => tab.id === activeTab) ? activeTab : 'info'
 
   return (
@@ -203,10 +202,10 @@ export function LoadBalancerProfilePage() {
         />
       )}
 
-      {visibleTab === 'logs' && <LogsTab devicePath={`/load-balancers/${id}`} pollingPaused={anyModalOpen} />}
-
       {visibleTab === 'historial' && (
-        <HistoryTab loadBalancerId={id} pollingPaused={anyModalOpen} onSelectRun={setSelectedRun} />
+        <HistoryWithLogs devicePath={`/load-balancers/${id}`} showLogs={lb.api_debug === true} pollingPaused={anyModalOpen}>
+          <HistoryTab loadBalancerId={id} pollingPaused={anyModalOpen} onSelectRun={setSelectedRun} />
+        </HistoryWithLogs>
       )}
 
       {/* ── Dialog de edición ── */}
