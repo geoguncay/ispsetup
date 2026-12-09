@@ -82,6 +82,7 @@ class Client(Base):
     payments = relationship("ClientPayment", back_populates="client", cascade="all, delete-orphan")
     invoices = relationship("Invoice", back_populates="client", cascade="all, delete-orphan")
     tickets = relationship("ClientTicket", back_populates="client", cascade="all, delete-orphan")
+    documents = relationship("ClientDocument", back_populates="client", cascade="all, delete-orphan")
     custom_services = relationship("CustomService", secondary=client_custom_services_association)
     inventory_items = relationship("ClientInventoryItem", back_populates="client", cascade="all, delete-orphan")
 

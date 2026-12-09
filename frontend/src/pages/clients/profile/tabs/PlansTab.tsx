@@ -1,28 +1,11 @@
-import { useQuery } from '@tanstack/react-query'
-import { RefreshCw, Shield } from 'lucide-react'
-import api from '@/services/api'
-import { useDateFormat } from '@/hooks/useDateFormat'
-import { formatDate } from '@/lib/utils'
-import type { ClientPlan } from '../types'
+import { Shield } from 'lucide-react'
 
 interface PlansTabProps {
-  clientId: string | undefined
   client: any
 }
 
-/** Servicios contratados en curso e historial de asignación de planes. */
-export function PlansTab({ clientId: id, client }: PlansTabProps) {
-  const dateFormat = useDateFormat()
-
-  // Consultar Historial de Planes
-  const { data: planHistory = [], isLoading: isLoadingHistory } = useQuery<ClientPlan[]>({
-    queryKey: ['client-plans', id],
-    queryFn: async () => {
-      const { data } = await api.get(`/clients/${id}/plans`)
-      return data
-    }
-  })
-
+/** Servicios contratados en curso y total de facturación mensual. */
+export function PlansTab({ client }: PlansTabProps) {
   return (
                 <div className="space-y-6 font-sans">
                   {/* Sección destacada de Servicios Activos */}
@@ -114,56 +97,6 @@ export function PlansTab({ clientId: id, client }: PlansTabProps) {
                         </div>
                       )}
                     </div>
-                  </div>
-
-                  {/* Historial de Planes Asignados */}
-                  <div className="space-y-3">
-                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                      Historial de Asignación de Planes
-                    </h3>
-                    {isLoadingHistory ? (
-                      <div className="text-center py-6 text-xs text-muted-foreground flex items-center justify-center gap-2">
-                        <RefreshCw className="w-4 h-4 animate-spin" /> Cargando historial...
-                      </div>
-                    ) : planHistory.length === 0 ? (
-                      <p className="text-center py-6 text-sm text-muted-foreground bg-secondary/10 rounded-lg border border-border/50">Sin historial de planes asignados.</p>
-                    ) : (
-                      <div className="overflow-x-auto glass-card p-2 border-border/40">
-                        <table className="data-table text-xs">
-                          <thead>
-                            <tr>
-                              <th>Plan</th>
-                              <th>Precio</th>
-                              <th>Fecha Inicio</th>
-                              <th>Fecha Fin</th>
-                              <th>Estado</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {planHistory.map((ph) => (
-                              <tr key={ph.id}>
-                                <td className="font-semibold text-foreground text-sm">{ph.plan?.name ?? 'Plan Eliminado'}</td>
-                                <td className="font-mono text-xs">${ph.plan ? Number(ph.plan.price).toFixed(2) : '0.00'}</td>
-                                <td className="text-xs text-muted-foreground font-mono">{formatDate(ph.fecha_inicio, dateFormat)}</td>
-                                <td className="text-xs text-muted-foreground font-mono">
-                                  {ph.fecha_fin ? formatDate(ph.fecha_fin, dateFormat) : <span className="text-emerald-400 font-medium">Actual</span>}
-                                </td>
-                                <td>
-                                  <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold border ${ph.estado === 'activo'
-                                    ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25'
-                                    : ph.estado === 'suspendido'
-                                      ? 'bg-amber-500/10 text-amber-400 border-amber-500/25'
-                                      : 'bg-muted text-muted-foreground border border-border'
-                                    }`}>
-                                    {ph.estado.toUpperCase()}
-                                  </span>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
                   </div>
                 </div>
   )

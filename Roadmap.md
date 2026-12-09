@@ -39,6 +39,13 @@
 > con una página por reporte, y un **Dashboard** rehecho sobre `GET /api/dashboard/*`
 > (resumen agregado, alertas derivadas, tendencia de ingresos, actividad y mini-mapa).
 > `SubscribersStatsPage` y `AuditLogsPage` ya no existen. Ver "Módulos adicionales".
+>
+> **Nota de actualización (2026-12-08):** Se alineó con lo construido desde `main` y que no
+> tenía fase asignada: **arquitectura por roles y producción**, **almacenamiento de tráfico**
+> (particiones, rollups, retención), **sign-up del primer arranque**, mejoras de **balanceadores**
+> y **Gestión masiva de clientes**. Ver "Módulos adicionales". Las migraciones ahora corren con
+> **Alembic en un rol aparte** (`migrate`): la nota de 2026-09-07 sobre `create_all` / `run_migrations`
+> ya no aplica.
 
 ---
 
@@ -67,7 +74,8 @@ isp-platform/
 │   │   ├── workers/          # Tareas Celery
 │   │   ├── core/             # Config, auth, seguridad
 │   │   └── main.py
-│   ├── alembic/
+│   ├── alembic/              # Migraciones (rol `migrate`)
+│   ├── scripts/              # Informes y verificaciones de tráfico
 │   ├── tests/
 │   ├── requirements.txt
 │   └── Dockerfile
@@ -86,9 +94,8 @@ isp-platform/
 │   ├── tailwind.config.ts
 │   ├── vite.config.ts
 │   └── Dockerfile
-├── docs/
-│   └── olt.md                # Matriz de vendors, flujo de aprovisionamiento
-│                             #   ONU, seguridad de red y tabla de niveles ópticos
+├── docs/                     # Planes y arquitectura (ARQUITECTURA_ROLES, tráfico, importación)
+│   └── olt.md                # (pendiente, Fase 4.4) vendors y aprovisionamiento ONU
 ├── docker-compose.yml        # incluye netflow-collector, zerotier
 ├── docker-compose.prod.yml
 ├── nginx/
@@ -133,7 +140,7 @@ isp-platform/
 
 - [x] Modelo `Router`: id, nombre, ip, api_port, api_username, contraseña (Fernet cifrada), activo, hw_model, notas, coordenadas
 - [x] Modelo `Site`: agrupa Routers por ubicación/nodo (nombre, coordenadas) — no estaba en el plan original
-- [x] Modos configurables por Router: `security_mode` (none_api / ppp_api / ppp_static_api), `traffic_accounting` (traffic_flow / accounting_v6 / queue_accounting / none), `speed_control_type`
+- [x] Modos configurables por Router: `security_mode` (none_api / ppp_api / ppp_static_api), `traffic_accounting` (traffic_flow / queue_accounting / none), `speed_control_type`
 - [x] Seguridad por Router (2026-12-08): modo mixto **PPP + IP estática** (`ppp_static_api`); la lista de suspendidos solo se muestra en modos con IP estática y tiene una regla de firewall `drop` opcional (activar/desactivar) gestionada por el ISPSETUP; se retiró `hotspot_api` (nunca configuró nada; los routers pasan a `none_api` con la migración Alembic `0009`)
 - [x] Servicio: pool de conexiones `librouteros` con reconexión automática
 - [x] Health check automático cada 60 s (Celery Beat) → estado en Redis
@@ -270,6 +277,11 @@ Estos módulos surgieron durante el desarrollo y no tenían fase asignada en el 
 - [x] **Mapas de radio y fibra** (commits `f8f2397`, `a386927`): `/maps/radio` y `/maps/fiber` con capas conmutables (routers, clientes, y en radio APs y PtP), clusters, buscador y edición de ubicación arrastrando marcadores. En radio: `MapAccessPoint` (rol `ap` / `station`) y `MapLink` (`kind`: `ptp` o `ap` = PtMP) con modales de alta/edición; endpoints `/map/access-points`, `/map/links`, `/map/ptp`, `/map/locations/*` (`map_topology_api.py`)
 - [x] **`Client.medium`** (`radio` | `fiber` | `unspecified`): medio físico de última milla, separado de `access_method` (`static` | `pppoe`, ruta de aprovisionamiento MikroTik). Informativo por ahora; ver 4.4.6
 - [x] **Dashboard** (`pages/dashboard/`, `api/dashboard_api.py`): resumen real en vez de los 2 endpoints iniciales. `GET /api/dashboard/summary` (infra por estado, clientes por medio/método, red de radio, finanzas **solo admin**, alertas derivadas y puntos del mini-mapa, todo con agregados SQL), `GET /api/dashboard/revenue-trend` (solo admin) y `GET /api/dashboard/activity` (auditoría para admin; suspensiones/reactivaciones para el resto). Reemplaza al endpoint `/users/stats`, que clasificaba "desconectados" con un hash del UUID del cliente. **Limitación conocida:** no muestra clientes "conectados/desconectados" porque no hay fuente barata en BD (las sesiones PPPoE solo se consultan en vivo al router); requeriría cachear sesiones desde un worker
+- [x] **Arquitectura por roles y producción** (`docs/ARQUITECTURA_ROLES.md`): Alembic real con rol `migrate` (la API ya no migra ni siembra al arrancar); colas `poll` y `default` con política única de tareas (límites de tiempo, `@single_instance`); pool de equipos con límite por router y circuit breaker en Redis; Redis separado por uso; uploads tras `UPLOAD_DIR`; backup manual ejecutado por el worker; logs JSON, `/api/ready`, `/api/metrics` (Prometheus), imagen de producción sin root, `docker-compose.prod.yml` y nginx de producción
+- [x] **Almacenamiento de tráfico** (`docs/PLAN_ALMACENAMIENTO_TRAFICO.md`): particiones mensuales por adelantado, índices compuestos + BRIN, inserción por lotes, `router_poll_ticks` (latido del sondeo y huecos de cliente), agregados de 5 min / 1 h / 1 día con lecturas opcionales (`TRAFFIC_ROLLUP_READS`), retención configurable de crudo y agregados (por defecto no purga) y métricas/alertas Prometheus (`docs/prometheus_traffic_alerts.yml`)
+- [x] **Primer arranque**: el administrador se crea en `/setup` (sign-up del primer uso); el seed ya no sobrescribe contraseñas
+- [x] **Balanceadores — mejoras**: asistente Balancear, varias LAN, topología adaptada a móviles, pestaña Balanceo unificada, estadísticas e historial, gestión de equipos en Ajustes
+- [x] **Gestión masiva de clientes** (`docs/PLAN_NUEVA_IMPORTACION.md`): modal único con importación rápida (segundo plano, nombres normalizados, medio, desde la ficha del router), importación completa con vista «Antes → Después», exportación Excel/CSV, cambio de plan masivo y migración entre routers con simulación y reversión (solo administradores donde toca red); trabajos en `ClientImportJob` y auditoría propia
 
 ---
 
@@ -455,7 +467,7 @@ agregar vendors 2..N (~3–5 días cada uno sobre la ABC estable).
 
 - Pool de conexiones RouterOS: máximo 2 conexiones simultáneas por router (límite RouterOS)
 - Colector de tráfico: arquitectura pull (Celery) en lugar de SNMP trap para simplificar la red
-- PostgreSQL particionado por mes para `traffic_samples` — purga automática de datos > 12 meses
+- PostgreSQL particionado por mes para `traffic_samples`, con agregados (rollups) y retención configurable (por defecto no purga)
 - Redis como broker y backend de Celery; también para caché de status de routers
 
 ---
@@ -477,7 +489,7 @@ agregar vendors 2..N (~3–5 días cada uno sobre la ABC estable).
 | NetFlow       | Parser propio (v9)    | —       | Colector "Traffic Flow" alternativo al polling |
 | Jobs async    | Celery + Redis        | 5.3+    | Cron, alertas, colector                        |
 | WebSockets    | FastAPI WebSocket     | —       | Tráfico en tiempo real                         |
-| PDF           | WeasyPrint            | 62+     | Reportes + RIDE SRI                            |
+| PDF           | ReportLab             | 4.1+    | Reportes y recibos (RIDE SRI pendiente)        |
 | Excel         | openpyxl              | 3.1+    | Exportación de reportes                        |
 | Firma XML     | signxml               | 3.2+    | Facturas electrónicas SRI                      |
 | SOAP SRI      | zeep                  | 4.2+    | Comunicación SRI                               |

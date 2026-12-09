@@ -7,7 +7,7 @@ interface ClientPppoeSessionCardProps {
 /** Estado de la sesión PPPoE en tiempo real (solo clientes PPPoE). */
 export function ClientPppoeSessionCard({ activeSession, isDisconnecting, onDisconnect }: ClientPppoeSessionCardProps) {
   return (
-                <div className="border-t border-border/50 pt-4 mt-4 space-y-3 font-sans">
+                <div className="space-y-3 font-sans">
                   <div className="bg-secondary/10 p-4 rounded-lg border border-border/30 space-y-3">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-semibold text-muted-foreground uppercase">Estado de Sesión Activa</span>

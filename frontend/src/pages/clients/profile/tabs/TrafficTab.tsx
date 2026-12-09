@@ -5,6 +5,7 @@ import api from '@/services/api'
 import TrafficChart from '@/components/charts/TrafficChart'
 import TrafficVolumeChart from '@/components/charts/TrafficVolumeChart'
 import { formatVolume } from '@/lib/traffic'
+import { TrafficInsights } from './TrafficInsights'
 
 const toDateInputValue = (date: Date) => {
   const year = date.getFullYear()
@@ -16,10 +17,13 @@ const toDateInputValue = (date: Date) => {
 interface TrafficTabProps {
   clientId: string | undefined
   routerId: string | null | undefined
+  /** Velocidad del plan activo, para comparar el uso (Mbps). */
+  planDownMbps?: number | null
+  planUpMbps?: number | null
 }
 
 /** Tráfico del cliente: en vivo (WebSocket) o histórico por rango. */
-export function TrafficTab({ clientId: id, routerId }: TrafficTabProps) {
+export function TrafficTab({ clientId: id, routerId, planDownMbps = null, planUpMbps = null }: TrafficTabProps) {
   const [trafficRange, setTrafficRange] = useState<'live' | '1h' | '24h' | '7d' | '30d' | 'custom'>('live')
   const [trafficPeriodMode, setTrafficPeriodMode] = useState<'calendar' | 'rolling'>('calendar')
   const [liveTraffic, setLiveTraffic] = useState<any[]>([])
@@ -245,6 +249,13 @@ export function TrafficTab({ clientId: id, routerId }: TrafficTabProps) {
                           </p>
                         </div>
                       </div>
+                      <TrafficInsights
+                        samples={historicalTraffic.samples}
+                        periodStart={historicalTraffic.start}
+                        periodEnd={historicalTraffic.end}
+                        planDownMbps={planDownMbps}
+                        planUpMbps={planUpMbps}
+                      />
                       <div className="bg-secondary/10 p-5 rounded-xl border border-border/40 min-h-[300px]">
                         <TrafficVolumeChart
                           data={historicalTraffic.samples}

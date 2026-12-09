@@ -115,6 +115,10 @@ class Settings(BaseSettings):
     # ── Archivos subidos (logos, avatares) ────────────────────
     # Con varias réplicas de la API debe ser un volumen compartido. Ver app/core/storage.py.
     UPLOAD_DIR: str = "static/uploads"
+    # Documentos de clientes (contratos, cédulas): almacén PRIVADO, fuera de /static; solo se sirve
+    # por un endpoint autenticado. Con varias réplicas debe ser un volumen compartido.
+    DOCUMENTS_DIR: str = "storage/documents"
+    DOCUMENT_MAX_BYTES: int = 10 * 1024 * 1024
 
     # ── Backups manuales (Ajustes de Sistema) ─────────────────
     BACKUP_DIR: str = "./backups"

@@ -60,6 +60,8 @@ class AuditAction:
     ROUTER_CLIENT_SYNC = "ROUTER_CLIENT_SYNC"
     IMPORT_FULL_CLIENTS = "IMPORT_FULL_CLIENTS"
     CREATE_TICKET = "CREATE_TICKET"
+    UPLOAD_CLIENT_DOCUMENT = "UPLOAD_CLIENT_DOCUMENT"
+    DELETE_CLIENT_DOCUMENT = "DELETE_CLIENT_DOCUMENT"
 
     # Planes y colas
     ASSIGN_PLAN = "ASSIGN_PLAN"
@@ -160,6 +162,8 @@ ACTION_DEFAULTS: dict[str, tuple[str, str, str]] = {
     AuditAction.ROUTER_CLIENT_SYNC: ("Router", "Router", "Clientes sincronizados con el router"),
     AuditAction.BULK_CHANGE_PLAN: ("ClientBulk", "Cambio de plan masivo", "Cambio de plan masivo"),
     AuditAction.CREATE_TICKET: ("Ticket", "Ticket", "Ticket creado"),
+    AuditAction.UPLOAD_CLIENT_DOCUMENT: ("Client", "Cliente", "Documento subido"),
+    AuditAction.DELETE_CLIENT_DOCUMENT: ("Client", "Cliente", "Documento eliminado"),
     AuditAction.ASSIGN_PLAN: ("Client", "Cliente", "Plan asignado"),
     AuditAction.TOGGLE_QUEUE: ("Client", "Cliente", "Estado de cola modificado"),
     AuditAction.CREATE_PLAN: ("Plan", "Plan", "Plan creado"),
