@@ -23,15 +23,20 @@ def _aware(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
-def availability(db: Session, router_id: uuid.UUID, start: datetime, end: datetime) -> dict:
+def availability(db: Session, router_id: uuid.UUID, start: datetime, end: datetime,
+                 entity_type: str = "Router") -> dict:
     """
-    Disponibilidad del router en [start, end] a partir de sus eventos GATEWAY_ONLINE/OFFLINE.
+    Disponibilidad del router (o del balanceador, con entity_type="LoadBalancer") en [start, end]
+    a partir de sus eventos de conexión (GATEWAY_ONLINE/OFFLINE o LOAD_BALANCER_ONLINE/OFFLINE).
     Antes del primer evento registrado el estado se desconoce, así que el cálculo empieza ahí
     (`observed_seconds` dice cuánto del periodo se pudo medir).
     """
-    online, offline = AuditAction.GATEWAY_ONLINE, AuditAction.GATEWAY_OFFLINE
+    if entity_type == "LoadBalancer":
+        online, offline = AuditAction.LOAD_BALANCER_ONLINE, AuditAction.LOAD_BALANCER_OFFLINE
+    else:
+        online, offline = AuditAction.GATEWAY_ONLINE, AuditAction.GATEWAY_OFFLINE
     base = db.query(AuditLog).filter(
-        AuditLog.entity_type == "Router", AuditLog.entity_id == str(router_id),
+        AuditLog.entity_type == entity_type, AuditLog.entity_id == str(router_id),
         AuditLog.action.in_([online, offline]),
     )
     previous = base.filter(AuditLog.created_at < start).order_by(AuditLog.created_at.desc()).first()

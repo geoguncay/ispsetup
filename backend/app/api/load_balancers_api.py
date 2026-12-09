@@ -229,6 +229,39 @@ async def get_load_balancer(load_balancer_id: uuid.UUID, db: DBSession, _: Curre
     return _enrich_with_status(lb, cached)
 
 
+@router.get("/{load_balancer_id}/overview")
+async def get_load_balancer_overview(
+    load_balancer_id: uuid.UUID, db: DBSession, _: AdminOrTechnician, period: str = "7d",
+) -> dict:
+    """Disponibilidad del equipo y routers que cuelgan de él (con su estado y clientes)."""
+    from datetime import timedelta
+
+    from app.api.routers_api import _device_status
+    from app.services.router.stats import PERIODS, availability
+    from app.services.router.uplinks import client_counts, get_downstream
+
+    if period not in PERIODS:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Periodo no válido")
+    lb = db.get(LoadBalancer, load_balancer_id)
+    if not lb or not lb.active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Balanceador no encontrado")
+    now = datetime.now(timezone.utc)
+    routers = []
+    for child in get_downstream(db, lb):
+        counts = client_counts(db, child)
+        routers.append({
+            "id": str(child.id), "name": child.name, "ip": child.ip,
+            "status": await _device_status("router", str(child.id)),
+            "clients": sum(counts.values()), "static": counts.get("static", 0), "pppoe": counts.get("pppoe", 0),
+        })
+    return {
+        "period": period,
+        "availability": availability(db, load_balancer_id, now - PERIODS[period], now, entity_type="LoadBalancer"),
+        "routers": routers,
+        "clients_total": sum(r["clients"] for r in routers),
+    }
+
+
 @router.get("/{load_balancer_id}/status", response_model=LoadBalancerStatus)
 async def get_load_balancer_status(load_balancer_id: uuid.UUID, db: DBSession, _: CurrentUser) -> LoadBalancerStatus:
     """

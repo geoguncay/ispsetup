@@ -169,7 +169,7 @@ export function LoadBalancerProfilePage() {
         })}
       </div>
 
-      {visibleTab === 'info' && <InfoTab lb={lb} isAdmin={isAdmin} onEditLocation={() => setEditOpen(true)} />}
+      {visibleTab === 'info' && <InfoTab lb={lb} interfaces={interfaces} pollingPaused={anyModalOpen} isAdmin={isAdmin} onEditLocation={() => setEditOpen(true)} onSelectTab={setActiveTab} />}
 
       {visibleTab === 'balanceo' && (
         <div className="space-y-5">

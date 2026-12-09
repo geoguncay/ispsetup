@@ -281,3 +281,19 @@ def test_resources_endpoint_validates_period_and_handles_no_samples(client):
     body = client.get(f"/api/routers/{r_id}/stats/resources?period=24h", headers=headers).json()
 
     assert body["current"] is None and body["series"] == []
+
+
+def test_load_balancer_overview_lists_routers_hanging_from_it(client):
+    lb = LoadBalancer(name="Balanceador", ip="10.9.9.9", api_port=8728, api_username="a", password_enc=encrypt_secret("x"))
+    (lb_id,) = _make(lb)
+    child = _router("RB-Hijo", uplink_type="load_balancer", uplink_id=uuid.UUID(lb_id))
+    other = _router("RB-Suelto")
+    _make(child, other)
+    headers = _headers(client)
+
+    assert client.get(f"/api/load-balancers/{lb_id}/overview?period=1y", headers=headers).status_code == 422
+    body = client.get(f"/api/load-balancers/{lb_id}/overview?period=7d", headers=headers).json()
+
+    assert [r["name"] for r in body["routers"]] == ["RB-Hijo"]
+    assert body["routers"][0]["clients"] == 0 and body["clients_total"] == 0
+    assert body["availability"]["availability_pct"] is None
