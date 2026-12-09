@@ -1,5 +1,4 @@
-import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Search, Download, Users } from 'lucide-react'
 import api from '@/services/api'
@@ -30,8 +29,25 @@ const queueIp = (target: string) => target.split('/')[0]
 /** Clientes asociados al router, con búsqueda y paginación. */
 export function ClientsTab({ routerId: id, router, isAdmin, onImportClick, liveClients, pollingPaused }: ClientsTabProps) {
   const navigate = useNavigate()
-  const [searchTerm, setSearchTerm] = useState('')
-  const [clientsPage, setClientsPage] = useState(1)
+  // Búsqueda y página en la URL: al volver desde el perfil de un cliente se conserva la vista.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const searchTerm = searchParams.get('q') ?? ''
+  const clientsPage = Math.max(1, Number(searchParams.get('page')) || 1)
+  const updateView = (changes: { q?: string; page?: number }) => {
+    const next = new URLSearchParams(searchParams)
+    if (changes.q !== undefined) {
+      if (changes.q) next.set('q', changes.q)
+      else next.delete('q')
+    }
+    if (changes.page !== undefined) {
+      if (changes.page > 1) next.set('page', String(changes.page))
+      else next.delete('page')
+    }
+    setSearchParams(next, { replace: true })
+  }
+  const setSearchTerm = (q: string) => updateView({ q, page: 1 })
+  const setClientsPage = (update: number | ((previous: number) => number)) =>
+    updateView({ page: typeof update === 'function' ? update(clientsPage) : update })
   const clientsLimit = CLIENTS_PER_PAGE
 
   const { data: paginatedClientsData = { items: [], total: 0 } } = useQuery({
@@ -92,7 +108,7 @@ export function ClientsTab({ routerId: id, router, isAdmin, onImportClick, liveC
                   <input
                     type="text"
                     value={searchTerm}
-                    onChange={(e) => { setSearchTerm(e.target.value); setClientsPage(1) }}
+                    onChange={(e) => setSearchTerm(e.target.value)}
                     placeholder="Buscar cliente por name, cédula o IP..."
                     className="input-field pl-10"
                   />

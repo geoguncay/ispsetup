@@ -2,7 +2,7 @@
  * RouterProfilePage — Ficha del router, listado de clientes asociados, ubicación geográfica y configuración del router.
  */
 import React, { useState } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft, RefreshCw, Wifi, Edit2, Settings2,
@@ -32,7 +32,10 @@ export function RouterProfilePage() {
   const { user } = useAuthStore()
   const isAdmin = user?.role === 'admin'
 
-  const [activeTab, setActiveTab] = useState<RouterProfileTab>('info')
+  // La pestaña vive en la URL (?tab=) para volver a ella desde el perfil de un cliente.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const activeTab = (searchParams.get('tab') ?? 'info') as RouterProfileTab
+  const setActiveTab = (tab: RouterProfileTab) => setSearchParams({ tab }, { replace: true })
   const [editOpen, setEditOpen] = useState(false)
   const [servicesOpen, setServicesOpen] = useState(false)
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
@@ -50,7 +53,7 @@ export function RouterProfilePage() {
   })
 
   // Ranking en vivo de clientes por consumo total
-  const { liveClients, bridgeBytes, interfaceRates } = useRouterLiveTraffic(id, router?.settings_configured, router?.traffic_accounting)
+  const { liveClients, bridgeBytes, interfaceRates, interfaceHistory } = useRouterLiveTraffic(id, router?.settings_configured, router?.traffic_accounting)
 
   // Todos los clientes del router (para estadísticas y mapa de cobertura)
   const { data: allClients = [] } = useQuery<Client[]>({
@@ -202,7 +205,17 @@ export function RouterProfilePage() {
           )}
 
           {effectiveActiveTab === 'stats' && (
-            <StatsTab allClients={allClients} liveClients={liveClients} bridgeBytes={bridgeBytes} trafficAccounting={router?.traffic_accounting} />
+            <StatsTab
+              routerId={id}
+              router={router}
+              allClients={allClients}
+              liveClients={liveClients}
+              bridgeBytes={bridgeBytes}
+              interfaceRates={interfaceRates}
+              interfaceHistory={interfaceHistory}
+              pollingPaused={anyModalOpen}
+              trafficAccounting={router?.traffic_accounting}
+            />
           )}
 
           {effectiveActiveTab === 'topologia' && router && (

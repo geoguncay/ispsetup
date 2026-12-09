@@ -533,6 +533,51 @@ async def set_router_uplink(
     return _enrich_with_status(target, cached)
 
 
+@router.get("/{router_id}/stats")
+def get_router_stats(
+    router_id: uuid.UUID, db: DBSession, _: AdminOrTechnician, period: str = "24h",
+) -> dict:
+    """Disponibilidad del router y clientes con más consumo en el periodo (24h, 7d o 30d)."""
+    from app.services.router.stats import PERIODS, router_stats
+
+    if period not in PERIODS:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Periodo no válido")
+    target = db.get(Router, router_id)
+    if not target or not target.active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
+    return router_stats(db, router_id, period)
+
+
+@router.get("/{router_id}/stats/commercial")
+def get_router_commercial_stats(
+    router_id: uuid.UUID, db: DBSession, _: AdminOrTechnician, period: str = "7d",
+) -> dict:
+    """Planes e ingresos, clientes al tope de su plan, horas pico y clientes sin uso."""
+    from app.services.router.stats import PERIODS, commercial_stats
+
+    if period not in PERIODS:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Periodo no válido")
+    target = db.get(Router, router_id)
+    if not target or not target.active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
+    return commercial_stats(db, router_id, period)
+
+
+@router.get("/{router_id}/stats/resources")
+def get_router_resources_history(
+    router_id: uuid.UUID, db: DBSession, _: AdminOrTechnician, period: str = "24h",
+) -> dict:
+    """CPU, memoria, disco, temperatura y sesiones del router: valores actuales y serie del periodo."""
+    from app.services.router.resources import PERIOD_DELTA, read_resources
+
+    if period not in PERIOD_DELTA:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Periodo no válido")
+    target = db.get(Router, router_id)
+    if not target or not target.active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
+    return read_resources(db, router_id, period)
+
+
 @router.post("/{router_id}/sync-clients", status_code=status.HTTP_202_ACCEPTED)
 def start_router_client_sync(router_id: uuid.UUID, db: DBSession, current_user: AdminOrTechnician) -> dict:
     """Reconcilia en segundo plano los clientes del router con MikroTik; devuelve el trabajo para ver su avance.

@@ -19,6 +19,7 @@ no con date_bin, para que sea la misma expresión en ambos motores.
 import logging
 import time
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
@@ -551,8 +552,12 @@ def segments(a: datetime, b: datetime, wm_1h: datetime | None, wm_5m: datetime |
     return out
 
 
-def totals_by_client(db: Session, a: datetime, b: datetime) -> dict[uuid.UUID, int] | None:
-    """Bytes (rx + tx) por cliente en [a, b], exactos. None si todavía no hay rollup."""
+def totals_by_client(db: Session, a: datetime, b: datetime,
+                     client_ids: Collection[uuid.UUID] | None = None) -> dict[uuid.UUID, int] | None:
+    """
+    Bytes (rx + tx) por cliente en [a, b], exactos. None si todavía no hay rollup.
+    `client_ids` limita el cálculo a esos clientes (p. ej. los de un router).
+    """
     wm_1h, wm_5m, wm_1d = get_watermark(db, KEY_1H), get_watermark(db, KEY_5M), get_watermark(db, KEY_1D)
     if wm_5m is None:
         return None
@@ -564,21 +569,30 @@ def totals_by_client(db: Session, a: datetime, b: datetime) -> dict[uuid.UUID, i
             upper = TS.timestamp <= y if last_raw else TS.timestamp < y
             stmt = (select(TS.client_id, func.sum(TS.rx_delta_bytes + TS.tx_delta_bytes))
                     .where(TS.client_id.is_not(None), TS.timestamp >= x, upper).group_by(TS.client_id))
+            if client_ids is not None:
+                stmt = stmt.where(TS.client_id.in_(client_ids))
         else:
             stmt = (select(CR.client_id, func.sum(CR.rx_bytes + CR.tx_bytes))
                     .where(CR.resolution == res, CR.bucket >= x, CR.bucket < y).group_by(CR.client_id))
+            if client_ids is not None:
+                stmt = stmt.where(CR.client_id.in_(client_ids))
         for client_id, total in db.execute(stmt).all():
             key = client_id if isinstance(client_id, uuid.UUID) else uuid.UUID(str(client_id))
             totals[key] = totals.get(key, 0) + int(total or 0)
     return totals
 
 
-def totals_by_hour_of_day(db: Session, a: datetime, b: datetime) -> dict[int, int] | None:
-    """Bytes (rx + tx) por hora del día (UTC) en [a, b], exactos. None si todavía no hay rollup."""
+def bucket_totals(db: Session, a: datetime, b: datetime,
+                  router_id: uuid.UUID | None = None) -> list[tuple[datetime, int]] | None:
+    """
+    (inicio del bucket, bytes rx + tx) en [a, b], exactos, a la resolución más fina disponible
+    (5 min del crudo o del rollup, 1 h para lo antiguo). `router_id` limita a un router.
+    None si todavía no hay rollup.
+    """
     wm_1h, wm_5m = get_watermark(db, KEY_1H), get_watermark(db, KEY_5M)
     if wm_5m is None:
         return None
-    totals: dict[int, int] = {}
+    out: list[tuple[datetime, int]] = []
     parts = segments(a, b, wm_1h, wm_5m)
     for index, (res, x, y) in enumerate(parts):
         last_raw = res == 0 and index == len(parts) - 1
@@ -587,12 +601,27 @@ def totals_by_hour_of_day(db: Session, a: datetime, b: datetime) -> dict[int, in
             upper = TS.timestamp <= y if last_raw else TS.timestamp < y
             stmt = (select(bucket, func.sum(TS.rx_delta_bytes + TS.tx_delta_bytes))
                     .where(TS.client_id.is_not(None), TS.timestamp >= x, upper).group_by(bucket))
+            if router_id is not None:
+                stmt = stmt.where(TS.router_id == router_id)
         else:
             stmt = (select(RR.bucket, func.sum(RR.rx_bytes + RR.tx_bytes))
                     .where(RR.resolution == res, RR.bucket >= x, RR.bucket < y).group_by(RR.bucket))
+            if router_id is not None:
+                stmt = stmt.where(RR.router_id == router_id)
         for bucket_value, total in db.execute(stmt).all():
-            hour = aware(_to_dt(bucket_value)).astimezone(timezone.utc).hour
-            totals[hour] = totals.get(hour, 0) + int(total or 0)
+            out.append((aware(_to_dt(bucket_value)), int(total or 0)))
+    return out
+
+
+def totals_by_hour_of_day(db: Session, a: datetime, b: datetime) -> dict[int, int] | None:
+    """Bytes (rx + tx) por hora del día (UTC) en [a, b], exactos. None si todavía no hay rollup."""
+    buckets = bucket_totals(db, a, b)
+    if buckets is None:
+        return None
+    totals: dict[int, int] = {}
+    for bucket, total in buckets:
+        hour = bucket.astimezone(timezone.utc).hour
+        totals[hour] = totals.get(hour, 0) + total
     return totals
 
 

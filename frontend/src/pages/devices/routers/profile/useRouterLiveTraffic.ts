@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react'
+import type { TrafficDataPoint } from '@/components/charts/TrafficChart'
 import type { InterfaceRates } from './topologyTypes'
+
+/** Muestras de tasa que se guardan por interfaz para las minigráficas (una cada pocos segundos). */
+const HISTORY_POINTS = 60
 
 /**
  * Ranking en vivo de clientes por consumo y bytes del bridge, vía WebSocket
@@ -13,6 +17,7 @@ export function useRouterLiveTraffic(
 ) {
   const [liveClients, setLiveClients] = useState<any[]>([])
   const [interfaceRates, setInterfaceRates] = useState<InterfaceRates>({})
+  const [interfaceHistory, setInterfaceHistory] = useState<Record<string, TrafficDataPoint[]>>({})
   const [bridgeBytes, setBridgeBytes] = useState<{ rx: number; tx: number } | null>(null)
 
   useEffect(() => {
@@ -56,6 +61,17 @@ export function useRouterLiveTraffic(
             interfaces.map((i: any) => [i.name, { rx_rate: i.rx_rate || 0, tx_rate: i.tx_rate || 0 }]),
           ))
         }
+        if (interfaces.length > 0) {
+          const at = Date.now()
+          setInterfaceHistory((previous) => {
+            const next = { ...previous }
+            for (const i of interfaces) {
+              next[i.name] = [...(previous[i.name] ?? []), { timestamp: at, rx_rate: i.rx_rate || 0, tx_rate: i.tx_rate || 0 }]
+                .slice(-HISTORY_POINTS)
+            }
+            return next
+          })
+        }
         const bridge = interfaces.find((i: any) => i.name === 'bridge1')
         if (bridge) setBridgeBytes({ rx: bridge.rx_bytes || 0, tx: bridge.tx_bytes || 0 })
       } catch (err) {
@@ -68,5 +84,5 @@ export function useRouterLiveTraffic(
     }
   }, [routerId, settingsConfigured, trafficAccounting])
 
-  return { liveClients, bridgeBytes, interfaceRates }
+  return { liveClients, bridgeBytes, interfaceRates, interfaceHistory }
 }

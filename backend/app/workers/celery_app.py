@@ -23,6 +23,7 @@ celery_app = Celery(
         "app.workers.billing",
         "app.workers.backup",
         "app.workers.client_import",
+        "app.workers.router_resources",
     ],
 )
 
@@ -65,6 +66,11 @@ celery_app.conf.update(
         "check-all-load-balancers-health": {
             "task": "app.workers.lb_health.check_all_load_balancers",
             "schedule": 30.0,  # segundos
+        },
+        # Recursos de los routers (CPU, memoria, disco, temperatura, sesiones) cada minuto
+        "sample-router-resources": {
+            "task": "app.workers.router_resources.sample_router_resources",
+            "schedule": 60.0,  # segundos
         },
         # Verificación diaria de suspensiones a la 1:00 AM
         "daily-suspension-check": {

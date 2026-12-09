@@ -35,6 +35,8 @@ import { DocumentsTab } from './tabs/DocumentsTab'
 export function ClientProfilePage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  // Vuelve a la pantalla de la que se llegó (router, estadísticas, lista…); sin historial, a Clientes.
+  const goBack = () => (window.history.state?.idx > 0 ? navigate(-1) : navigate('/clients'))
   const queryClient = useQueryClient()
   const { toasts, addToast, removeToast } = useToast()
 
@@ -116,7 +118,7 @@ export function ClientProfilePage() {
       {/* Botón Volver y Acciones */}
       <div className="flex items-center justify-between">
         <button
-          onClick={() => navigate('/clients')}
+          onClick={goBack}
           className="btn-secondary text-xs py-1.5"
         >
           <ArrowLeft className="w-4 h-4" />

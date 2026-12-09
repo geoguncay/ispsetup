@@ -283,3 +283,13 @@ def test_rollup_diario_no_se_calcula_si_el_horario_no_esta_cerrado(db):
     _seed(db, hours=3)
     report = tr.run_rollup(db, NOW)
     assert report.watermark_1d is None  # ni un día completo todavía
+
+
+def test_totales_se_limitan_a_los_clientes_indicados(db):
+    _seed(db)
+    tr.run_rollup(db, NOW)
+    everyone = tr.totals_by_client(db, BASE, BASE + timedelta(hours=3))
+    only_c1 = tr.totals_by_client(db, BASE, BASE + timedelta(hours=3), [C1])
+    assert set(only_c1) == {C1}
+    assert only_c1[C1] == everyone[C1]
+    assert tr.totals_by_client(db, BASE, BASE + timedelta(hours=3), []) == {}

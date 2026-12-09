@@ -247,3 +247,37 @@ def test_topology_endpoint_returns_alerts(client):
         body = client.get(f"/api/routers/{r_id}/topology", headers=_headers(client)).json()
 
     assert [a["code"] for a in body["alerts"]] == ["uplinks_down"]
+
+
+def test_stats_endpoint_validates_period_and_returns_sections(client):
+    (r_id,) = _make(_router("RB-A"))
+    headers = _headers(client)
+
+    assert client.get(f"/api/routers/{r_id}/stats?period=1y", headers=headers).status_code == 422
+    body = client.get(f"/api/routers/{r_id}/stats?period=7d", headers=headers).json()
+
+    assert body["period"] == "7d"
+    assert body["availability"]["availability_pct"] is None
+    assert body["top"] == {"ready": False, "total_bytes": 0, "clients": []}
+
+
+def test_commercial_stats_endpoint_returns_every_section(client):
+    (r_id,) = _make(_router("RB-A"))
+    headers = _headers(client)
+
+    assert client.get(f"/api/routers/{r_id}/stats/commercial?period=1y", headers=headers).status_code == 422
+    body = client.get(f"/api/routers/{r_id}/stats/commercial?period=7d", headers=headers).json()
+
+    assert set(body) == {"period", "plan_mix", "pressure", "peak_hours", "inactive"}
+    assert body["pressure"]["ready"] is False and body["peak_hours"] == {"ready": False}
+    assert body["inactive"]["reliable"] is False
+
+
+def test_resources_endpoint_validates_period_and_handles_no_samples(client):
+    (r_id,) = _make(_router("RB-A"))
+    headers = _headers(client)
+
+    assert client.get(f"/api/routers/{r_id}/stats/resources?period=1y", headers=headers).status_code == 422
+    body = client.get(f"/api/routers/{r_id}/stats/resources?period=24h", headers=headers).json()
+
+    assert body["current"] is None and body["series"] == []

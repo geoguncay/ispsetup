@@ -41,6 +41,8 @@ TASK_POLICY: dict[str, TaskPolicy] = {
     # Health checks cada 30 s.
     "app.workers.health_check.check_all_routers": TaskPolicy(QUEUE_POLL, 50, 60, expires=30),
     "app.workers.lb_health.check_all_load_balancers": TaskPolicy(QUEUE_POLL, 50, 60, expires=30),
+    # Recursos de los routers (CPU, memoria, temperatura) cada minuto.
+    "app.workers.router_resources.sample_router_resources": TaskPolicy(QUEUE_POLL, 50, 60, expires=60),
     # Resúmenes y reactivaciones/aplazos (cada 1–5 min).
     "app.workers.lb_traffic.rollup_lb_samples": TaskPolicy(QUEUE_DEFAULT, 240, 270, expires=300),
     "app.workers.suspension.process_scheduled_reactivations": TaskPolicy(QUEUE_DEFAULT, 50, 60, expires=60),
