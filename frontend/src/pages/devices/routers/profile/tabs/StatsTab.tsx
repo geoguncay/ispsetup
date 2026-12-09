@@ -9,9 +9,33 @@ interface StatsTabProps {
   allClients: Client[]
   liveClients: any[]
   bridgeBytes: { rx: number; tx: number } | null
+  trafficAccounting?: string
 }
 
-export function StatsTab({ allClients, liveClients, bridgeBytes }: StatsTabProps) {
+// Qué esperar del ranking según el modo de registro de tráfico del router.
+function emptyRankingHint(mode: string | undefined): { title: string; detail: string; waiting: boolean } {
+  if (mode === 'none') {
+    return {
+      title: 'El registro de tráfico está desactivado en este router.',
+      detail: 'Elige Traffic Flow o Queue Accounting en Ajustes de router para medir el consumo por cliente.',
+      waiting: false,
+    }
+  }
+  if (mode === 'queue_accounting') {
+    return {
+      title: 'Esperando datos de las colas…',
+      detail: 'El consumo se lee de los contadores de las colas de cada cliente; si no aparece, sincroniza las colas en Ajustes de router.',
+      waiting: true,
+    }
+  }
+  return {
+    title: 'Esperando flujos de Traffic Flow del router…',
+    detail: 'Si no aparecen, revisa que el router pueda alcanzar la IP y el puerto UDP del colector de ISPSETUP.',
+    waiting: true,
+  }
+}
+
+export function StatsTab({ allClients, liveClients, bridgeBytes, trafficAccounting }: StatsTabProps) {
   const navigate = useNavigate()
 
   const activeClients = allClients.filter((c) => c.active).length
@@ -63,10 +87,13 @@ export function StatsTab({ allClients, liveClients, bridgeBytes }: StatsTabProps
                 </h3>
 
                 {liveClients.length === 0 ? (
-                  <p className="text-center py-6 text-xs text-muted-foreground flex items-center justify-center gap-2">
-                    <Loader2 className="w-4 h-4 animate-spin text-brand-400" />
-                    Cargando ranking de consumo en vivo...
-                  </p>
+                  <div className="py-6 text-center text-xs text-muted-foreground space-y-1">
+                    <p className="flex items-center justify-center gap-2 text-foreground">
+                      {emptyRankingHint(trafficAccounting).waiting && <Loader2 className="w-4 h-4 animate-spin text-brand-400" />}
+                      {emptyRankingHint(trafficAccounting).title}
+                    </p>
+                    <p>{emptyRankingHint(trafficAccounting).detail}</p>
+                  </div>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="data-table">

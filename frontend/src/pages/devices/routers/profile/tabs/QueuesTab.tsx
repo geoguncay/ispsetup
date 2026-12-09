@@ -1,8 +1,12 @@
+import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Loader2, Sliders } from 'lucide-react'
 import api from '@/services/api'
 import { formatQueueLimit } from '../format'
+import { PaginationBar } from '../PaginationBar'
+
+const PAGE_SIZE = 10
 
 interface QueuesTabProps {
   routerId: string | undefined
@@ -12,6 +16,7 @@ interface QueuesTabProps {
 /** Colas simples configuradas en el router. */
 export function QueuesTab({ routerId: id, router }: QueuesTabProps) {
   const navigate = useNavigate()
+  const [page, setPage] = useState(1)
 
   const { data: queues = [], isLoading: isLoadingQueues } = useQuery({
     queryKey: ['router-queues', id],
@@ -21,6 +26,11 @@ export function QueuesTab({ routerId: id, router }: QueuesTabProps) {
     },
     enabled: router?.settings_configured === true,
   })
+
+  // Si el listado se acorta (p. ej. tras sincronizar), no quedarse en una página que ya no existe.
+  const lastPage = Math.max(1, Math.ceil(queues.length / PAGE_SIZE))
+  const currentPage = Math.min(page, lastPage)
+  const pageQueues = queues.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
 
   return (
             <div className="space-y-4">
@@ -49,7 +59,7 @@ export function QueuesTab({ routerId: id, router }: QueuesTabProps) {
                       </tr>
                     </thead>
                     <tbody>
-                      {queues.map((q: any) => (
+                      {pageQueues.map((q: any) => (
                         <tr key={q.id} className="hover:bg-secondary/40 transition-colors">
                           <td>
                             {q.client_id ? (
@@ -90,6 +100,7 @@ export function QueuesTab({ routerId: id, router }: QueuesTabProps) {
                   </table>
                 </div>
               )}
+              <PaginationBar page={currentPage} pageSize={PAGE_SIZE} total={queues.length} noun="colas" onPageChange={setPage} />
             </div>
   )
 }

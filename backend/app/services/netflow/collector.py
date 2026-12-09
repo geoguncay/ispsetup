@@ -100,6 +100,7 @@ class NetflowCollectorProtocol(asyncio.DatagramProtocol):
         self.accumulator: dict[tuple[uuid.UUID, uuid.UUID], dict[str, int]] = {}
         # Routers de los que llegó algún datagrama desde el último volcado (latido de NetFlow).
         self.seen_routers: set[uuid.UUID] = set()
+        self._unknown_exporters: set[str] = set()
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         self.transport = transport
@@ -108,7 +109,15 @@ class NetflowCollectorProtocol(asyncio.DatagramProtocol):
         exporter_ip = addr[0]
         router_id = self.router_map.get(exporter_ip)
         if router_id is None:
-            return  # No es (o ya no es) un Router activo en modo Traffic Flow.
+            # No es (o ya no es) un Router activo en modo Traffic Flow. Se avisa una vez por
+            # origen: tras un NAT (p. ej. Docker Desktop) la IP de origen no coincide con la del router.
+            if exporter_ip not in self._unknown_exporters:
+                self._unknown_exporters.add(exporter_ip)
+                logger.warning(
+                    "NetFlow: datagramas descartados desde %s, que no corresponde a ningún router en modo Traffic Flow (%s).",
+                    exporter_ip, ", ".join(sorted(self.router_map)) or "ninguno",
+                )
+            return
         self.seen_routers.add(router_id)
 
         for record in parse_packet(data, exporter_ip, self.templates):

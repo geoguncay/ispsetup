@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Server, Wifi, WifiOff, Download, UserPlus, UserX, UserCheck, Zap, ToggleLeft,
@@ -6,6 +6,9 @@ import {
 } from 'lucide-react'
 import api from '@/services/api'
 import { useTimeFormat } from '@/hooks/useDateFormat'
+import { PaginationBar } from '../PaginationBar'
+
+const PAGE_SIZE = 10
 
 const AUDIT_META: Record<string, { label: string; color: string; icon: React.ComponentType<any> }> = {
     CREATE_GATEWAY:  { label: 'Router creado',       color: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20', icon: Server },
@@ -29,6 +32,7 @@ interface HistoryTabProps {
 /** Historial ISP: eventos de auditoría de este router. */
 export function HistoryTab({ routerId: id, pollingPaused }: HistoryTabProps) {
   const hour12 = useTimeFormat() === '12H'
+  const [page, setPage] = useState(1)
 
   const { data: auditData, isFetching: fetchingAudit, refetch: refetchAudit } = useQuery<{
     items: Array<{
@@ -38,13 +42,14 @@ export function HistoryTab({ routerId: id, pollingPaused }: HistoryTabProps) {
     }>
     total: number
   }>({
-    queryKey: ['router-audit', id],
+    queryKey: ['router-audit', id, page],
     queryFn: async () => {
       const { data } = await api.get('/audit-logs', {
-        params: { entity_id: id, limit: 100 }
+        params: { entity_id: id, skip: (page - 1) * PAGE_SIZE, limit: PAGE_SIZE }
       })
       return data
     },
+    placeholderData: (previous) => previous,
     refetchInterval: pollingPaused ? false : 15_000,
   })
 
@@ -152,6 +157,10 @@ export function HistoryTab({ routerId: id, pollingPaused }: HistoryTabProps) {
                   <ClipboardList className="w-8 h-8 mx-auto mb-2 opacity-30" />
                   <p>No hay eventos registrados para este router.</p>
                 </div>
+              )}
+
+              {auditData && (
+                <PaginationBar page={page} pageSize={PAGE_SIZE} total={auditData.total} noun="eventos" onPageChange={setPage} />
               )}
 
               <p className="text-[11px] text-muted-foreground text-center">

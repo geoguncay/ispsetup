@@ -236,7 +236,7 @@ export function RouterProfilePage() {
           </div>
 
           {effectiveActiveTab === 'stats' && (
-            <StatsTab allClients={allClients} liveClients={liveClients} bridgeBytes={bridgeBytes} />
+            <StatsTab allClients={allClients} liveClients={liveClients} bridgeBytes={bridgeBytes} trafficAccounting={router?.traffic_accounting} />
           )}
 
           {effectiveActiveTab === 'clients' && (
