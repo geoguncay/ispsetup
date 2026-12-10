@@ -24,7 +24,7 @@ import { DisconnectSessionDialog } from './DisconnectSessionDialog'
 import { SuspensionDialogs } from './SuspensionDialogs'
 import { InfoTab } from './tabs/InfoTab'
 import { ServiceTab } from './tabs/ServiceTab'
-import { TrafficTab } from './tabs/TrafficTab'
+import { StatsTab } from './stats/StatsTab'
 import { BillingSection } from './tabs/BillingSection'
 import { EquipmentTab } from './tabs/EquipmentTab'
 import { HistoryTab } from './tabs/HistoryTab'
@@ -212,14 +212,12 @@ export function ClientProfilePage() {
       )}
 
       {activeTab === 'stats' && (
-        <div className="glass-card p-5">
-          <TrafficTab
-            clientId={id}
-            routerId={client.router_id}
-            planDownMbps={client.plan_activo?.speed_down_mbps ?? null}
-            planUpMbps={client.plan_activo?.speed_up_mbps ?? null}
-          />
-        </div>
+        <StatsTab
+          clientId={id}
+          routerId={client.router_id}
+          planDownMbps={client.plan_activo?.speed_down_mbps ?? null}
+          planUpMbps={client.plan_activo?.speed_up_mbps ?? null}
+        />
       )}
 
       {activeTab === 'billing' && (

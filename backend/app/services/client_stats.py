@@ -453,6 +453,11 @@ def support_stats(db: Session, client_id: uuid.UUID, period: Period, now: dateti
 
 # ── puntaje de salud ──────────────────────────────────────────────────────────
 
+def _num(value: float, digits: int) -> str:
+    """Número con coma decimal, como en el resto de la interfaz."""
+    return f"{value:.{digits}f}".replace(".", ",")
+
+
 def _scale(value: float, bad: float, good: float) -> float:
     """0 en `bad`, 100 en `good`, lineal entre ambos (sirve con good < bad)."""
     t = (value - bad) / (good - bad)
@@ -463,11 +468,11 @@ def health_score(availability: dict, quality: dict, radio: dict, billing: dict, 
     comps: dict[str, dict] = {}
     if availability["availability_pct"] is not None:
         a = availability["availability_pct"]
-        comps["availability"] = {"score": _scale(a, 90, 99.5), "reason": f"Disponibilidad {a:.2f} %"}
+        comps["availability"] = {"score": _scale(a, 90, 99.5), "reason": f"Disponibilidad {_num(a, 2)} %"}
     if quality["latency_p95_ms"] is not None:
         lat, loss = quality["latency_p95_ms"], quality["packet_loss_avg_pct"] or 0
         score = min(_scale(lat, 150, 20), _scale(loss, 10, 0))
-        comps["quality"] = {"score": score, "reason": f"Latencia p95 {lat:.0f} ms, pérdida {loss:.1f} %"}
+        comps["quality"] = {"score": score, "reason": f"Latencia p95 {lat:.0f} ms, pérdida {_num(loss, 1)} %"}
     signals = [d["signal_avg_dbm"] for d in radio["devices"] if d["signal_avg_dbm"] is not None]
     if signals:
         worst = min(signals)
@@ -479,10 +484,10 @@ def health_score(availability: dict, quality: dict, radio: dict, billing: dict, 
         reason = (f"{billing['on_time_pct']:.0f} % de facturas a tiempo" if billing["on_time_pct"] is not None
                   else "Sin facturas medibles")
         if billing["overdue_debt"]:
-            reason += f", deuda vencida {billing['overdue_debt']:.2f}"
+            reason += f", deuda vencida ${billing['overdue_debt']:.2f}"
         comps["billing"] = {"score": round(score, 1), "reason": reason}
     comps["support"] = {"score": float(max(100 - 20 * support["tickets"], 0)),
-                        "reason": f"{support['tickets']} ticket(s) en el periodo"}
+                        "reason": f"{support['tickets']} ticket{'' if support['tickets'] == 1 else 's'} en el periodo"}
 
     total_w = sum(HEALTH_WEIGHTS[k] for k in comps)
     score = round(sum(c["score"] * HEALTH_WEIGHTS[k] for k, c in comps.items()) / total_w, 1)
