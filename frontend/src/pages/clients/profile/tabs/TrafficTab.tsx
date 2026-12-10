@@ -22,10 +22,9 @@ interface TrafficTabProps {
   planUpMbps?: number | null
 }
 
-/** Tráfico del cliente: en vivo (WebSocket) o histórico por rango. */
+/** Tráfico del cliente: en vivo (WebSocket) o histórico por rango, siempre en ventana móvil (hasta ahora). */
 export function TrafficTab({ clientId: id, routerId, planDownMbps = null, planUpMbps = null }: TrafficTabProps) {
   const [trafficRange, setTrafficRange] = useState<'live' | '1h' | '24h' | '7d' | '30d' | 'custom'>('live')
-  const [trafficPeriodMode, setTrafficPeriodMode] = useState<'calendar' | 'rolling'>('calendar')
   const [liveTraffic, setLiveTraffic] = useState<any[]>([])
   const [customTrafficStart, setCustomTrafficStart] = useState(() => {
     const date = new Date()
@@ -36,13 +35,12 @@ export function TrafficTab({ clientId: id, routerId, planDownMbps = null, planUp
 
   const { data: historicalTraffic = null, isLoading: isLoadingHistorical } = useQuery({
     queryKey: [
-      'client-traffic-historical', id, trafficRange, trafficPeriodMode,
-      customTrafficStart, customTrafficEnd,
+      'client-traffic-historical', id, trafficRange, customTrafficStart, customTrafficEnd,
     ],
     queryFn: async () => {
       const params: Record<string, string> = {
         range: trafficRange,
-        period_mode: trafficPeriodMode,
+        period_mode: 'rolling',
       }
       if (trafficRange === 'custom') {
         const start = new Date(`${customTrafficStart}T00:00:00`)
@@ -119,41 +117,19 @@ export function TrafficTab({ clientId: id, routerId, planDownMbps = null, planUp
                       <p className="text-xs text-muted-foreground mt-0.5">
                         {trafficRange === 'live'
                           ? 'Velocidad actual de subida y descarga del cliente.'
-                          : 'Datos descargados y subidos durante el período seleccionado.'}
+                          : 'Datos descargados y subidos en el período seleccionado, contado hacia atrás desde ahora.'}
                       </p>
                     </div>
 
                     <div className="flex flex-col items-end gap-2">
-                      {trafficRange !== 'live' && trafficRange !== 'custom' && (
-                        <div className="flex bg-secondary/30 p-0.5 rounded-lg border border-border/40">
-                          {[
-                            { id: 'calendar', label: 'Calendario' },
-                            { id: 'rolling', label: 'Ventana móvil' },
-                          ].map((mode) => (
-                            <button
-                              key={mode.id}
-                              type="button"
-                              onClick={() => setTrafficPeriodMode(mode.id as 'calendar' | 'rolling')}
-                              className={`text-[10px] px-2.5 py-1 rounded-md font-semibold transition-all ${
-                                trafficPeriodMode === mode.id
-                                  ? 'bg-primary text-primary-foreground shadow'
-                                  : 'text-muted-foreground hover:text-foreground'
-                              }`}
-                            >
-                              {mode.label}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-
                       {/* Selector de Rango */}
                       <div className="flex flex-wrap justify-end bg-secondary/30 p-0.5 rounded-lg border border-border/40">
                       {[
                         { id: 'live', label: 'En Vivo' },
-                        { id: '1h', label: trafficPeriodMode === 'calendar' ? 'Hora' : 'Última hora' },
-                        { id: '24h', label: trafficPeriodMode === 'calendar' ? 'Día' : '24 Horas' },
-                        { id: '7d', label: trafficPeriodMode === 'calendar' ? 'Semana' : '7 Días' },
-                        { id: '30d', label: trafficPeriodMode === 'calendar' ? 'Mes' : '30 Días' },
+                        { id: '1h', label: '1 Hora' },
+                        { id: '24h', label: '1 Día' },
+                        { id: '7d', label: '7 Días' },
+                        { id: '30d', label: '30 Días' },
                         { id: 'custom', label: 'Personalizado' },
                       ].map((r) => (
                         <button

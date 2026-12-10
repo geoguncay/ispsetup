@@ -7,12 +7,16 @@ import { formatDate } from '@/lib/utils'
 import { formatVolume } from '@/lib/traffic'
 import type { ClientProfileTab } from './types'
 import { connectionState, CONNECTION_LABELS, formatJitter, formatLatency, timeAgo } from '../connectionStatus'
+import type { ClientStats } from './stats/types'
+import { fmtPct } from './stats/chartTheme'
 
 interface KpiProps {
   icon: ComponentType<{ className?: string }>
   label: string
   value: string
   hint?: string
+  /** Segunda línea de detalle (p. ej. la disponibilidad de 30 días bajo el estado actual). */
+  detail?: string
   tone?: 'default' | 'good' | 'warn' | 'bad'
   onClick: () => void
 }
@@ -24,7 +28,7 @@ const TONES = {
   bad: 'text-rose-400',
 }
 
-function Kpi({ icon: Icon, label, value, hint, tone = 'default', onClick }: KpiProps) {
+function Kpi({ icon: Icon, label, value, hint, detail, tone = 'default', onClick }: KpiProps) {
   return (
     <button
       type="button"
@@ -37,6 +41,7 @@ function Kpi({ icon: Icon, label, value, hint, tone = 'default', onClick }: KpiP
       </div>
       <p className={`mt-2 font-mono text-lg font-bold ${TONES[tone]}`}>{value}</p>
       {hint && <p className="mt-0.5 text-[11px] text-muted-foreground">{hint}</p>}
+      {detail && <p className="mt-0.5 text-[11px] text-muted-foreground">{detail}</p>}
     </button>
   )
 }
@@ -49,7 +54,7 @@ interface ClientKpiStripProps {
   onSelectTab: (tab: ClientProfileTab) => void
 }
 
-/** Franja de indicadores: deuda, próximo vencimiento, consumo del mes y estado de la conexión. */
+/** Franja de indicadores: deuda, próximo vencimiento, consumo del mes y conexión (estado y disponibilidad 30 d). */
 export function ClientKpiStrip({ clientId: id, client, activeSession, onSelectTab }: ClientKpiStripProps) {
   const dateFormat = useDateFormat()
 
@@ -66,6 +71,21 @@ export function ClientKpiStrip({ clientId: id, client, activeSession, onSelectTa
       (await api.get(`/traffic/client/${id}`, { params: { range: '30d', period_mode: 'calendar' } })).data,
     staleTime: 60_000,
   })
+
+  // Misma clave y parámetros que la pestaña Estadísticas (30 días): comparten caché.
+  const { data: stats } = useQuery<ClientStats>({
+    queryKey: ['client-stats', id, { range: '30d' }],
+    queryFn: async () => (await api.get(`/clients/${id}/stats`, { params: { range: '30d' } })).data,
+    staleTime: 5 * 60_000,
+    enabled: !!id,
+  })
+  const availability = stats?.availability.availability_pct ?? null
+  const outages = stats?.availability.outages.count ?? 0
+  const availabilityDetail = !stats
+    ? undefined
+    : availability == null
+      ? 'Disponibilidad 30 d: sin historial'
+      : `Disponibilidad 30 d: ${fmtPct(availability, 2)}` + (outages ? ` · ${outages} corte${outages === 1 ? '' : 's'}` : '')
 
   const debt = Number(billing?.open_balance ?? 0)
   const openCount = Number(billing?.open_invoices ?? 0)
@@ -139,8 +159,10 @@ export function ClientKpiStrip({ clientId: id, client, activeSession, onSelectTa
         label="Conexión"
         value={connection.value}
         hint={connection.hint}
-        tone={connection.tone}
-        onClick={() => onSelectTab('service')}
+        detail={availabilityDetail}
+        // En línea ahora pero con disponibilidad baja en el mes: aviso (mismo umbral que la pestaña).
+        tone={connection.tone === 'good' && availability != null && availability < 95 ? 'warn' : connection.tone}
+        onClick={() => onSelectTab('stats')}
       />
     </div>
   )
