@@ -380,3 +380,16 @@ def test_date_from_after_date_to_is_rejected(client: TestClient):
     headers = {"Authorization": f"Bearer {_token(client)}"}
     r = client.get("/api/reports/revenue?date_from=2026-06-01&date_to=2026-01-01", headers=headers)
     assert r.status_code == 400
+
+
+def test_pdf_title_escapes_company_name():
+    """Un "&" o "<" en el nombre de la empresa no debe romper el PDF (los Paragraph interpretan marcado)."""
+    from types import SimpleNamespace
+
+    from app.schemas.reports import OverdueReport
+    from app.services.reports.pdf_export import generate_overdue_pdf
+
+    report = OverdueReport(generated_at=datetime(2026, 12, 10, tzinfo=timezone.utc), items=[], total_clients=0,
+                           total_invoices=0, total_amount=0)
+    pdf = generate_overdue_pdf(report, SimpleNamespace(name="Redes & Fibra <Norte>")).getvalue()
+    assert pdf.startswith(b"%PDF")

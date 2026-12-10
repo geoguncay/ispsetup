@@ -7,16 +7,17 @@ Fechas en la zona horaria de Ajustes. Mismo estilo que los reportes (`services/r
 from collections import defaultdict
 from datetime import datetime
 from io import BytesIO
+from xml.sax.saxutils import escape
 from zoneinfo import ZoneInfo
 
 from openpyxl import Workbook
 from openpyxl.styles import Font
-from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import KeepTogether, Paragraph, Spacer
 
 from app.models.company import Company
 from app.services.reports.excel_export import _buffer_from, _write_table
-from app.services.reports.pdf_export import _base_doc, _table
+from app.services.reports.pdf_export import _base_doc, _table, _title_block
 
 LEVELS = {"good": "Saludable", "fair": "Atención", "poor": "En riesgo", "unknown": "Sin datos de red"}
 METRIC_LABELS = {
@@ -199,15 +200,7 @@ def generate_pdf(client, stats: dict, compare: dict, tz: ZoneInfo, company: Comp
     buffer, doc, story = _base_doc()
     styles = getSampleStyleSheet()
     small = styles["Normal"].clone("small", fontSize=9, leading=12)
-    # Título propio: el de los reportes encima el nombre de la empresa y el título (interlineado de 12 pt).
-    story.append(Paragraph(company.name if company else "ISP SETUP",
-                           ParagraphStyle("company", fontName="Helvetica-Bold", fontSize=16, leading=20,
-                                          textColor="#1e3a8a")))
-    story.append(Paragraph("Estadísticas del servicio",
-                           ParagraphStyle("title", fontName="Helvetica-Bold", fontSize=13, leading=17)))
-    story.append(Paragraph(_header(client, stats, tz),
-                           ParagraphStyle("subtitle", fontSize=9, leading=12, textColor="#6b7280")))
-    story.append(Spacer(1, 14))
+    _title_block(story, "Estadísticas del servicio", company, _header(client, stats, tz))
 
     def section(title: str, *flow):
         story.append(KeepTogether([Paragraph(f"<b>{title}</b>", styles["Heading4"]), *flow]))
@@ -216,13 +209,13 @@ def generate_pdf(client, stats: dict, compare: dict, tz: ZoneInfo, company: Comp
     section("Resumen", _table([["Indicador", "Valor"], *summary_rows(stats)], [230, 300]))
 
     if stats.get("alerts"):
-        section("Alertas activas", *[Paragraph(f"• {a['message']}", small) for a in stats["alerts"]])
+        section("Alertas activas", *[Paragraph(f"• {escape(a['message'])}", small) for a in stats["alerts"]])
 
     rows = comparison_rows(compare)
     heads = [group_label("router", compare["router"]), group_label("plan", compare["plan"])]
     flow = [_table([["Indicador", "Cliente", *heads], *rows], [130, 100, 150, 150]),
             Paragraph("Mediana del resto de clientes del grupo; entre paréntesis, cuántos tienen datos.", small)]
-    flow += [Paragraph(f"• {f['message']}", small) for f in compare["findings"]]
+    flow += [Paragraph(f"• {escape(f['message'])}", small) for f in compare["findings"]]
     section("Comparación con su router y su plan", *flow)
 
     days = (stats["period"]["end"] - stats["period"]["start"]).total_seconds() / 86400
