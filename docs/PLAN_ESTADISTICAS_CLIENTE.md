@@ -133,6 +133,17 @@ fechas en la zona horaria de Ajustes con `useBucketFormat`). Pendiente: el KPI "
   responder reclamos ("su servicio tuvo 99,6 % de disponibilidad en noviembre").
 - Comparar el cliente con la media de su router/sitio y de su plan (¿el problema es del cliente o del nodo?).
 
+**Implementado (2026-12-10):**
+- `GET /clients/{id}/stats/compare` (`services/client_compare.py`): mediana de los demás clientes de su
+  router y de su plan (disponibilidad, latencia media, pérdida, señal, puntaje) y cuántos están mejor.
+  Presencia de resúmenes por hora (por día si el periodo pasa de 90 días) más el crudo desde la marca de
+  agua. Conclusiones "cliente" / "nodo" con los umbrales de Ajustes. Se compara con el router, no con el sitio.
+- `GET /clients/{id}/stats/export?format=pdf|xlsx` (`services/client_stats_export.py`): resumen, alertas,
+  comparación, disponibilidad por día (por mes si el periodo pasa de 92 días), cortes y radio; el Excel
+  añade las series de disponibilidad, calidad y uso. Fechas en la zona horaria de Ajustes.
+- Parámetro `month=AAAA-MM` (mes local) en `/stats`, `/stats/compare` y `/stats/export`; selector
+  "Mes concreto…" y botones PDF / Excel en la pestaña Estadísticas.
+
 ## 4. Orden recomendado y esfuerzo
 
 | Fase | Entrega | Esfuerzo aprox. | Depende de |

@@ -22,13 +22,13 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.client import Client
-from app.models.system_settings import SystemSettings
 from app.models.client_status_history import ClientOutage, ClientStatusRollup, ClientStatusSample
 from app.models.equipment_snmp import EquipmentSnmpSample, EquipmentSnmpStatus
 from app.models.invoice import Invoice
 from app.models.payment import ClientPayment
 from app.models.plan import Plan
 from app.models.suspension_log import SuspensionLog
+from app.models.system_settings import SystemSettings
 from app.models.ticket import ClientTicket
 from app.models.traffic_rollup import RES_1D, RES_1H, TrafficClientRollup
 from app.models.traffic_sample import TrafficSample
@@ -85,6 +85,17 @@ def resolve_period(range_: str, start: datetime | None, end: datetime | None, no
     if range_ not in RANGES:
         raise ValueError("Rango no válido (7d, 30d, 90d, 12m o custom)")
     return Period(now - RANGES[range_], now)
+
+
+def month_bounds(month: str, tz: ZoneInfo) -> tuple[datetime, datetime]:
+    """Inicio y fin (UTC) de un mes local "AAAA-MM". Lanza ValueError si no es válido."""
+    try:
+        year, mon = (int(x) for x in month.split("-"))
+        start = datetime(year, mon, 1, tzinfo=tz)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Mes no válido: use AAAA-MM") from exc
+    end = datetime(year + mon // 12, mon % 12 + 1, 1, tzinfo=tz)
+    return start.astimezone(timezone.utc), end.astimezone(timezone.utc)
 
 
 def _pct(part: float, total: float) -> float | None:

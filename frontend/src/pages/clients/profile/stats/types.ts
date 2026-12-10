@@ -143,3 +143,22 @@ export interface HealthAlert {
   severity: 'critical' | 'warning'
   message: string
 }
+
+export type CompareMetric = 'availability_pct' | 'latency_avg_ms' | 'packet_loss_avg_pct' | 'signal_avg_dbm' | 'health_score'
+
+export interface CompareGroup {
+  id: string
+  name: string
+  /** Otros clientes del grupo (sin este). */
+  clients: number
+  metrics: Record<CompareMetric, { median: number | null; clients: number; pct_peers_better: number | null }>
+}
+
+/** GET /clients/{id}/stats/compare: el cliente frente a la mediana de su router y de su plan. */
+export interface ClientCompare {
+  period: { start: string; end: string; resolution_seconds: number }
+  client: Record<CompareMetric, number | null>
+  router: CompareGroup | null
+  plan: CompareGroup | null
+  findings: Array<{ scope: 'client' | 'node'; metric: CompareMetric; message: string }>
+}

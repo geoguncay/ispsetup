@@ -126,3 +126,26 @@ def test_daily_health_list_filter_and_settings(api, auth, client_id):
     assert api.get("/api/settings/system/client-health", headers=admin).json()["saturation_pct"] == 80
     cfg["latency_good_ms"] = 500
     assert api.put("/api/settings/system/client-health", headers=admin, json=cfg).status_code == 422
+
+
+def test_compare_month_and_export(api, auth, client_id):
+    r = api.get(f"/api/clients/{client_id}/stats/compare?range=7d", headers=auth)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["router"]["name"] == "R1" and body["router"]["clients"] == 0 and body["findings"] == []
+    assert body["plan"] is None
+
+    r = api.get(f"/api/clients/{client_id}/stats?month=2026-11", headers=auth)
+    assert r.status_code == 200, r.text
+    assert r.json()["period"]["start"].startswith("2026-11-01")
+    assert api.get(f"/api/clients/{client_id}/stats?month=2026-13", headers=auth).status_code == 422
+
+    r = api.get(f"/api/clients/{client_id}/stats/export?format=pdf&month=2026-11", headers=auth)
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"] == "application/pdf" and r.content.startswith(b"%PDF")
+    assert f'filename="estadisticas_{CEDULA}_20261101_20261201.pdf"' in r.headers["content-disposition"]
+
+    r = api.get(f"/api/clients/{client_id}/stats/export?format=xlsx", headers=auth)
+    assert r.status_code == 200 and r.content.startswith(b"PK")  # zip de Office
+    assert api.get(f"/api/clients/{client_id}/stats/export?format=csv", headers=auth).status_code == 422
+    assert api.get(f"/api/clients/{uuid.uuid4()}/stats/export", headers=auth).status_code == 404

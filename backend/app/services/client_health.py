@@ -161,6 +161,18 @@ def record_daily(db: Session, now: datetime | None = None, client_ids: list[uuid
     return written
 
 
+def full_client_stats(db: Session, client: Client, period: cs.Period, now: datetime) -> dict:
+    """Lo que devuelve GET /clients/{id}/stats: estadísticas, alertas e historial diario del puntaje."""
+    cfg = cs.load_health_config(db)
+    out = cs.client_stats(db, client, period, now, cfg)
+    # Alertas con ventanas fijas (no dependen del periodo elegido): reutiliza el cálculo si ya son 30 días.
+    thirty = ((out["availability"], out["quality"]) if period.duration == timedelta(days=30) and period.end == now
+              else (None, None))
+    out["alerts"] = compute_alerts(db, client, now, cfg, *thirty)
+    out["health_history"] = health_history(db, client.id, period.start, period.end)
+    return out
+
+
 def purge_old(db: Session, now: datetime) -> int:
     cutoff = (now - timedelta(days=HEALTH_RETENTION_DAYS)).date()
     deleted = db.execute(delete(ClientHealthDaily).where(ClientHealthDaily.day < cutoff),

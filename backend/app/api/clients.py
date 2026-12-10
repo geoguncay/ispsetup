@@ -7,7 +7,7 @@ import uuid
 import logging
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, File, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session, selectinload
 
@@ -1995,6 +1995,26 @@ def get_client_equipment_snmp(
     }
 
 
+def _stats_request(db, client_id: uuid.UUID, range_: str, start: datetime | None, end: datetime | None,
+                   month: str | None):
+    """(cliente, periodo, ahora) de las peticiones de estadísticas; `month` (AAAA-MM, mes local) manda."""
+    from app.services import client_stats
+    from app.services.router.stats import _local_timezone
+
+    client = db.get(Client, client_id)
+    if not client:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cliente no encontrado")
+    now = datetime.now(timezone.utc)
+    try:
+        if month:
+            range_ = "custom"
+            start, end = client_stats.month_bounds(month, _local_timezone(db))
+        period = client_stats.resolve_period(range_, start, end, now)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    return client, period, now
+
+
 @router.get("/{client_id}/stats")
 def get_client_stats(
     client_id: uuid.UUID,
@@ -2003,30 +2023,61 @@ def get_client_stats(
     range: str = "30d",
     start: datetime | None = None,
     end: datetime | None = None,
+    month: str | None = None,
 ) -> dict:
-    """Estadísticas del cliente en el periodo: disponibilidad, calidad, radio, uso, pagos, soporte y salud."""
-    from app.services import client_stats
-
-    client = db.get(Client, client_id)
-    if not client:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cliente no encontrado")
-    now = datetime.now(timezone.utc)
+    """Estadísticas del cliente en el periodo: disponibilidad, calidad, radio, uso, pagos, soporte, salud y alertas."""
     from app.services import client_health
 
-    try:
-        period = client_stats.resolve_period(range, start, end, now)
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
-    cfg = client_stats.load_health_config(db)
-    out = client_stats.client_stats(db, client, period, now, cfg)
-    # Alertas con ventanas fijas (no dependen del periodo elegido) e historial diario del puntaje.
-    if period.duration == timedelta(days=30) and period.end == now:
-        thirty = (out["availability"], out["quality"])
+    client, period, now = _stats_request(db, client_id, range, start, end, month)
+    return client_health.full_client_stats(db, client, period, now)
+
+
+@router.get("/{client_id}/stats/compare")
+def compare_client_stats(
+    client_id: uuid.UUID,
+    db: DBSession,
+    _: AdminOrTechnician,
+    range: str = "30d",
+    start: datetime | None = None,
+    end: datetime | None = None,
+    month: str | None = None,
+) -> dict:
+    """El cliente frente a la mediana de los demás clientes de su router y de su plan."""
+    from app.services import client_compare, client_stats
+
+    client, period, _now = _stats_request(db, client_id, range, start, end, month)
+    return client_compare.compare_client(db, client, period, client_stats.load_health_config(db))
+
+
+@router.get("/{client_id}/stats/export")
+def export_client_stats(
+    client_id: uuid.UUID,
+    db: DBSession,
+    _: AdminOrTechnician,
+    format: str = Query(default="pdf", pattern="^(pdf|xlsx)$"),
+    range: str = "30d",
+    start: datetime | None = None,
+    end: datetime | None = None,
+    month: str | None = None,
+) -> Response:
+    """Estadísticas del periodo en PDF o Excel (resumen, comparación, disponibilidad, cortes, calidad, radio, uso)."""
+    from app.models.company import Company
+    from app.services import client_compare, client_health, client_stats, client_stats_export
+    from app.services.router.stats import _local_timezone
+
+    client, period, now = _stats_request(db, client_id, range, start, end, month)
+    stats = client_health.full_client_stats(db, client, period, now)
+    compare = client_compare.compare_client(db, client, period, client_stats.load_health_config(db))
+    tz = _local_timezone(db)
+    if format == "pdf":
+        buffer = client_stats_export.generate_pdf(client, stats, compare, tz, db.query(Company).first())
+        media_type = "application/pdf"
     else:
-        thirty = (None, None)
-    out["alerts"] = client_health.compute_alerts(db, client, now, cfg, *thirty)
-    out["health_history"] = client_health.health_history(db, client.id, period.start, period.end)
-    return out
+        buffer = client_stats_export.generate_xlsx(client, stats, compare, tz)
+        media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    name = client_stats_export.filename(client, stats, tz, format)
+    return Response(content=buffer.getvalue(), media_type=media_type,
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @router.get("/{client_id}/traffic", response_model=TrafficResponse)

@@ -1,9 +1,11 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { AlertCircle, Loader2, RefreshCw } from 'lucide-react'
+import { AlertCircle, FileSpreadsheet, FileText, Loader2, RefreshCw } from 'lucide-react'
 import api from '@/services/api'
 import { TrafficTab } from '../tabs/TrafficTab'
-import type { ClientStats, StatsRange } from './types'
+import type { ClientCompare, ClientStats, StatsRange } from './types'
+import { CompareSection } from './CompareSection'
+import { downloadStats, recentMonths } from './exportStats'
 import { SummarySection } from './SummarySection'
 import { AlertsSection } from './AlertsSection'
 import { AvailabilitySection } from './AvailabilitySection'
@@ -30,25 +32,48 @@ interface StatsTabProps {
 /** Pestaña Estadísticas: salud, disponibilidad, calidad, radio, uso, pagos y soporte del cliente. */
 export function StatsTab({ clientId, routerId, planDownMbps, planUpMbps }: StatsTabProps) {
   const [range, setRange] = useState<StatsRange>('30d')
+  // Un mes local concreto (AAAA-MM) manda sobre el rango; útil para responder reclamos.
+  const [month, setMonth] = useState('')
+  const months = useMemo(() => recentMonths(12), [])
+  const params: Record<string, string> = month ? { month } : { range }
   const { data, isLoading, isError, isFetching, refetch } = useQuery<ClientStats>({
-    queryKey: ['client-stats', clientId, range],
-    queryFn: async () => (await api.get(`/clients/${clientId}/stats`, { params: { range } })).data,
+    queryKey: ['client-stats', clientId, params],
+    queryFn: async () => (await api.get(`/clients/${clientId}/stats`, { params })).data,
     refetchInterval: 5 * 60_000,
     placeholderData: (prev) => prev,
   })
+  const compare = useQuery<ClientCompare>({
+    queryKey: ['client-stats-compare', clientId, params],
+    queryFn: async () => (await api.get(`/clients/${clientId}/stats/compare`, { params })).data,
+    refetchInterval: 5 * 60_000,
+    placeholderData: (prev) => prev,
+  })
+  const [exporting, setExporting] = useState<'pdf' | 'xlsx' | null>(null)
+  const [exportError, setExportError] = useState(false)
+  const exportAs = async (format: 'pdf' | 'xlsx') => {
+    setExporting(format)
+    setExportError(false)
+    try {
+      await downloadStats(clientId, params, format)
+    } catch {
+      setExportError(true)
+    } finally {
+      setExporting(null)
+    }
+  }
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <div className="inline-flex rounded-lg border border-border p-0.5" role="radiogroup" aria-label="Periodo">
           {RANGES.map((r) => (
             <button
               key={r.id}
               type="button"
               role="radio"
-              aria-checked={range === r.id}
-              onClick={() => setRange(r.id)}
-              className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors ${range === r.id
+              aria-checked={!month && range === r.id}
+              onClick={() => { setRange(r.id); setMonth('') }}
+              className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors ${!month && range === r.id
                 ? 'bg-brand-500/20 text-brand-300'
                 : 'text-muted-foreground hover:text-foreground'}`}
             >
@@ -56,13 +81,41 @@ export function StatsTab({ clientId, routerId, planDownMbps, planUpMbps }: Stats
             </button>
           ))}
         </div>
-        <button
-          type="button"
-          onClick={() => refetch()}
-          className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+        <select
+          value={month}
+          onChange={(e) => setMonth(e.target.value)}
+          aria-label="Mes"
+          className={`input-field !w-auto !py-1 text-xs ${month ? 'border-brand-500/60 text-brand-300' : ''}`}
         >
-          <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? 'animate-spin' : ''}`} /> Actualizar
-        </button>
+          <option value="">Mes concreto…</option>
+          {months.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+        </select>
+        <div className="ml-auto flex items-center gap-3">
+          {exportError && <span className="text-xs text-rose-400">No se pudo exportar.</span>}
+          <button
+            type="button"
+            onClick={() => exportAs('pdf')}
+            disabled={exporting != null}
+            className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
+          >
+            {exporting === 'pdf' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileText className="h-3.5 w-3.5" />} PDF
+          </button>
+          <button
+            type="button"
+            onClick={() => exportAs('xlsx')}
+            disabled={exporting != null}
+            className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
+          >
+            {exporting === 'xlsx' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileSpreadsheet className="h-3.5 w-3.5" />} Excel
+          </button>
+          <button
+            type="button"
+            onClick={() => { refetch(); compare.refetch() }}
+            className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? 'animate-spin' : ''}`} /> Actualizar
+          </button>
+        </div>
       </div>
 
       {isLoading ? (
@@ -75,6 +128,7 @@ export function StatsTab({ clientId, routerId, planDownMbps, planUpMbps }: Stats
         <div className={`space-y-4 transition-opacity ${isFetching ? 'opacity-70' : ''}`}>
           <AlertsSection alerts={data.alerts} />
           <SummarySection stats={data} />
+          <CompareSection compare={compare.data} />
           <AvailabilitySection stats={data} />
           <QualitySection stats={data} />
           <RadioSection stats={data} />
