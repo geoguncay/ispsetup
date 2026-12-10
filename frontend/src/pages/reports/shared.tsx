@@ -12,7 +12,7 @@ import api from '@/services/api'
 import { useToast } from '@/hooks/useToast'
 import { ToastContainer } from '@/components/Toast'
 
-export type ReportType = 'revenue' | 'clients' | 'consumption' | 'overdue'
+export type ReportType = 'revenue' | 'clients' | 'consumption' | 'overdue' | 'network-health'
 
 // ── Tipos (mirror de backend/app/schemas/reports.py) ──────────────────────────
 export interface RevenuePeriodPoint {
@@ -264,6 +264,96 @@ export interface OverdueReport {
   filters_applied: Record<string, string>
 }
 
+export interface NetworkHealthDailyPoint {
+  date: string
+  client_availability_pct: number | null
+  router_uptime_pct: number | null
+  outages_count: number
+  avg_latency_ms: number | null
+  avg_packet_loss_pct: number | null
+}
+export interface RouterHealthPoint {
+  router_id: string
+  router_name: string
+  site_name: string | null
+  active_clients: number
+  online_clients: number
+  offline_clients: number
+  router_uptime_pct: number | null
+  poll_ticks_total: number
+  poll_ticks_failed: number
+  avg_poll_ms: number | null
+  client_availability_pct: number | null
+  outages_count: number
+  avg_latency_ms: number | null
+  avg_packet_loss_pct: number | null
+  avg_cpu_pct: number | null
+  max_cpu_pct: number | null
+  avg_mem_pct: number | null
+  max_temp_c: number | null
+}
+export interface AffectedClientPoint {
+  client_id: string
+  client_name: string
+  plan_name: string | null
+  router_name: string | null
+  site_name: string | null
+  online: boolean | null
+  offline_seconds: number | null
+  mac_mismatch: boolean
+  health_score: number | null
+  health_level: 'good' | 'fair' | 'poor' | null
+  availability_pct: number | null
+  outages_count: number
+  downtime_seconds: number
+  avg_latency_ms: number | null
+  avg_packet_loss_pct: number | null
+  alert_count: number
+  top_alert: string | null
+}
+export interface OutageEventPoint {
+  outage_id: string
+  client_id: string
+  client_name: string
+  router_name: string | null
+  started_at: string
+  ended_at: string | null
+  duration_seconds: number
+  end_reason: string | null
+  ongoing: boolean
+}
+export interface HealthLevelBucket {
+  level: string
+  label: string
+  count: number
+  share_pct: number
+}
+export interface NetworkHealthReport {
+  date_from: string
+  date_to: string
+  total_active_clients: number
+  online_clients: number
+  offline_clients: number
+  mac_mismatch_clients: number
+  client_availability_pct: number | null
+  router_uptime_pct: number | null
+  routers_monitored: number
+  avg_poll_ms: number | null
+  total_outages: number
+  ongoing_outages: number
+  avg_outage_seconds: number
+  avg_latency_ms: number | null
+  avg_packet_loss_pct: number | null
+  avg_jitter_ms: number | null
+  avg_health_score: number | null
+  health_distribution: HealthLevelBucket[]
+  daily_trend: NetworkHealthDailyPoint[]
+  by_router: RouterHealthPoint[]
+  affected_clients: AffectedClientPoint[]
+  recent_outages: OutageEventPoint[]
+  filters_applied: Record<string, string>
+}
+
 // ── Estilos compartidos de Tooltip (Recharts) ────────────────────────────────
 export const TOOLTIP_STYLE = {
   contentStyle: {
@@ -296,6 +386,19 @@ export function formatShortDate(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
   return d.toLocaleDateString('es-EC', { day: '2-digit', month: 'short', year: 'numeric' })
+}
+
+export function formatDuration(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`
+  const mins = Math.floor(seconds / 60)
+  const sec = seconds % 60
+  if (mins < 60) return sec ? `${mins}m ${sec}s` : `${mins}m`
+  const hours = Math.floor(mins / 60)
+  const remMins = mins % 60
+  if (hours < 24) return remMins ? `${hours}h ${remMins}m` : `${hours}h`
+  const days = Math.floor(hours / 24)
+  const remHours = hours % 24
+  return remHours ? `${days}d ${remHours}h` : `${days}d`
 }
 
 // ── Catálogos para filtros (Sitios, Routers, Planes) ─────────────────────────

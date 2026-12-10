@@ -285,3 +285,99 @@ class OverdueReport(BaseModel):
     by_client: list[OverdueClientSummary] = Field(default_factory=list)
     items: list[OverdueInvoicePoint]
     filters_applied: dict[str, str] = Field(default_factory=dict)
+
+
+# ── Reporte de salud de red y disponibilidad ─────────────────────────────────
+class NetworkHealthDailyPoint(BaseModel):
+    date: str                           # "YYYY-MM-DD"
+    client_availability_pct: float | None = None
+    router_uptime_pct: float | None = None
+    outages_count: int = 0
+    avg_latency_ms: float | None = None
+    avg_packet_loss_pct: float | None = None
+
+
+class RouterHealthPoint(BaseModel):
+    router_id: uuid.UUID
+    router_name: str
+    site_name: str | None = None
+    active_clients: int = 0
+    online_clients: int = 0
+    offline_clients: int = 0
+    router_uptime_pct: float | None = None
+    poll_ticks_total: int = 0
+    poll_ticks_failed: int = 0
+    avg_poll_ms: float | None = None
+    client_availability_pct: float | None = None
+    outages_count: int = 0
+    avg_latency_ms: float | None = None
+    avg_packet_loss_pct: float | None = None
+    avg_cpu_pct: float | None = None
+    max_cpu_pct: int | None = None
+    avg_mem_pct: float | None = None
+    max_temp_c: float | None = None
+
+
+class AffectedClientPoint(BaseModel):
+    client_id: uuid.UUID
+    client_name: str
+    plan_name: str | None = None
+    router_name: str | None = None
+    site_name: str | None = None
+    online: bool | None = None
+    offline_seconds: int | None = None
+    mac_mismatch: bool = False
+    health_score: float | None = None
+    health_level: str | None = None     # "good" | "fair" | "poor"
+    availability_pct: float | None = None
+    outages_count: int = 0
+    downtime_seconds: int = 0
+    avg_latency_ms: float | None = None
+    avg_packet_loss_pct: float | None = None
+    alert_count: int = 0
+    top_alert: str | None = None
+
+
+class OutageEventPoint(BaseModel):
+    outage_id: uuid.UUID
+    client_id: uuid.UUID
+    client_name: str
+    router_name: str | None = None
+    started_at: datetime
+    ended_at: datetime | None = None
+    duration_seconds: int
+    end_reason: str | None = None       # "online" | "suspended" | None (en curso)
+    ongoing: bool = False
+
+
+class HealthLevelBucket(BaseModel):
+    level: str                          # "good" | "fair" | "poor" | "unknown"
+    label: str
+    count: int
+    share_pct: float = 0.0
+
+
+class NetworkHealthReport(BaseModel):
+    date_from: datetime
+    date_to: datetime
+    total_active_clients: int = 0
+    online_clients: int = 0
+    offline_clients: int = 0
+    mac_mismatch_clients: int = 0
+    client_availability_pct: float | None = None
+    router_uptime_pct: float | None = None
+    routers_monitored: int = 0
+    avg_poll_ms: float | None = None
+    total_outages: int = 0
+    ongoing_outages: int = 0
+    avg_outage_seconds: int = 0
+    avg_latency_ms: float | None = None
+    avg_packet_loss_pct: float | None = None
+    avg_jitter_ms: float | None = None
+    avg_health_score: float | None = None
+    health_distribution: list[HealthLevelBucket] = Field(default_factory=list)
+    daily_trend: list[NetworkHealthDailyPoint] = Field(default_factory=list)
+    by_router: list[RouterHealthPoint] = Field(default_factory=list)
+    affected_clients: list[AffectedClientPoint] = Field(default_factory=list)
+    recent_outages: list[OutageEventPoint] = Field(default_factory=list)
+    filters_applied: dict[str, str] = Field(default_factory=dict)

@@ -12,7 +12,13 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.models.company import Company
-from app.schemas.reports import ClientsReport, ConsumptionReport, OverdueReport, RevenueReport
+from app.schemas.reports import (
+    ClientsReport,
+    ConsumptionReport,
+    NetworkHealthReport,
+    OverdueReport,
+    RevenueReport,
+)
 
 _HEADER_BG = colors.HexColor("#1e3a8a")
 _KPI_BG = colors.HexColor("#f8fafc")
@@ -403,6 +409,98 @@ def generate_overdue_pdf(report: OverdueReport, company: Company | None = None) 
         story.append(_table(rows, col_widths=[145, 55, 95, 65, 65, 45, 70], right_align_cols=[5, 6]))
     else:
         story.append(Paragraph("No existen facturas en mora con los filtros seleccionados.", _EMPTY_STYLE))
+
+    doc.build(story)
+    buffer.seek(0)
+    return buffer
+
+
+# ── Salud de red y disponibilidad ────────────────────────────────────────────
+def _format_duration_sec(seconds: int) -> str:
+    if seconds < 60:
+        return f"{seconds}s"
+    mins, sec = divmod(seconds, 60)
+    if mins < 60:
+        return f"{mins}m {sec}s" if sec else f"{mins}m"
+    hours, mins = divmod(mins, 60)
+    if hours < 24:
+        return f"{hours}h {mins}m" if mins else f"{hours}h"
+    days, hours = divmod(hours, 24)
+    return f"{days}d {hours}h"
+
+
+def generate_network_health_pdf(report: NetworkHealthReport, company: Company | None = None) -> BytesIO:
+    buffer, doc, story = _base_doc()
+    _title_block(
+        story,
+        "Reporte de Salud de Red y Disponibilidad",
+        company,
+        _period_range_label(report.date_from, report.date_to),
+        report.filters_applied,
+    )
+
+    story.append(_kpi_grid([
+        ("Disp. clientes", f"{report.client_availability_pct:.2f}%" if report.client_availability_pct is not None else "—"),
+        ("Uptime routers", f"{report.router_uptime_pct:.2f}%" if report.router_uptime_pct is not None else "—"),
+        ("En línea / Offline", f"{report.online_clients} / {report.offline_clients}"),
+        ("Cortes (En curso)", f"{report.total_outages} ({report.ongoing_outages})"),
+        ("Latencia prom.", f"{report.avg_latency_ms:.1f} ms" if report.avg_latency_ms is not None else "—"),
+        ("Pérdida prom.", f"{report.avg_packet_loss_pct:.2f}%" if report.avg_packet_loss_pct is not None else "—"),
+        ("Salud promedio", f"{report.avg_health_score:.1f} / 100" if report.avg_health_score is not None else "—"),
+        ("Corte promedio", _format_duration_sec(report.avg_outage_seconds) if report.total_outages else "—"),
+    ], cols=4))
+    story.append(Spacer(1, 12))
+
+    if report.by_router:
+        story.append(Paragraph("Salud y recursos por router", _SECTION_STYLE))
+        rows = [["Router", "Sitio", "On/Act", "Uptime", "Disp.Cli", "Cortes", "CPU%", "RAM%"]] + [
+            [
+                r.router_name,
+                r.site_name or "—",
+                f"{r.online_clients}/{r.active_clients}",
+                f"{r.router_uptime_pct:.1f}%" if r.router_uptime_pct is not None else "—",
+                f"{r.client_availability_pct:.1f}%" if r.client_availability_pct is not None else "—",
+                str(r.outages_count),
+                f"{r.avg_cpu_pct:.0f}%" if r.avg_cpu_pct is not None else "—",
+                f"{r.avg_mem_pct:.0f}%" if r.avg_mem_pct is not None else "—",
+            ]
+            for r in report.by_router
+        ]
+        story.append(_table(rows, col_widths=[105, 85, 55, 65, 65, 50, 55, 60], right_align_cols=[2, 3, 4, 5, 6, 7]))
+        story.append(Spacer(1, 10))
+
+    if report.affected_clients:
+        story.append(Paragraph("Clientes con mayor afectación", _SECTION_STYLE))
+        rows = [["Cliente", "Router", "Estado", "Salud", "Disp.", "Cortes", "Lat./Pérd."]] + [
+            [
+                c.client_name,
+                c.router_name or "—",
+                "Online" if c.online is True else ("Offline" if c.online is False else "—"),
+                f"{c.health_score:.0f}" if c.health_score is not None else "—",
+                f"{c.availability_pct:.1f}%" if c.availability_pct is not None else "—",
+                str(c.outages_count),
+                f"{c.avg_latency_ms:.0f}ms / {c.avg_packet_loss_pct:.1f}%"
+                if (c.avg_latency_ms is not None and c.avg_packet_loss_pct is not None)
+                else (f"{c.avg_latency_ms:.0f}ms" if c.avg_latency_ms is not None else "—"),
+            ]
+            for c in report.affected_clients[:20]
+        ]
+        story.append(_table(rows, col_widths=[135, 90, 55, 50, 60, 50, 100], right_align_cols=[3, 4, 5, 6]))
+        story.append(Spacer(1, 10))
+
+    if report.recent_outages:
+        story.append(Paragraph("Cortes recientes / en curso", _SECTION_STYLE))
+        rows = [["Cliente", "Router", "Inicio", "Duración", "Estado"]] + [
+            [
+                o.client_name,
+                o.router_name or "—",
+                o.started_at.strftime("%d/%m/%Y %H:%M"),
+                _format_duration_sec(o.duration_seconds),
+                "En curso" if o.ongoing else ("Volvió" if o.end_reason == "online" else (o.end_reason or "Cerrado")),
+            ]
+            for o in report.recent_outages[:20]
+        ]
+        story.append(_table(rows, col_widths=[155, 115, 105, 80, 85], right_align_cols=[3]))
 
     doc.build(story)
     buffer.seek(0)

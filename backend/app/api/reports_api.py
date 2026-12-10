@@ -13,6 +13,7 @@ from app.models.company import Company
 from app.schemas.reports import (
     ClientsReport,
     ConsumptionReport,
+    NetworkHealthReport,
     OverdueReport,
     RevenuePeriodDetail,
     RevenueReport,
@@ -20,18 +21,21 @@ from app.schemas.reports import (
 from app.services.reports.excel_export import (
     generate_clients_excel,
     generate_consumption_excel,
+    generate_network_health_excel,
     generate_overdue_excel,
     generate_revenue_excel,
 )
 from app.services.reports.pdf_export import (
     generate_clients_pdf,
     generate_consumption_pdf,
+    generate_network_health_pdf,
     generate_overdue_pdf,
     generate_revenue_pdf,
 )
 from app.services.reports.queries import (
     get_clients_report,
     get_consumption_report,
+    get_network_health_report,
     get_overdue_report,
     get_revenue_period_detail,
     get_revenue_report,
@@ -47,6 +51,7 @@ _METHOD_PATTERN = "^(cash|transfer|card|deposit)$"
 _MEDIUM_PATTERN = "^(fiber|radio|unspecified)$"
 _AGING_PATTERN = "^(1_30|31_60|61_90|90_plus)$"
 _CLIENT_STATUS_PATTERN = "^(active|suspended)$"
+_HEALTH_LEVEL_PATTERN = "^(good|fair|poor|offline)$"
 
 
 def _to_range(date_from: date | None, date_to: date | None, default_days: int) -> tuple[datetime, datetime]:
@@ -370,3 +375,89 @@ def overdue_report_excel(
     buffer = generate_overdue_excel(report)
     today = report.generated_at.strftime("%Y-%m-%d")
     return _attachment(buffer.getvalue(), _EXCEL_MEDIA_TYPE, f"reporte_mora_{today}.xlsx")
+
+
+# ── Salud de red y disponibilidad ────────────────────────────────────────────
+@router.get("/network-health", response_model=NetworkHealthReport)
+def network_health_report(
+    db: DBSession,
+    _: AdminOrTechnician,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    site_id: uuid.UUID | None = None,
+    router_id: uuid.UUID | None = None,
+    plan_id: uuid.UUID | None = None,
+    health_level: str | None = Query(default=None, pattern=_HEALTH_LEVEL_PATTERN),
+    limit: int = Query(default=25, ge=5, le=100),
+    tz_offset_minutes: int | None = Query(default=None, ge=-720, le=840),
+) -> NetworkHealthReport:
+    start, end = _to_range(date_from, date_to, default_days=30)
+    return get_network_health_report(
+        db,
+        start,
+        end,
+        site_id=site_id,
+        router_id=router_id,
+        plan_id=plan_id,
+        health_level=health_level,
+        limit=limit,
+        tz_offset_minutes=tz_offset_minutes,
+    )
+
+
+@router.get("/network-health/pdf")
+def network_health_report_pdf(
+    db: DBSession,
+    _: AdminOrTechnician,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    site_id: uuid.UUID | None = None,
+    router_id: uuid.UUID | None = None,
+    plan_id: uuid.UUID | None = None,
+    health_level: str | None = Query(default=None, pattern=_HEALTH_LEVEL_PATTERN),
+    limit: int = Query(default=25, ge=5, le=100),
+    tz_offset_minutes: int | None = Query(default=None, ge=-720, le=840),
+) -> Response:
+    start, end = _to_range(date_from, date_to, default_days=30)
+    report = get_network_health_report(
+        db,
+        start,
+        end,
+        site_id=site_id,
+        router_id=router_id,
+        plan_id=plan_id,
+        health_level=health_level,
+        limit=limit,
+        tz_offset_minutes=tz_offset_minutes,
+    )
+    buffer = generate_network_health_pdf(report, _company(db))
+    return _attachment(buffer.getvalue(), "application/pdf", _dated_filename("reporte_salud_red", start, end, "pdf"))
+
+
+@router.get("/network-health/excel")
+def network_health_report_excel(
+    db: DBSession,
+    _: AdminOrTechnician,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    site_id: uuid.UUID | None = None,
+    router_id: uuid.UUID | None = None,
+    plan_id: uuid.UUID | None = None,
+    health_level: str | None = Query(default=None, pattern=_HEALTH_LEVEL_PATTERN),
+    limit: int = Query(default=25, ge=5, le=100),
+    tz_offset_minutes: int | None = Query(default=None, ge=-720, le=840),
+) -> Response:
+    start, end = _to_range(date_from, date_to, default_days=30)
+    report = get_network_health_report(
+        db,
+        start,
+        end,
+        site_id=site_id,
+        router_id=router_id,
+        plan_id=plan_id,
+        health_level=health_level,
+        limit=limit,
+        tz_offset_minutes=tz_offset_minutes,
+    )
+    buffer = generate_network_health_excel(report)
+    return _attachment(buffer.getvalue(), _EXCEL_MEDIA_TYPE, _dated_filename("reporte_salud_red", start, end, "xlsx"))

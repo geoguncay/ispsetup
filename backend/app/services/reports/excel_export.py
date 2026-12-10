@@ -10,7 +10,13 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
-from app.schemas.reports import ClientsReport, ConsumptionReport, OverdueReport, RevenueReport
+from app.schemas.reports import (
+    ClientsReport,
+    ConsumptionReport,
+    NetworkHealthReport,
+    OverdueReport,
+    RevenueReport,
+)
 
 _HEADER_FILL = PatternFill(start_color="1E3A8A", end_color="1E3A8A", fill_type="solid")
 _HEADER_FONT = Font(color="FFFFFF", bold=True, size=10)
@@ -523,5 +529,149 @@ def generate_overdue_excel(report: OverdueReport) -> BytesIO:
         ],
         col_formats={9: FMT_INT, 11: FMT_CURRENCY},
         sum_cols=[11],
+    )
+    return _buffer_from(wb)
+
+
+# ── Salud de red y disponibilidad ────────────────────────────────────────────
+def _format_duration_sec(seconds: int) -> str:
+    if seconds < 60:
+        return f"{seconds}s"
+    mins, sec = divmod(seconds, 60)
+    if mins < 60:
+        return f"{mins}m {sec}s" if sec else f"{mins}m"
+    hours, mins = divmod(mins, 60)
+    if hours < 24:
+        return f"{hours}h {mins}m" if mins else f"{hours}h"
+    days, hours = divmod(hours, 24)
+    return f"{days}d {hours}h"
+
+
+def generate_network_health_excel(report: NetworkHealthReport) -> BytesIO:
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Resumen"
+    period = f"Período: {report.date_from.strftime('%d/%m/%Y')} — {report.date_to.strftime('%d/%m/%Y')}"
+    row = _write_header(ws, "Reporte de Salud de Red y Disponibilidad", period, report.filters_applied)
+
+    kpis = [
+        ("Disponibilidad clientes", report.client_availability_pct if report.client_availability_pct is not None else "—", FMT_PCT if report.client_availability_pct is not None else None),
+        ("Disponibilidad routers (API)", report.router_uptime_pct if report.router_uptime_pct is not None else "—", FMT_PCT if report.router_uptime_pct is not None else None),
+        ("Clientes activos (En línea / Offline)", f"{report.total_active_clients} ({report.online_clients} / {report.offline_clients})", None),
+        ("Cortes en el período (En curso)", f"{report.total_outages} ({report.ongoing_outages})", None),
+        ("Duración promedio de corte", _format_duration_sec(report.avg_outage_seconds), None),
+        ("Latencia promedio (ms)", report.avg_latency_ms if report.avg_latency_ms is not None else "—", FMT_DEC if report.avg_latency_ms is not None else None),
+        ("Pérdida promedio (%)", report.avg_packet_loss_pct if report.avg_packet_loss_pct is not None else "—", FMT_PCT if report.avg_packet_loss_pct is not None else None),
+        ("Jitter promedio (ms)", report.avg_jitter_ms if report.avg_jitter_ms is not None else "—", FMT_DEC if report.avg_jitter_ms is not None else None),
+        ("Puntaje promedio de salud", report.avg_health_score if report.avg_health_score is not None else "—", FMT_DEC if report.avg_health_score is not None else None),
+        ("Desajuste de MAC detectado", report.mac_mismatch_clients, FMT_INT),
+    ]
+    row = _write_kpi_block(ws, row, kpis)
+
+    _write_table(
+        ws,
+        row,
+        "Tendencia diaria",
+        ["Fecha", "Disp. clientes (%)", "Uptime routers (%)", "Cortes", "Latencia (ms)", "Pérdida (%)"],
+        [
+            [
+                d.date,
+                d.client_availability_pct if d.client_availability_pct is not None else "—",
+                d.router_uptime_pct if d.router_uptime_pct is not None else "—",
+                d.outages_count,
+                d.avg_latency_ms if d.avg_latency_ms is not None else "—",
+                d.avg_packet_loss_pct if d.avg_packet_loss_pct is not None else "—",
+            ]
+            for d in report.daily_trend
+        ],
+        col_formats={2: FMT_PCT, 3: FMT_PCT, 4: FMT_INT, 5: FMT_DEC, 6: FMT_PCT},
+        sum_cols=[4],
+    )
+
+    ws_routers = wb.create_sheet("Routers")
+    _write_table(
+        ws_routers,
+        1,
+        "Salud y recursos por router",
+        [
+            "Router", "Sitio", "Clientes act.", "En línea", "Uptime API (%)", "Fallos sondeo",
+            "API (ms)", "Disp. clientes (%)", "Cortes", "Latencia (ms)", "CPU prom (%)",
+            "CPU máx (%)", "RAM prom (%)", "Temp máx (°C)",
+        ],
+        [
+            [
+                r.router_name,
+                r.site_name or "—",
+                r.active_clients,
+                r.online_clients,
+                r.router_uptime_pct if r.router_uptime_pct is not None else "—",
+                r.poll_ticks_failed,
+                r.avg_poll_ms if r.avg_poll_ms is not None else "—",
+                r.client_availability_pct if r.client_availability_pct is not None else "—",
+                r.outages_count,
+                r.avg_latency_ms if r.avg_latency_ms is not None else "—",
+                r.avg_cpu_pct if r.avg_cpu_pct is not None else "—",
+                r.max_cpu_pct if r.max_cpu_pct is not None else "—",
+                r.avg_mem_pct if r.avg_mem_pct is not None else "—",
+                r.max_temp_c if r.max_temp_c is not None else "—",
+            ]
+            for r in report.by_router
+        ],
+        col_formats={
+            3: FMT_INT, 4: FMT_INT, 5: FMT_PCT, 6: FMT_INT, 7: FMT_DEC,
+            8: FMT_PCT, 9: FMT_INT, 10: FMT_DEC, 11: FMT_PCT, 12: FMT_INT,
+            13: FMT_PCT, 14: FMT_DEC,
+        },
+        sum_cols=[3, 4, 6, 9],
+    )
+
+    ws_clients = wb.create_sheet("Clientes Afectados")
+    _write_table(
+        ws_clients,
+        1,
+        "Clientes con mayor afectación / alertas",
+        [
+            "Cliente", "Plan", "Router", "Estado actual", "Puntaje", "Nivel",
+            "Disponibilidad (%)", "Cortes", "Tiempo caído", "Latencia (ms)", "Pérdida (%)", "Alertas", "Alerta principal",
+        ],
+        [
+            [
+                c.client_name,
+                c.plan_name or "—",
+                c.router_name or "—",
+                "En línea" if c.online is True else ("Offline" if c.online is False else "Sin dato"),
+                c.health_score if c.health_score is not None else "—",
+                c.health_level or "—",
+                c.availability_pct if c.availability_pct is not None else "—",
+                c.outages_count,
+                _format_duration_sec(c.downtime_seconds) if c.downtime_seconds else "—",
+                c.avg_latency_ms if c.avg_latency_ms is not None else "—",
+                c.avg_packet_loss_pct if c.avg_packet_loss_pct is not None else "—",
+                c.alert_count,
+                c.top_alert or "—",
+            ]
+            for c in report.affected_clients
+        ],
+        col_formats={5: FMT_DEC, 7: FMT_PCT, 8: FMT_INT, 10: FMT_DEC, 11: FMT_PCT, 12: FMT_INT},
+        sum_cols=[8, 12],
+    )
+
+    ws_outages = wb.create_sheet("Cortes")
+    _write_table(
+        ws_outages,
+        1,
+        "Cortes en curso y recientes",
+        ["Cliente", "Router", "Inicio", "Fin", "Duración", "Estado / Motivo"],
+        [
+            [
+                o.client_name,
+                o.router_name or "—",
+                o.started_at.strftime("%d/%m/%Y %H:%M"),
+                o.ended_at.strftime("%d/%m/%Y %H:%M") if o.ended_at else "En curso",
+                _format_duration_sec(o.duration_seconds),
+                "En curso" if o.ongoing else ("Volvió en línea" if o.end_reason == "online" else (o.end_reason or "Cerrado")),
+            ]
+            for o in report.recent_outages
+        ],
     )
     return _buffer_from(wb)

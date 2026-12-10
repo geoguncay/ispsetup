@@ -26,6 +26,7 @@ import { RevenueReportPage } from '@/pages/reports/RevenueReportPage'
 import { ClientsReportPage } from '@/pages/reports/ClientsReportPage'
 import { ConsumptionReportPage } from '@/pages/reports/ConsumptionReportPage'
 import { OverdueReportPage } from '@/pages/reports/OverdueReportPage'
+import { NetworkHealthReportPage } from '@/pages/reports/NetworkHealthReportPage'
 import { RadioMapPage } from '@/pages/maps/RadioMapPage'
 import { FiberMapPage } from '@/pages/maps/FiberMapPage'
 import { InventoryPage } from '@/pages/inventory/InventoryPage'
@@ -47,7 +48,7 @@ const queryClient = new QueryClient({
 function ReportsRedirect() {
   const [params] = useSearchParams()
   const tab = params.get('tab')
-  const valid = ['revenue', 'clients', 'consumption', 'overdue']
+  const valid = ['revenue', 'clients', 'consumption', 'overdue', 'network-health']
   return <Navigate to={`/reports/${tab && valid.includes(tab) ? tab : 'revenue'}`} replace />
 }
 
@@ -106,6 +107,7 @@ function AppContent() {
           <Route path="/reports/traffic" element={<Navigate to="/reports/consumption" replace />} />
           <Route path="/reports/consumption" element={<ConsumptionReportPage />} />
           <Route path="/reports/overdue" element={<OverdueReportPage />} />
+          <Route path="/reports/network-health" element={<NetworkHealthReportPage />} />
           <Route path="/maps" element={<Navigate to="/maps/radio" replace />} />
           <Route path="/maps/radio" element={<RadioMapPage />} />
           <Route path="/maps/fiber" element={<FiberMapPage />} />

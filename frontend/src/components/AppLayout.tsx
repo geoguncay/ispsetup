@@ -8,7 +8,7 @@ import {
   LayoutDashboard, Router, Users,
   LogOut, Menu, X, ChevronDown, Settings, Network,
   Zap, Building, Sliders, BarChart2, AlertTriangle, Receipt, DollarSign, Package, Truck,
-  Bell, TrendingUp, Shuffle, MapPin, Radio, Cable,
+  Bell, TrendingUp, Shuffle, MapPin, Radio, Cable, HeartPulse,
 } from 'lucide-react'
 import { useAuthStore } from '@/stores/authStore'
 import api from '@/services/api'
@@ -70,6 +70,7 @@ const navItems: NavItem[] = [
       { to: '/reports/clients', icon: Users, label: 'Clientes' },
       { to: '/reports/consumption', icon: BarChart2, label: 'Consumo' },
       { to: '/reports/overdue', icon: AlertTriangle, label: 'Mora' },
+      { to: '/reports/network-health', icon: HeartPulse, label: 'Salud de red' },
     ]
   },
   {

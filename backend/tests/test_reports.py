@@ -340,7 +340,13 @@ def test_overdue_report_computes_days_overdue_and_totals():
 
 # ── API ──────────────────────────────────────────────────────────────────────
 def test_reports_endpoints_require_auth(client: TestClient):
-    for path in ("/api/reports/revenue", "/api/reports/clients", "/api/reports/consumption", "/api/reports/overdue"):
+    for path in (
+        "/api/reports/revenue",
+        "/api/reports/clients",
+        "/api/reports/consumption",
+        "/api/reports/overdue",
+        "/api/reports/network-health",
+    ):
         assert client.get(path).status_code == 401
 
 
@@ -350,6 +356,7 @@ def test_reports_json_endpoints_return_200(client: TestClient):
     assert client.get("/api/reports/clients", headers=headers).status_code == 200
     assert client.get("/api/reports/consumption", headers=headers).status_code == 200
     assert client.get("/api/reports/overdue", headers=headers).status_code == 200
+    assert client.get("/api/reports/network-health", headers=headers).status_code == 200
 
 
 def test_reports_rejects_invalid_group_by_at_api_level(client: TestClient):
@@ -358,7 +365,7 @@ def test_reports_rejects_invalid_group_by_at_api_level(client: TestClient):
     assert r.status_code == 422
 
 
-@pytest.mark.parametrize("report", ["revenue", "clients", "consumption", "overdue"])
+@pytest.mark.parametrize("report", ["revenue", "clients", "consumption", "overdue", "network-health"])
 def test_reports_pdf_export(client: TestClient, report: str):
     headers = {"Authorization": f"Bearer {_token(client)}"}
     r = client.get(f"/api/reports/{report}/pdf", headers=headers)
@@ -367,7 +374,7 @@ def test_reports_pdf_export(client: TestClient, report: str):
     assert r.content[:4] == b"%PDF"
 
 
-@pytest.mark.parametrize("report", ["revenue", "clients", "consumption", "overdue"])
+@pytest.mark.parametrize("report", ["revenue", "clients", "consumption", "overdue", "network-health"])
 def test_reports_excel_export(client: TestClient, report: str):
     headers = {"Authorization": f"Bearer {_token(client)}"}
     r = client.get(f"/api/reports/{report}/excel", headers=headers)
@@ -589,9 +596,115 @@ def test_excel_exports_have_multiple_sheets(client: TestClient):
         "clients": ["Resumen", "Distribución"],
         "consumption": ["Resumen", "Planes y Routers", "Tendencia y Horas Pico"],
         "overdue": ["Resumen y Aging", "Por Cliente", "Facturas Vencidas"],
+        "network-health": ["Resumen", "Routers", "Clientes Afectados", "Cortes"],
     }
     for rep, sheets in expected_sheets.items():
         r = client.get(f"/api/reports/{rep}/excel", headers=headers)
         assert r.status_code == 200
         wb = load_workbook(BytesIO(r.content))
         assert wb.sheetnames == sheets
+
+
+def test_network_health_report_aggregates_uptime_quality_resources_and_outages():
+    from datetime import date
+
+    from app.models.client_status import ClientStatus
+    from app.models.client_status_history import ClientHealthDaily, ClientOutage, ClientStatusSample
+    from app.models.router_poll_tick import RouterPollTick
+    from app.models.router_resource_sample import RouterResourceSample
+    from app.services.reports.queries import get_network_health_report
+
+    db = TestingSessionLocal()
+    site = Site(name="Torre Sur")
+    db.add(site)
+    db.flush()
+    router = Router(name="R-Sur", ip="10.1.0.1", api_port=8728, api_username="a", password_enc="x", site_id=site.id)
+    db.add(router)
+    db.flush()
+    plan = Plan(name="Fibra 50", speed_down_mbps=50, speed_up_mbps=25, price=25.0)
+    db.add(plan)
+    db.flush()
+
+    c1 = _client(db, router, "Cliente Sano", "1710000501", active=True)
+    c2 = _client(db, router, "Cliente Caido", "1710000502", active=True)
+    db.add(ClientPlan(cliente_id=c1.id, plan_id=plan.id, estado="activo"))
+    db.add(ClientPlan(cliente_id=c2.id, plan_id=plan.id, estado="activo"))
+
+    now = datetime(2026, 5, 10, 15, 0, tzinfo=timezone.utc)
+    db.add(ClientStatus(client_id=c1.id, router_id=router.id, online=True, checked_at=now))
+    db.add(ClientStatus(
+        client_id=c2.id, router_id=router.id, online=False, mac_mismatch=True,
+        offline_since=now - timedelta(hours=2), checked_at=now,
+    ))
+
+    # Ticks de router: 3 ok, 1 fail -> 75% uptime API
+    for idx, ok_val in enumerate((True, True, True, False)):
+        db.add(RouterPollTick(
+            router_id=router.id, timestamp=now - timedelta(minutes=10 * (idx + 1)),
+            ok=ok_val, duration_ms=100 if ok_val else None,
+        ))
+    # Recursos de router: CPU 40% y 80% -> prom 60%, max 80%; RAM 50% usada; Temp 58°C
+    db.add(RouterResourceSample(
+        router_id=router.id, timestamp=now - timedelta(minutes=20),
+        cpu_load=40, free_memory=500, total_memory=1000, temperature=52.0,
+    ))
+    db.add(RouterResourceSample(
+        router_id=router.id, timestamp=now - timedelta(minutes=10),
+        cpu_load=80, free_memory=500, total_memory=1000, temperature=58.0,
+    ))
+
+    # Muestras de presencia: c1 2 online (lat 10ms, loss 0%), c2 1 online + 1 offline (lat 50ms, loss 10%)
+    db.add(ClientStatusSample(client_id=c1.id, timestamp=now - timedelta(minutes=30), state="online", latency_ms=10.0, packet_loss=0, jitter_ms=2.0))
+    db.add(ClientStatusSample(client_id=c1.id, timestamp=now - timedelta(minutes=20), state="online", latency_ms=10.0, packet_loss=0, jitter_ms=2.0))
+    db.add(ClientStatusSample(client_id=c2.id, timestamp=now - timedelta(minutes=30), state="online", latency_ms=50.0, packet_loss=10, jitter_ms=8.0))
+    db.add(ClientStatusSample(client_id=c2.id, timestamp=now - timedelta(minutes=20), state="offline"))
+
+    # Cortes: uno cerrado y uno en curso
+    db.add(ClientOutage(
+        client_id=c1.id, router_id=router.id,
+        started_at=now - timedelta(hours=5), ended_at=now - timedelta(hours=4, minutes=50),
+        duration_seconds=600, end_reason="online",
+    ))
+    db.add(ClientOutage(
+        client_id=c2.id, router_id=router.id,
+        started_at=now - timedelta(hours=2), ended_at=None,
+    ))
+
+    # Salud diaria
+    db.add(ClientHealthDaily(
+        client_id=c1.id, day=date(2026, 5, 10), score=95.0, level="good",
+        alerts=[], alert_count=0, computed_at=now,
+    ))
+    db.add(ClientHealthDaily(
+        client_id=c2.id, day=date(2026, 5, 10), score=40.0, level="poor",
+        alerts=[{"code": "outage", "severity": "critical", "message": "Fuera de línea hace 2h"}],
+        alert_count=1, computed_at=now,
+    ))
+    db.commit()
+
+    report = get_network_health_report(db, now - timedelta(days=1), now + timedelta(minutes=5))
+    assert report.total_active_clients == 2
+    assert report.online_clients == 1
+    assert report.offline_clients == 1
+    assert report.mac_mismatch_clients == 1
+    assert report.client_availability_pct == 75.0       # 3 online / 4 total
+    assert report.router_uptime_pct == 75.0             # 3 ok / 4 ticks
+    assert report.avg_poll_ms == 100.0
+    assert report.total_outages == 2
+    assert report.ongoing_outages == 1
+    assert report.avg_health_score == 67.5
+    assert report.by_router[0].avg_cpu_pct == 60.0
+    assert report.by_router[0].max_cpu_pct == 80
+    assert report.by_router[0].avg_mem_pct == 50.0
+    assert report.by_router[0].max_temp_c == 58.0
+    # Corte en curso debe aparecer primero
+    assert report.recent_outages[0].ongoing is True
+    assert report.recent_outages[0].client_name == "Cliente Caido"
+    # Cliente afectado más grave primero
+    assert report.affected_clients[0].client_name == "Cliente Caido"
+    assert report.affected_clients[0].top_alert == "Fuera de línea hace 2h"
+
+    only_poor = get_network_health_report(db, now - timedelta(days=1), now + timedelta(minutes=5), health_level="poor")
+    assert len(only_poor.affected_clients) == 1
+    assert only_poor.affected_clients[0].client_id == c2.id
+    db.close()
