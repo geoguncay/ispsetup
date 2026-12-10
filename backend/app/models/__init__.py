@@ -26,6 +26,7 @@ from app.models.system_settings import SystemSettings
 from app.models.audit_log import AuditLog
 from app.models.client_inventory import ClientInventoryItem
 from app.models.client_status import ClientStatus
+from app.models.client_status_history import ClientOutage, ClientStatusRollup, ClientStatusSample
 from app.models.equipment_snmp import EquipmentSnmpSample, EquipmentSnmpStatus
 from app.models.router_sync_queue import RouterSyncQueue
 from app.models.router_resource_sample import RouterResourceSample

@@ -11,6 +11,8 @@ EXPECTED_TASKS = {
     "app.workers.router_resources.sample_router_resources",
     "app.workers.client_presence.check_client_presence",
     "app.workers.cpe_snmp.poll_cpe_snmp",
+    "app.workers.client_history.rollup_client_status",
+    "app.workers.client_history.purge_client_status_history",
     "app.workers.suspension.daily_suspension_check",
     "app.workers.suspension.process_scheduled_reactivations",
     "app.workers.suspension.process_scheduled_suspensions",

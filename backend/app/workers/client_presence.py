@@ -10,6 +10,7 @@ from app.core import database
 from app.models.client import Client
 from app.models.client_status import ClientStatus
 from app.models.router import Router
+from app.services import client_history
 from app.services.router import client_presence
 from app.workers.celery_app import celery_app
 from app.workers.locks import single_instance
@@ -29,6 +30,7 @@ def build_targets(clients: list[Client], statuses: dict) -> dict:
         target = client_presence.Target(
             client_id=client.id,
             last_ping_at=status.last_ping_at if status else None,
+            suspended=not client.active,
         )
         if client.access_method == "pppoe" and client.pppoe_secret:
             target.ppp_username = client.pppoe_secret.ppp_username
@@ -62,6 +64,8 @@ def check_client_presence():
         if not targets:
             return
         router_ids = list(targets)
+        open_outages = client_history.load_open_outages(
+            db, [t.client_id for ts in targets.values() for t in ts])
 
         async def gather():
             loop = asyncio.get_running_loop()
@@ -74,12 +78,18 @@ def check_client_presence():
             )
 
         observed = online = 0
+        samples = []
         for rid, result in zip(router_ids, asyncio.run(gather()), strict=True):
             if isinstance(result, Exception) or result is None:
-                continue  # router sin respuesta: se conserva el último estado conocido
+                # Router sin respuesta: se conserva el último estado conocido y el historial
+                # registra "sin dato" (no es un corte del cliente).
+                samples += client_history.record_round(db, rid, targets[rid], None, statuses, open_outages, now)
+                continue
             client_presence.apply(db, rid, targets[rid], result, statuses, now)
+            samples += client_history.record_round(db, rid, targets[rid], result, statuses, open_outages, now)
             observed += len(result)
             online += sum(1 for obs in result.values() if obs.online)
+        client_history.insert_samples(db, samples)
         db.commit()
         logger.info("Presencia: %s clientes observados en %s routers, vistos en línea en esta ronda: %s", observed, len(router_ids), online)
     except Exception as exc:

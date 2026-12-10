@@ -52,6 +52,7 @@ class Target:
     ppp_username: str | None = None
     expected_mac: str | None = None       # MAC registrada en la IP estática
     last_ping_at: datetime | None = None
+    suspended: bool = False               # cliente suspendido (para el historial; se observa igual)
 
 
 @dataclass
@@ -241,13 +242,14 @@ def collect(router: Router, targets: list[Target]) -> dict[uuid.UUID, Observatio
 def apply(db: Session, router_id: uuid.UUID, targets: list[Target],
           observations: dict[uuid.UUID, Observation],
           existing: dict[uuid.UUID, ClientStatus], now: datetime) -> None:
-    """Vuelca las observaciones de una ronda en `client_statuses` (sin commit)."""
+    """Vuelca las observaciones de una ronda en `client_statuses` (sin commit); agrega a `existing` las filas nuevas."""
     expected = {t.client_id: normalize_mac(t.expected_mac) for t in targets}
     for client_id, obs in observations.items():
         status = existing.get(client_id)
         if status is None:
             status = ClientStatus(client_id=client_id, online=False, mac_mismatch=False, checked_at=now)
             db.add(status)
+            existing[client_id] = status  # el historial de la ronda (client_history) la necesita
         was_online = bool(status.online) and status.offline_since is None and status.last_seen_at is not None
         status.router_id = router_id
 

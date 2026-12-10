@@ -26,6 +26,7 @@ celery_app = Celery(
         "app.workers.router_resources",
         "app.workers.client_presence",
         "app.workers.cpe_snmp",
+        "app.workers.client_history",
     ],
 )
 
@@ -84,6 +85,15 @@ celery_app.conf.update(
         "poll-cpe-snmp": {
             "task": "app.workers.cpe_snmp.poll_cpe_snmp",
             "schedule": 60.0,  # segundos
+        },
+        # Historial de presencia de clientes: resumen por hora y día, y retención del detalle
+        "rollup-client-status": {
+            "task": "app.workers.client_history.rollup_client_status",
+            "schedule": 600.0,  # segundos
+        },
+        "purge-client-status-history": {
+            "task": "app.workers.client_history.purge_client_status_history",
+            "schedule": crontab(hour=3, minute=45),
         },
         # Verificación diaria de suspensiones a la 1:00 AM
         "daily-suspension-check": {
