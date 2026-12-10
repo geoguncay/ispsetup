@@ -14,6 +14,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from sqlalchemy import text
 
 
+from app.api import client_billing
 from app.api import auth, routers_api, load_balancers_api, users, company, clients, plans, traffic_api, custom_services, sites_api, invoices, payments, suppliers_api, inventory_api, system_settings_api, audit_logs_api, zerotier_api, reports_api, map_topology_api, dashboard_api
 from app.core.config import settings
 from app.core.logging_config import configure_logging
@@ -86,6 +87,7 @@ app.include_router(routers_api.router, prefix="/api")
 app.include_router(load_balancers_api.router, prefix="/api")
 app.include_router(company.router, prefix="/api")
 app.include_router(clients.router, prefix="/api")
+app.include_router(client_billing.router, prefix="/api")
 app.include_router(plans.router, prefix="/api")
 app.include_router(traffic_api.router, prefix="/api")
 app.include_router(custom_services.router, prefix="/api")

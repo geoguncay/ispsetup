@@ -53,10 +53,11 @@ interface ClientKpiStripProps {
 export function ClientKpiStrip({ clientId: id, client, activeSession, onSelectTab }: ClientKpiStripProps) {
   const dateFormat = useDateFormat()
 
-  // Misma clave que BillingTab: comparten caché.
-  const { data: invoices = [] } = useQuery<any[]>({
-    queryKey: ['client-invoices', id],
-    queryFn: async () => (await api.get(`/clients/${id}/invoices`)).data,
+  // Clave bajo ['client-invoices', id]: cobrar, editar o anular en Facturación invalida ese prefijo
+  // y refresca también este resumen.
+  const { data: billing } = useQuery<any>({
+    queryKey: ['client-invoices', id, 'billing-summary'],
+    queryFn: async () => (await api.get(`/clients/${id}/billing/summary`)).data,
   })
 
   const { data: monthTraffic } = useQuery({
@@ -66,12 +67,16 @@ export function ClientKpiStrip({ clientId: id, client, activeSession, onSelectTa
     staleTime: 60_000,
   })
 
-  const unpaid = invoices.filter((i) => ['pending', 'partial', 'overdue'].includes(i.status))
-  const debt = unpaid.reduce((acc, i) => acc + Number(i.balance_due ?? i.amount), 0)
-  const hasOverdue = unpaid.some((i) => i.status === 'overdue' || new Date(i.due_date) < new Date())
-  const nextDue = unpaid
-    .map((i) => i.due_date as string)
-    .sort((a, b) => new Date(a).getTime() - new Date(b).getTime())[0]
+  const debt = Number(billing?.open_balance ?? 0)
+  const openCount = Number(billing?.open_invoices ?? 0)
+  const credit = Number(billing?.credit_balance ?? 0)
+  const hasOverdue = Number(billing?.overdue_invoices ?? 0) > 0
+  const nextDue: string | undefined = billing?.next_due_date ?? undefined
+  const debtHint = [
+    openCount ? `${openCount} factura${openCount > 1 ? 's' : ''} con saldo` : 'Al día',
+    hasOverdue ? `${billing.oldest_overdue_days} d de mora` : null,
+    credit > 0 ? `a favor $${credit.toFixed(2)}` : null,
+  ].filter(Boolean).join(' · ')
 
   const isPppoe = client.access_method === 'pppoe'
 
@@ -105,8 +110,8 @@ export function ClientKpiStrip({ clientId: id, client, activeSession, onSelectTa
       <Kpi
         icon={Wallet}
         label="Deuda pendiente"
-        value={`$${debt.toFixed(2)}`}
-        hint={unpaid.length ? `${unpaid.length} factura${unpaid.length > 1 ? 's' : ''} sin pagar` : 'Al día'}
+        value={billing ? `$${debt.toFixed(2)}` : '—'}
+        hint={billing ? debtHint : undefined}
         tone={debt === 0 ? 'good' : hasOverdue ? 'bad' : 'warn'}
         onClick={() => onSelectTab('billing')}
       />

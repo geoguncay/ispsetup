@@ -126,6 +126,24 @@ migración `0024_billing_ledger`, tests en `tests/test_billing_ledger.py`. Decis
 - Reutilizar `services/reports/queries.py` donde ya haya agregados por cliente.
 - `ClientKpiStrip` pasa a usar `summary` (se elimina el cálculo de deuda en el frontend).
 
+**Estado (2026-12-10): implementada.** `api/client_billing.py`, `services/billing_report.py`,
+`schemas/billing_report.py`, tests en `tests/test_billing_report.py`. Notas:
+
+- El libro (`/billing/ledger`) es un estado de cuenta: facturas = cargos; pagos y ajustes a favor
+  (`adjustment`) = abonos. Lo anulado se lista con `affects_balance=false`. Los movimientos internos
+  del saldo a favor (aplicado, excedente, devolución) no se listan; el saldo final siempre es
+  `deuda abierta − saldo a favor`. Saldo corrido calculado en Python sobre los movimientos del
+  cliente (volumen pequeño por cliente); filtros `date_from/date_to/type/status/q/order` y paginación.
+- `/billing/summary`: `account_balance`, `open_balance`, `next_due_date`, vencido y antigüedad
+  (`current`, `d1_30`, `d31_60`, `d61_90`, `d90_plus`), saldo a favor, próxima factura con desglose,
+  suspensión estimada (factura abierta más antigua + `suspension_delay_days`), puntualidad y días de
+  mora en la ventana, totales de la ventana y de toda la vida.
+- `/billing/monthly`: facturado, cobrado, ajustes y saldo al cierre por mes calendario.
+- `POST /billing/apply-credit`: aplica el saldo a favor a las facturas abiertas.
+- `ClientKpiStrip` ya usa el resumen (clave de caché bajo `['client-invoices', id]`, así que cobrar o
+  anular lo refresca).
+- Pendiente para la Fase 3: auditoría por factura en el detalle de la fila.
+
 ### Fase 3 — Nueva pestaña (frontend)
 
 Carpeta `frontend/src/pages/clients/profile/billing/`:
