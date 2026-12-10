@@ -83,6 +83,7 @@ export function formatIsoDate(iso: string): string {
 export function invoiceStatusLabel(status: string): string {
   switch (status) {
     case 'pending': return 'Pendiente de pago'
+    case 'partial': return 'Abonada'
     case 'overdue': return 'Vencida'
     case 'paid': return 'Pagada'
     default: return status

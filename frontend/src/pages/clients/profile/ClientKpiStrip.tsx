@@ -66,8 +66,8 @@ export function ClientKpiStrip({ clientId: id, client, activeSession, onSelectTa
     staleTime: 60_000,
   })
 
-  const unpaid = invoices.filter((i) => i.status === 'pending' || i.status === 'overdue')
-  const debt = unpaid.reduce((acc, i) => acc + Number(i.amount), 0)
+  const unpaid = invoices.filter((i) => ['pending', 'partial', 'overdue'].includes(i.status))
+  const debt = unpaid.reduce((acc, i) => acc + Number(i.balance_due ?? i.amount), 0)
   const hasOverdue = unpaid.some((i) => i.status === 'overdue' || new Date(i.due_date) < new Date())
   const nextDue = unpaid
     .map((i) => i.due_date as string)

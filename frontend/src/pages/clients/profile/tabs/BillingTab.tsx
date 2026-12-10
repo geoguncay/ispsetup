@@ -146,24 +146,31 @@ export function BillingTab({ clientId: id, client, addToast, onNewInvoice, onCli
                                     </span>
                                   )}
                                 </td>
-                                <td className="font-bold text-brand-400 font-mono">${Number(inv.amount).toFixed(2)}</td>
+                                <td className="font-bold text-brand-400 font-mono">
+                                  ${Number(inv.amount).toFixed(2)}
+                                  {Number(inv.amount_paid ?? 0) > 0 && inv.status !== 'paid' && inv.status !== 'cancelled' && (
+                                    <span className="block text-[9px] font-normal text-amber-400">
+                                      Saldo ${Number(inv.balance_due ?? 0).toFixed(2)}
+                                    </span>
+                                  )}
+                                </td>
                                 <td className="text-muted-foreground font-mono">{formatDate(inv.due_date, dateFormat)}</td>
                                 <td>
                                   <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-bold border ${
                                     inv.status === 'paid'
                                       ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25'
-                                      : inv.status === 'pending'
+                                      : inv.status === 'pending' || inv.status === 'partial'
                                         ? 'bg-amber-500/10 text-amber-400 border-amber-500/25'
                                         : inv.status === 'cancelled'
                                           ? 'bg-slate-500/10 text-slate-400 border-slate-500/25'
                                           : 'bg-rose-500/10 text-rose-400 border-rose-500/25'
                                   }`}>
-                                    {inv.status === 'cancelled' ? 'ANULADA' : inv.status.toUpperCase()}
+                                    {inv.status === 'cancelled' ? 'ANULADA' : inv.status === 'partial' ? 'PARCIAL' : inv.status.toUpperCase()}
                                   </span>
                                 </td>
                                 <td className="text-right">
                                   <div className="flex flex-col items-end gap-1">
-                                    {(inv.status === 'pending' || inv.status === 'overdue') ? (
+                                    {(inv.status === 'pending' || inv.status === 'partial' || inv.status === 'overdue') ? (
                                       <div className="flex gap-1.5 justify-end">
                                         <button
                                           onClick={() => setSelectedInvoice({

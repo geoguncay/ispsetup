@@ -72,6 +72,8 @@ class AuditAction:
 
     # Pagos
     CREATE_PAYMENT = "CREATE_PAYMENT"
+    VOID_PAYMENT = "VOID_PAYMENT"
+    APPLY_CLIENT_CREDIT = "APPLY_CLIENT_CREDIT"
     CREATE_INVOICE = "CREATE_INVOICE"
     UPDATE_INVOICE = "UPDATE_INVOICE"
     VOID_INVOICE = "VOID_INVOICE"
@@ -171,6 +173,8 @@ ACTION_DEFAULTS: dict[str, tuple[str, str, str]] = {
     AuditAction.UPDATE_PLAN: ("Plan", "Plan", "Plan actualizado"),
     AuditAction.DELETE_PLAN: ("Plan", "Plan", "Plan eliminado"),
     AuditAction.CREATE_PAYMENT: ("Payment", "Pago", "Pago registrado"),
+    AuditAction.VOID_PAYMENT: ("Payment", "Pago", "Pago anulado"),
+    AuditAction.APPLY_CLIENT_CREDIT: ("Client", "Cliente", "Saldo a favor aplicado"),
     AuditAction.CREATE_INVOICE: ("Invoice", "Factura", "Factura creada"),
     AuditAction.UPDATE_INVOICE: ("Invoice", "Factura", "Factura editada"),
     AuditAction.VOID_INVOICE: ("Invoice", "Factura", "Factura anulada"),

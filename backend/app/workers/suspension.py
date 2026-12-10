@@ -9,6 +9,7 @@ from app.core.security import decrypt_secret
 from app.models.client import Client
 from app.models.client_plan import ClientPlan
 from app.models.invoice import Invoice
+from app.services.billing_ledger import UNPAID_STATUSES
 from app.models.suspension_log import SuspensionLog
 from app.models.system_settings import SystemSettings
 from app.services.router.address_list import suspend_ip_in_firewall, unsuspend_ip_in_firewall
@@ -62,7 +63,7 @@ def daily_suspension_check():
             # Factura impaga más antigua del cliente (pendiente o ya marcada como vencida)
             overdue_invoice = (
                 db.query(Invoice)
-                .filter(Invoice.client_id == client.id, Invoice.status.in_(("pending", "overdue")))
+                .filter(Invoice.client_id == client.id, Invoice.status.in_(UNPAID_STATUSES))
                 .order_by(Invoice.due_date.asc())
                 .first()
             )

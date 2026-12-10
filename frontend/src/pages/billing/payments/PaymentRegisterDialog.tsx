@@ -17,6 +17,9 @@ interface PaymentRegisterDialogProps {
     period: string
     amount: number
     status: string
+    /** Lo ya aplicado y lo que falta (libro contable). Si faltan, se asume la factura entera. */
+    amount_paid?: number
+    balance_due?: number
   } | null
   onSuccess?: () => void
 }
@@ -39,7 +42,7 @@ export function PaymentRegisterDialog({
   // Sincronizar monto por defecto cuando se abre con una factura
   useEffect(() => {
     if (invoice) {
-      setAmount(invoice.amount.toString())
+      setAmount(String(invoice.balance_due ?? invoice.amount))
       setPaymentDate(new Date().toISOString().split('T')[0])
 
       const saved = localStorage.getItem('isp_payment_methods')
@@ -167,7 +170,12 @@ export function PaymentRegisterDialog({
               </div>
               <div>
                 <span className="text-muted-foreground text-xs block">Monto Factura</span>
-                <span className="font-bold text-brand-400 font-mono block">${invoice.amount.toFixed(2)}</span>
+                <span className="font-bold text-brand-400 font-mono block">${Number(invoice.amount).toFixed(2)}</span>
+                {Number(invoice.amount_paid ?? 0) > 0 && (
+                  <span className="text-[11px] text-amber-400 font-mono block">
+                    Saldo: ${Number(invoice.balance_due ?? 0).toFixed(2)}
+                  </span>
+                )}
               </div>
             </div>
           </div>

@@ -12,7 +12,18 @@ from app.core.deps import AdminOrTechnician, AdminOnly, DBSession
 from app.models.invoice import Invoice
 from app.models.client import Client
 from app.models.plan import Plan
-from app.schemas.invoice import InvoiceEdit, InvoiceResponse, InvoiceUpdate, InvoiceCreate
+from app.models.system_settings import SystemSettings
+from app.schemas.invoice import InvoiceEdit, InvoiceResponse, InvoiceUpdate, InvoiceCreate, InvoiceVoid
+from app.services.billing_ledger import (
+    UNPAID_STATUSES,
+    LedgerError,
+    has_payment_allocations,
+    on_invoice_created,
+    recompute_invoice,
+    release_invoice_credit,
+    sync_items_with_amount,
+    void_invoice as ledger_void_invoice,
+)
 from app.workers.billing import generate_monthly_invoices
 from app.services.audit_service import AuditAction, audit_detail, changed_fields, log_event
 
@@ -21,6 +32,11 @@ PERIOD_PATTERN = r"^(0[1-9]|1[0-2])/\d{4}$"
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
+
+
+def _tax_rate(db) -> float:
+    cfg = db.query(SystemSettings).first()
+    return float(cfg.fiscal_tax_rate) if cfg and cfg.fiscal_tax_rate is not None else 0.0
 
 
 def _strip_tz(dt: datetime) -> datetime:
@@ -73,7 +89,9 @@ def create_invoice(
         due_date=payload.due_date,
         status="pending"
     )
+    sync_items_with_amount(new_invoice, _tax_rate(db))
     db.add(new_invoice)
+    on_invoice_created(db, new_invoice, client)
     db.commit()
     db.refresh(new_invoice)
     log_event(
@@ -107,10 +125,10 @@ def get_invoices(
         query = query.filter(Invoice.client_id == client_id)
 
     if status:
-        if status not in ("pending", "paid", "overdue", "cancelled"):
+        if status not in ("pending", "partial", "paid", "overdue", "cancelled"):
             raise HTTPException(
                 status_code=http_status.HTTP_400_BAD_REQUEST,
-                detail="Estado de factura inválido. Use: 'pending', 'paid', 'overdue', 'cancelled'"
+                detail="Estado de factura inválido. Use: 'pending', 'partial', 'paid', 'overdue', 'cancelled'"
             )
         query = query.filter(Invoice.status == status)
 
@@ -119,7 +137,7 @@ def get_invoices(
         if overdue:
             # Facturas que pasaron su fecha de vencimiento y no están pagadas
             query = query.filter(
-                Invoice.status.in_(["pending", "overdue"]),
+                Invoice.status.in_(UNPAID_STATUSES),
                 Invoice.due_date < now
             )
         else:
@@ -155,34 +173,26 @@ def void_invoice(
     invoice_id: uuid.UUID,
     db: DBSession,
     current_user: AdminOnly,
+    payload: InvoiceVoid | None = None,
 ) -> Invoice:
     """
-    Anula una factura YA PAGADA: el registro queda (auditoría/historial) pero pasa
-    a estado "cancelled" y deja de contar en totales facturados. El/los pagos
-    asociados también se anulan (status "cancelled"), así dejan de contar en
-    Caja/Recaudado — no puede quedar dinero "cobrado" sobre una factura anulada.
+    Anula una factura con pagos aplicados (pagada o parcial): el registro queda para auditoría pero
+    pasa a "cancelled" y deja de contar en totales. Los pagos dedicados solo a esta factura también se
+    anulan (dejan de contar en Caja); la parte de un pago que cubrió otras facturas y el saldo a favor
+    aplicado vuelven al saldo a favor del cliente.
 
-    Las facturas pendientes o vencidas (sin pagar) no se anulan: se editan o se
-    eliminan directamente (ver PUT y DELETE de este mismo recurso).
+    Las facturas sin ningún pago no se anulan: se editan o se eliminan (PUT y DELETE).
     """
     invoice = db.get(Invoice, invoice_id)
     if not invoice:
         raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Factura no encontrada")
 
-    if invoice.status == "cancelled":
-        raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="La factura ya está anulada.")
-    if invoice.status != "paid":
-        raise HTTPException(
-            status_code=http_status.HTTP_400_BAD_REQUEST,
-            detail="Solo se pueden anular facturas pagadas. Las pendientes o vencidas se editan o se eliminan.",
+    try:
+        cancelled_payments = ledger_void_invoice(
+            db, invoice, reason=payload.reason if payload else None, user_id=current_user.id,
         )
-
-    invoice.status = "cancelled"
-    cancelled_payment_ids = []
-    for payment in invoice.payments:
-        if payment.status != "cancelled":
-            payment.status = "cancelled"
-            cancelled_payment_ids.append(str(payment.id))
+    except LedgerError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
     db.commit()
     db.refresh(invoice)
 
@@ -192,8 +202,8 @@ def void_invoice(
         entity_name=f"Factura {invoice.period} · {invoice.client.full_name if invoice.client else ''}",
         user_id=current_user.id, user_name=current_user.name,
         detail=audit_detail(
-            "Factura anulada", period=invoice.period, amount=invoice.amount,
-            cancelled_payment_ids=cancelled_payment_ids,
+            "Factura anulada", period=invoice.period, amount=invoice.amount, reason=invoice.cancel_reason,
+            cancelled_payment_ids=[str(p.id) for p in cancelled_payments],
         ),
     )
     return invoice
@@ -207,17 +217,18 @@ def edit_invoice(
     current_user: AdminOrTechnician,
 ) -> Invoice:
     """
-    Edita una factura pendiente o vencida (todavía sin ningún pago). No aplica a
-    facturas pagadas o ya anuladas.
+    Edita una factura con saldo (pendiente, parcial o vencida). El monto no puede quedar por debajo
+    de lo ya aplicado. Si cambia el monto, las líneas se ajustan para que sigan sumando el total.
+    No aplica a facturas pagadas o anuladas.
     """
     invoice = db.get(Invoice, invoice_id)
     if not invoice:
         raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Factura no encontrada")
 
-    if invoice.status not in ("pending", "overdue"):
+    if invoice.status not in UNPAID_STATUSES:
         raise HTTPException(
             status_code=http_status.HTTP_400_BAD_REQUEST,
-            detail="Solo se pueden editar facturas pendientes o vencidas.",
+            detail="Solo se pueden editar facturas pendientes, parciales o vencidas.",
         )
 
     update_data = payload.model_dump(exclude_unset=True)
@@ -234,14 +245,23 @@ def edit_invoice(
             detail="La fecha de vencimiento no puede ser anterior a la fecha de emisión de la factura.",
         )
 
+    if "amount" in update_data and update_data["amount"] + 0.005 < float(invoice.amount_paid or 0):
+        raise HTTPException(
+            status_code=http_status.HTTP_400_BAD_REQUEST,
+            detail=f"El monto no puede ser menor a lo ya pagado (${float(invoice.amount_paid):.2f}).",
+        )
+
     before = {field: getattr(invoice, field) for field in update_data}
     for field, value in update_data.items():
         setattr(invoice, field, value)
 
-    # Si el vencimiento se corrigió hacia el futuro, una factura ya marcada
-    # "vencida" vuelve a quedar "pendiente".
-    if invoice.status == "overdue" and _strip_tz(invoice.due_date) >= _strip_tz(datetime.now()):
-        invoice.status = "pending"
+    if "amount" in update_data or "concept" in update_data:
+        sync_items_with_amount(invoice, _tax_rate(db))
+    # Recalcula el estado: un vencimiento corregido hacia el futuro deja de estar "vencida", y un
+    # monto que baja hasta lo ya pagado la deja "pagada".
+    if invoice.status == "overdue":
+        invoice.overdue_at = None
+    recompute_invoice(invoice)
 
     db.commit()
     db.refresh(invoice)
@@ -266,19 +286,20 @@ def delete_invoice(
     current_user: AdminOnly,
 ) -> None:
     """
-    Elimina definitivamente una factura pendiente o vencida. No se permite si
-    tiene algún pago asociado (facturas pagadas o ya anuladas se preservan por
-    auditoría; una factura pagada se anula, no se elimina).
+    Elimina definitivamente una factura pendiente, parcial o vencida que no tenga ningún pago
+    asociado (las que tienen pagos se anulan, no se eliminan). Si tenía saldo a favor aplicado,
+    ese saldo vuelve al cliente.
     """
     invoice = db.get(Invoice, invoice_id)
     if not invoice:
         raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Factura no encontrada")
 
-    if invoice.status not in ("pending", "overdue") or invoice.payments:
+    if invoice.status not in UNPAID_STATUSES or has_payment_allocations(invoice):
         raise HTTPException(
             status_code=http_status.HTTP_400_BAD_REQUEST,
             detail="Solo se pueden eliminar facturas pendientes o vencidas sin pagos asociados.",
         )
+    release_invoice_credit(db, invoice, user_id=current_user.id)
 
     period = invoice.period
     amount = invoice.amount

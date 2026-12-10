@@ -40,6 +40,14 @@ def resolve_invoice_line_items(
     invoice_amount = float(invoice.amount)
     tax_rate = fiscal_tax_rate or 0.0
 
+    # Líneas guardadas al facturar (libro contable): son lo realmente facturado, no se reconstruyen.
+    stored_items = list(getattr(invoice, "items", None) or [])
+    if stored_items:
+        items = [(item.description, float(item.amount)) for item in stored_items]
+        total_tax = sum(float(item.tax_amount) for item in stored_items)
+        total = sum(amount for _, amount in items)
+        return (items, total - total_tax, total_tax, total, period)
+
     def _split(total: float) -> tuple[float, float]:
         subtotal = total / (1 + tax_rate / 100) if tax_rate > 0 else total
         return subtotal, total - subtotal
@@ -84,6 +92,34 @@ def resolve_invoice_line_items(
     # Sin ítems reconstruibles y sin monto de factura utilizable (p. ej. una nota de
     # crédito con monto negativo): usar lo efectivamente pagado como último recurso.
     return ([("Servicio de Internet (Monto Manual)", payment_amount)], payment_amount, 0.0, payment_amount, period)
+
+
+def receipt_settlement_rows(payment: ClientPayment, invoice_total: float) -> list[tuple[str, float]]:
+    """
+    Filas extra del recibo cuando el pago no coincide con una sola factura: a qué facturas se aplicó,
+    cuánto quedó como saldo a favor y cuánto le falta a la factura principal.
+    """
+    allocations = list(getattr(payment, "allocations", None) or [])
+    credit = sum(float(m.amount) for m in (getattr(payment, "credit_movements", None) or []) if m.kind == "overpayment")
+    if not allocations and credit <= 0:
+        return []
+    if len(allocations) == 1 and credit <= 0 and abs(float(allocations[0].amount) - invoice_total) < 0.01:
+        return []
+
+    rows: list[tuple[str, float]] = []
+    if allocations:
+        rows.append(("Total factura:", invoice_total))
+    for allocation in allocations:
+        period = allocation.invoice.period if allocation.invoice is not None else ""
+        rows.append((f"Aplicado a factura {period}:", float(allocation.amount)))
+    if credit > 0:
+        rows.append(("Saldo a favor:", credit))
+    main_invoice = payment.invoice
+    if main_invoice is not None and getattr(main_invoice, "status", None) != "cancelled":
+        pending = float(getattr(main_invoice, "balance_due", 0) or 0)
+        if pending > 0:
+            rows.append(("Saldo pendiente de la factura:", pending))
+    return rows
 
 
 def generate_receipt_pdf(
@@ -287,6 +323,12 @@ def generate_receipt_pdf(
             Paragraph(f"<b>${payment_amount:.2f}</b>", right_align_bold)
         ]
     ]
+    for label, value in receipt_settlement_rows(payment, total_items_amount):
+        summary_data.append([
+            Paragraph("", body_style),
+            Paragraph(label, right_align_body),
+            Paragraph(f"${value:.2f}", right_align_body),
+        ])
     
     summary_table = Table(summary_data, colWidths=[310, 110, 110])
     summary_table.setStyle(TableStyle([

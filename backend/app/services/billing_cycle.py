@@ -14,6 +14,7 @@ from app.models.client import Client
 from app.models.invoice import Invoice
 from app.models.plan import Plan
 from app.models.system_settings import SystemSettings
+from app.services.billing_ledger import make_item, money, on_invoice_created, split_tax
 
 
 def effective_price(price: float, tax_rate: float, price_mode: str) -> float:
@@ -219,6 +220,49 @@ def compute_invoice_amount(client: Client, plan: Plan, cfg: SystemSettings, peri
     return total, prorated_recurring_amount != recurring_amount
 
 
+def build_invoice_items(client: Client, plan: Plan, cfg: SystemSettings, period: str) -> list:
+    """
+    Líneas de la factura de `period`: plan, servicios recurrentes (ambos prorrateados si es el primer
+    periodo y arrancó a mitad de mes) y servicios de pago único. La suma coincide exactamente con
+    `compute_invoice_amount` (la diferencia de redondeo del prorrateo se absorbe en la línea del plan).
+    """
+
+    tax_rate = float(cfg.fiscal_tax_rate or 0)
+    month, year = int(period[:2]), int(period[3:])
+    period_start, period_end = period_bounds_for(billing_day_for(client, cfg), year, month)
+    total, prorated = compute_invoice_amount(client, plan, cfg, period)
+
+    def recurring(description: str, full: float, kind: str, **refs):
+        amount = prorated_first_invoice_amount(full, client, cfg, period)
+        return make_item(
+            f"{description} (prorrateado)" if prorated else description, amount, tax_rate,
+            kind="proration" if prorated else kind, period_start=period_start, period_end=period_end, **refs,
+        )
+
+    items = [recurring(f"Plan de Internet: {plan.name}", item_price(plan, cfg.fiscal_tax_rate), "plan", plan_id=plan.id)]
+    for cs in client.custom_services:
+        if cs.recurring:
+            items.append(recurring(
+                f"Servicio: {cs.name}", item_price(cs, cfg.fiscal_tax_rate), "service", custom_service_id=cs.id,
+            ))
+    for cs in client.custom_services:
+        if not cs.recurring:
+            items.append(make_item(
+                f"Cargo único: {cs.name}", item_price(cs, cfg.fiscal_tax_rate), tax_rate,
+                kind="one_time", custom_service_id=cs.id,
+            ))
+
+    diff = money(total - sum(float(i.amount) for i in items))
+    if abs(diff) >= 0.005:
+        first = items[0]
+        first.amount = money(float(first.amount) + diff)
+        first.unit_price = first.amount
+        first.tax_amount = split_tax(first.amount, tax_rate)
+    for position, item in enumerate(items):
+        item.position = position
+    return items
+
+
 def oldest_unpaid_period(db, client_id, start_date: datetime, now: datetime) -> str:
     """
     Igual que `oldest_pending_period`, pero solo salta los periodos que ya
@@ -312,6 +356,7 @@ def generate_invoice_for_client(
         due_date=due_date,
         status="pending",
         custom_services=active_custom_services,
+        items=build_invoice_items(client, plan, cfg, period),
     )
 
     for cs in active_custom_services:
@@ -319,4 +364,5 @@ def generate_invoice_for_client(
             client.custom_services.remove(cs)
 
     db.add(new_invoice)
+    on_invoice_created(db, new_invoice, client)
     return new_invoice

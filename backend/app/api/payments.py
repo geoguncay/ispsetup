@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, status, Depends, Response, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.core.deps import AdminOrTechnician, DBSession, CurrentUser
+from app.core.deps import AdminOnly, AdminOrTechnician, DBSession, CurrentUser
 from app.models.payment import ClientPayment
 from app.models.invoice import Invoice
 from app.models.client import Client
@@ -24,6 +24,7 @@ from app.services.router.address_list import unsuspend_ip_in_firewall
 from app.services.router.queue import toggle_client_queue
 from app.services.pdf_generator import generate_receipt_pdf
 from app.services.audit_service import AuditAction, audit_detail, log_event
+from app.services.billing_ledger import LedgerError, allocate_payment, overdue_balance, void_payment
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +38,61 @@ def _strip_tz(dt: datetime) -> datetime:
     return dt
 
 
+def _reactivate_client(db: Session, client: Client, current_user) -> None:
+    """Reactiva en la base y en MikroTik a un cliente suspendido y cierra su SuspensionLog abierto."""
+    logger.info(f"Detectado cliente suspendido {client.full_name} ({client.id}). Procediendo a reactivación...")
+    client.active = True
+
+    suspended_plan = (
+        db.query(ClientPlan)
+        .filter(ClientPlan.cliente_id == client.id, ClientPlan.estado == "suspendido")
+        .first()
+    )
+    if suspended_plan:
+        suspended_plan.estado = "activo"
+
+    if client.access_method == "static" and client.static_ip:
+        try:
+            unsuspend_ip_in_firewall(client.router, client.static_ip.ip)
+            toggle_client_queue(client.router, client.static_ip.ip, disabled=False)
+        except Exception as e:
+            db.rollback()
+            logger.error(f"Fallo al reactivar en MikroTik para IP Estática: {str(e)}")
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Pago registrado pero falló la reactivación en MikroTik: {str(e)}"
+            )
+    elif client.access_method == "pppoe" and client.pppoe_secret:
+        try:
+            password_dec = decrypt_secret(client.pppoe_secret.ppp_password)
+            profile_name = client.pppoe_secret.profile.name if client.pppoe_secret.profile else "default"
+            sync_pppoe_secret_in_router(
+                router=client.router,
+                username=client.pppoe_secret.ppp_username,
+                password=password_dec,
+                profile_name=profile_name,
+                client_name=client.full_name,
+                disabled=False
+            )
+        except Exception as e:
+            db.rollback()
+            logger.error(f"Fallo al reactivar en MikroTik para cuenta PPPoE: {str(e)}")
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Pago registrado pero falló la reactivación de cuenta PPPoE en MikroTik: {str(e)}"
+            )
+
+    log = (
+        db.query(SuspensionLog)
+        .filter(SuspensionLog.client_id == client.id, SuspensionLog.reactivated_at == None)  # noqa: E711
+        .order_by(SuspensionLog.suspended_at.desc())
+        .first()
+    )
+    if log:
+        log.reactivated_at = datetime.now()
+        log.user_id = current_user.id
+
+
 @router.post("", response_model=PaymentResponse)
 def create_payment(
     payment_in: PaymentCreate,
@@ -44,23 +100,29 @@ def create_payment(
     current_user: CurrentUser
 ) -> ClientPayment:
     """
-    Registra un pago manual para una factura:
-    - Marca la factura como 'pagada'.
-    - Crea el registro del pago asignando el usuario que cobra.
-    - Si el cliente está suspendido/inactivo, lo reactiva automáticamente en la base de datos y en MikroTik.
+    Registra un pago (total, parcial o abono a cuenta):
+    - Se aplica primero a la factura indicada; lo que sobra va a las demás facturas abiertas si el
+      cliente tiene "aplicar pagos automáticamente", y el resto queda como saldo a favor.
+    - Sin factura (abono a cuenta) se reparte igual entre las facturas abiertas, o queda todo como
+      saldo a favor.
+    - Si el cliente está suspendido y ya no le queda saldo vencido, se reactiva en la base y en MikroTik.
     """
-    invoice = db.get(Invoice, payment_in.invoice_id)
-    if not invoice:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Factura no encontrada"
-        )
-        
-    if invoice.status == "paid":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="La factura ya se encuentra pagada"
-        )
+    invoice = None
+    if payment_in.invoice_id is not None:
+        invoice = db.get(Invoice, payment_in.invoice_id)
+        if not invoice:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Factura no encontrada")
+        if invoice.status == "paid":
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="La factura ya se encuentra pagada")
+        if invoice.status == "cancelled":
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="La factura está anulada")
+        if payment_in.client_id is not None and payment_in.client_id != invoice.client_id:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="La factura no pertenece a ese cliente")
+        client = invoice.client
+    else:
+        client = db.get(Client, payment_in.client_id)
+        if not client:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cliente no encontrado")
 
     now = datetime.now()
     payment_date = payment_in.payment_date or now
@@ -70,14 +132,9 @@ def create_payment(
             detail="La fecha de pago no puede ser futura.",
         )
 
-    # 1. Marcar la factura como pagada
-    invoice.status = "paid"
-
-    # 2. Registrar el pago (payment_date puede ser anterior a hoy: el cobro
-    # real ocurrió antes de que se registre en el sistema)
+    # payment_date puede ser anterior a hoy: el cobro real ocurrió antes de que se registre.
     payment = ClientPayment(
-        client_id=invoice.client_id,
-        invoice_id=invoice.id,
+        client=client,
         amount=payment_in.amount,
         payment_date=payment_date,
         method=payment_in.method,
@@ -86,67 +143,13 @@ def create_payment(
         user_id=current_user.id
     )
     db.add(payment)
+    allocations, credit = allocate_payment(db, payment, client, target=invoice)
 
-    client = invoice.client
-    client_was_reactivated = not client.active
+    client_was_reactivated = False
+    if not client.active and overdue_balance(db, client.id) <= 0:
+        _reactivate_client(db, client, current_user)
+        client_was_reactivated = True
 
-    # 3. Reactivar cliente si estaba inactivo/suspendido
-    if not client.active:
-        logger.info(f"Detectado cliente suspendido {client.full_name} ({client.id}). Procediendo a reactivación...")
-        client.active = True
-
-        # Activar su plan suspendido
-        suspended_plan = (
-            db.query(ClientPlan)
-            .filter(ClientPlan.cliente_id == client.id, ClientPlan.estado == "suspendido")
-            .first()
-        )
-        if suspended_plan:
-            suspended_plan.estado = "activo"
-            
-        # Reactivar en MikroTik
-        if client.access_method == "static" and client.static_ip:
-            try:
-                unsuspend_ip_in_firewall(client.router, client.static_ip.ip)
-                toggle_client_queue(client.router, client.static_ip.ip, disabled=False)
-            except Exception as e:
-                db.rollback()
-                logger.error(f"Fallo al reactivar en MikroTik para IP Estática: {str(e)}")
-                raise HTTPException(
-                    status_code=status.HTTP_502_BAD_GATEWAY,
-                    detail=f"Pago registrado pero falló la reactivación en MikroTik: {str(e)}"
-                )
-        elif client.access_method == "pppoe" and client.pppoe_secret:
-            try:
-                password_dec = decrypt_secret(client.pppoe_secret.ppp_password)
-                profile_name = client.pppoe_secret.profile.name if client.pppoe_secret.profile else "default"
-                sync_pppoe_secret_in_router(
-                    router=client.router,
-                    username=client.pppoe_secret.ppp_username,
-                    password=password_dec,
-                    profile_name=profile_name,
-                    client_name=client.full_name,
-                    disabled=False
-                )
-            except Exception as e:
-                db.rollback()
-                logger.error(f"Fallo al reactivar en MikroTik para cuenta PPPoE: {str(e)}")
-                raise HTTPException(
-                    status_code=status.HTTP_502_BAD_GATEWAY,
-                    detail=f"Pago registrado pero falló la reactivación de cuenta PPPoE en MikroTik: {str(e)}"
-                )
-                
-        # Cerrar el SuspensionLog activo
-        log = (
-            db.query(SuspensionLog)
-            .filter(SuspensionLog.client_id == client.id, SuspensionLog.reactivated_at == None)
-            .order_by(SuspensionLog.suspended_at.desc())
-            .first()
-        )
-        if log:
-            log.reactivated_at = datetime.now()
-            log.user_id = current_user.id
-            
     db.commit()
     db.refresh(payment)
     log_event(
@@ -155,9 +158,39 @@ def create_payment(
         entity_name=f"Pago · {client.full_name}",
         user_id=current_user.id, user_name=current_user.name,
         detail=audit_detail(
-            "Pago registrado", client=client.full_name, invoice_id=invoice.id,
+            "Pago registrado", client=client.full_name, invoice_id=payment.invoice_id,
             amount=payment.amount, method=payment.method,
-            client_reactivated=client_was_reactivated,
+            allocations=[{"invoice_id": str(a.invoice_id), "amount": float(a.amount)} for a in allocations],
+            credit=credit, client_reactivated=client_was_reactivated,
+        ),
+    )
+    return payment
+
+
+@router.post("/{payment_id}/void", response_model=PaymentResponse)
+def void_payment_endpoint(payment_id: uuid.UUID, db: DBSession, current_user: AdminOnly) -> ClientPayment:
+    """
+    Anula un pago: deja de contar en Caja y en sus facturas, que vuelven a quedar con saldo
+    (pendientes, parciales o vencidas). El saldo a favor que generó se retira; si ya se usó en
+    otra factura, la anulación se rechaza.
+    """
+    payment = db.get(ClientPayment, payment_id)
+    if not payment:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pago no encontrado")
+    try:
+        affected = void_payment(db, payment, user_id=current_user.id)
+    except LedgerError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
+    db.commit()
+    db.refresh(payment)
+    log_event(
+        db, AuditAction.VOID_PAYMENT,
+        entity_type="Payment", entity_id=payment.id,
+        entity_name=f"Pago · {payment.client.full_name if payment.client else ''}",
+        user_id=current_user.id, user_name=current_user.name,
+        detail=audit_detail(
+            "Pago anulado", amount=payment.amount, method=payment.method,
+            invoices=[{"invoice_id": str(i.id), "period": i.period, "status": i.status} for i in affected],
         ),
     )
     return payment

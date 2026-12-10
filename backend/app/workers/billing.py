@@ -189,8 +189,8 @@ def generate_monthly_invoices(
 @single_instance("app.workers.billing.check_overdue_invoices")
 def check_overdue_invoices():
     """
-    Tarea diaria que busca facturas en estado 'pendiente' cuyo vencimiento
-    ya pasó y las actualiza a estado 'vencido'.
+    Tarea diaria que busca facturas con saldo ('pending' o 'partial') cuyo vencimiento
+    ya pasó y las actualiza a estado 'overdue'.
     """
     logger.info("Iniciando verificación diaria de facturas vencidas...")
     db = database.SessionLocal()
@@ -201,13 +201,14 @@ def check_overdue_invoices():
         # Buscar facturas pendientes cuya due_date sea menor que ahora
         overdue_invoices = (
             db.query(Invoice)
-            .filter(Invoice.status == "pending", Invoice.due_date < now)
+            .filter(Invoice.status.in_(("pending", "partial")), Invoice.due_date < now)
             .all()
         )
 
         updated_count = 0
         for invoice in overdue_invoices:
             invoice.status = "overdue"
+            invoice.overdue_at = invoice.overdue_at or now
             updated_count += 1
             logger.info(f"Factura {invoice.id} del cliente {invoice.client_id} marcada como VENCIDA.")
             

@@ -88,6 +88,7 @@ class Client(Base):
     pppoe_secret = relationship("PPPoESecret", back_populates="client", uselist=False, cascade="all, delete-orphan")
     payments = relationship("ClientPayment", back_populates="client", cascade="all, delete-orphan")
     invoices = relationship("Invoice", back_populates="client", cascade="all, delete-orphan")
+    credit_movements = relationship("ClientCreditMovement", back_populates="client", cascade="all, delete-orphan")
     tickets = relationship("ClientTicket", back_populates="client", cascade="all, delete-orphan")
     documents = relationship("ClientDocument", back_populates="client", cascade="all, delete-orphan")
     custom_services = relationship("CustomService", secondary=client_custom_services_association)

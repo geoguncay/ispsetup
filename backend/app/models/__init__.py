@@ -12,6 +12,7 @@ from app.models.client_plan import ClientPlan
 from app.models.static_ip import StaticIP
 from app.models.payment import ClientPayment
 from app.models.invoice import Invoice
+from app.models.billing_ledger import ClientCreditMovement, InvoiceItem, PaymentAllocation
 from app.models.ticket import ClientTicket
 from app.models.client_document import ClientDocument
 from app.models.suspension_log import SuspensionLog
