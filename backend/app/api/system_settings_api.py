@@ -9,6 +9,7 @@ from app.core.database import _is_sqlite
 from app.core.deps import AdminOnly, CurrentUser, DBSession
 from app.core.security import decrypt_secret, encrypt_secret
 from app.models.system_settings import SystemSettings
+from app.schemas.client_health import ClientHealthConfig, parse_config
 from app.schemas.system_settings import (
     SnmpSettings,
     SnmpSettingsRead,
@@ -346,6 +347,28 @@ async def test_snmp_device(payload: SnmpTestRequest, db: DBSession, _: AdminOnly
     finally:
         client.close()
     return {"ip": ip, **reading.as_dict()}
+
+
+@router.get("/system/client-health", response_model=ClientHealthConfig)
+def get_client_health_settings(db: DBSession, _: AdminOnly) -> ClientHealthConfig:
+    """Pesos y umbrales del puntaje de salud de clientes y de sus alertas."""
+    return parse_config(_get_or_create(db).client_health_config)
+
+
+@router.put("/system/client-health", response_model=ClientHealthConfig)
+def update_client_health_settings(payload: ClientHealthConfig, db: DBSession, current_user: AdminOnly) -> ClientHealthConfig:
+    cfg = _get_or_create(db)
+    before = parse_config(cfg.client_health_config).model_dump()
+    cfg.client_health_config = payload.model_dump()
+    db.commit()
+    changed = sorted(k for k, v in payload.model_dump().items() if before.get(k) != v)
+    log_event(
+        db, AuditAction.UPDATE_INTEGRATION_SETTINGS,
+        entity_type="SystemSettings",
+        user_id=current_user.id, user_name=current_user.name,
+        detail=audit_detail("Ajustes de salud de clientes actualizados", fields_changed=changed),
+    )
+    return payload
 
 
 @router.put("/system/billing", response_model=BillingSettingsRead)

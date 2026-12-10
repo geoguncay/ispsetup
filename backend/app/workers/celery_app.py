@@ -95,6 +95,11 @@ celery_app.conf.update(
             "task": "app.workers.client_history.purge_client_status_history",
             "schedule": crontab(hour=3, minute=45),
         },
+        # Puntaje de salud y alertas de los clientes (el día en curso se recalcula cada hora)
+        "record-client-health": {
+            "task": "app.workers.client_history.record_client_health",
+            "schedule": crontab(minute=20),
+        },
         # Verificación diaria de suspensiones a la 1:00 AM
         "daily-suspension-check": {
             "task": "app.workers.suspension.daily_suspension_check",

@@ -1,3 +1,5 @@
+import type { HealthLevel } from '../../healthLevel'
+
 /** Respuesta de GET /clients/{id}/stats (backend: app/services/client_stats.py). */
 
 export type StatsRange = '7d' | '30d' | '90d' | '12m'
@@ -126,8 +128,18 @@ export interface ClientStats {
   }
   health: {
     score: number
-    level: 'good' | 'fair' | 'poor'
+    level: HealthLevel
     components: Partial<Record<HealthKey, HealthComponent>>
     missing: HealthKey[]
   }
+  /** Alertas activas (ventanas fijas, no dependen del periodo), de más grave a menos. */
+  alerts: HealthAlert[]
+  /** Puntaje diario guardado dentro del periodo. */
+  health_history: Array<{ day: string; score: number; level: HealthLevel; alert_count: number }>
+}
+
+export interface HealthAlert {
+  code: string
+  severity: 'critical' | 'warning'
+  message: string
 }

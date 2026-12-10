@@ -72,7 +72,8 @@ def test_stats_endpoint(api, auth, client_id):
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["availability"]["availability_pct"] is None
-    assert body["health"]["level"] in ("good", "fair", "poor")
+    assert body["health"]["level"] == "unknown"  # sin datos de red
+    assert body["alerts"] == [] and body["health_history"] == []
     assert body["period"]["resolution_seconds"] == 86400
 
     assert api.get(f"/api/clients/{client_id}/stats?range=7d", headers=auth).json()["period"]["resolution_seconds"] == 3600
@@ -83,3 +84,45 @@ def test_stats_endpoint(api, auth, client_id):
     assert r.status_code == 200, r.text
     assert api.get(f"/api/clients/{uuid.uuid4()}/stats", headers=auth).status_code == 404
     assert api.get(f"/api/clients/{client_id}/stats").status_code == 401
+
+
+def test_daily_health_list_filter_and_settings(api, auth, client_id):
+    from datetime import datetime, timezone
+
+    from app.models.client_status_history import ClientHealthDaily
+    from app.services import client_health
+
+    db = TestingSessionLocal()
+    assert client_health.record_daily(db, datetime.now(timezone.utc)) == 1
+    row = db.query(ClientHealthDaily).one()
+    assert row.level == "unknown" and row.alert_count == 0
+    db.close()
+
+    def ids(qs):
+        r = api.get(f"/api/clients?{qs}", headers=auth)
+        assert r.status_code == 200, r.text
+        return [c["id"] for c in r.json()["items"]]
+
+    r = api.get("/api/clients", headers=auth).json()["items"][0]
+    assert r["health"]["level"] == "unknown"
+    assert ids("health_level=at_risk") == []
+    assert ids("health_level=unknown") == [client_id]
+    assert ids("sort_by=health&sort_dir=asc") == [client_id]
+    assert api.get("/api/clients?health_level=bad", headers=auth).status_code == 422
+
+    # Ajustes: solo administradores.
+    assert api.get("/api/settings/system/client-health", headers=auth).status_code == 403
+    db = TestingSessionLocal()
+    db.add(User(name="Admin", email="adm@test.com", hashed_password=hash_password("admpass12345"),
+                role="admin", active=True))
+    db.commit()
+    db.close()
+    token = api.post("/api/auth/login", json={"email": "adm@test.com", "password": "admpass12345"}).json()["access_token"]
+    admin = {"Authorization": f"Bearer {token}"}
+    cfg = api.get("/api/settings/system/client-health", headers=admin).json()
+    assert cfg["weights"]["availability"] == 30
+    cfg["saturation_pct"] = 80
+    assert api.put("/api/settings/system/client-health", headers=admin, json=cfg).status_code == 200
+    assert api.get("/api/settings/system/client-health", headers=admin).json()["saturation_pct"] == 80
+    cfg["latency_good_ms"] = 500
+    assert api.put("/api/settings/system/client-health", headers=admin, json=cfg).status_code == 422

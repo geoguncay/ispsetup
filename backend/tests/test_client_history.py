@@ -147,15 +147,16 @@ def test_rollup_hourly_and_daily_is_idempotent(db):
     assert done[RES_1H] == 14 and done[RES_1D] == 1
 
     h10 = db.get(ClientStatusRollup, (RES_1H, day + timedelta(hours=10), PPP))
-    assert (h10.rounds_online, h10.rounds_offline, h10.ping_count) == (45, 15, 6)
-    assert h10.latency_sum == pytest.approx(sum(10.0 + m for m in range(0, 60, 10)))
-    assert h10.latency_max == 60.0 and h10.latency_p95 == 60.0
-    assert (h10.jitter_count, h10.jitter_sum, h10.loss_count) == (6, 12.0, 6)
+    # El ping del minuto 50 (caído) no cuenta para la calidad.
+    assert (h10.rounds_online, h10.rounds_offline, h10.ping_count) == (45, 15, 5)
+    assert h10.latency_sum == pytest.approx(sum(10.0 + m for m in range(0, 50, 10)))
+    assert h10.latency_max == 50.0 and h10.latency_p95 == 50.0
+    assert (h10.jitter_count, h10.jitter_sum, h10.loss_count) == (5, 10.0, 5)
 
     d = db.get(ClientStatusRollup, (RES_1D, day, PPP))
     assert (d.rounds_online, d.rounds_offline, d.rounds_suspended) == (45, 15, 1)
     s = db.get(ClientStatusRollup, (RES_1D, day, STATIC))
-    assert (s.rounds_unknown, s.loss_sum, s.jitter_count) == (1, 20, 0)
+    assert (s.rounds_unknown, s.loss_count, s.ping_count) == (1, 0, 0)  # sin dato: no mide calidad
 
     # Recalcular desde cero da lo mismo (borra y reinserta).
     ch.aggregate_window(db, RES_1H, day, day + timedelta(days=1))

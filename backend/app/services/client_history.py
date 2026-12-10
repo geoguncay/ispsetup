@@ -136,6 +136,10 @@ class StatusAcc:
             self.suspended += 1
         else:
             self.unknown += 1
+        # La calidad se mide solo con el cliente en línea: el ping a un cliente caído o nunca visto
+        # pierde todo y mezclaría un corte (o una IP inalcanzable) con mala calidad.
+        if state != STATE_ONLINE:
+            return
         if latency is not None:
             self.latencies.append(latency)
         if loss is not None:

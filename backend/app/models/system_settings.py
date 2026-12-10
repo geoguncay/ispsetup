@@ -73,6 +73,10 @@ class SystemSettings(Base):
     # Cada cuántos minutos se sondean los equipos (Beat dispara cada minuto; la tarea decide).
     snmp_interval_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=5, server_default="5")
 
+    # ── Salud de clientes: pesos y umbrales del puntaje y de las alertas ──
+    # None: valores por defecto (app/schemas/client_health.py::ClientHealthConfig).
+    client_health_config: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
     # Facturación 
     billing_generation_time: Mapped[str] = mapped_column(String(5), nullable=False, default="08:00")
     billing_default_payment_day: Mapped[int] = mapped_column(Integer, nullable=False, default=5)

@@ -16,6 +16,8 @@ import { BulkManagementDialog } from '@/pages/clients/BulkManagementDialog'
 import { useDateFormat, useTimeFormat } from '@/hooks/useDateFormat'
 import { formatDate, formatDateTime } from '@/lib/utils'
 import { ConnectionDot } from '@/pages/clients/ConnectionDot'
+import { HealthBadge } from '@/pages/clients/HealthBadge'
+import type { ClientHealthSummary } from '@/pages/clients/healthLevel'
 import type { ClientConnectionStatus } from '@/pages/clients/connectionStatus'
 
 interface Client {
@@ -42,6 +44,7 @@ interface Client {
   site_id?: string | null
   site_name?: string | null
   connection_status?: ClientConnectionStatus | null
+  health?: ClientHealthSummary | null
 }
 
 interface RouterOption {
@@ -84,6 +87,7 @@ export function ClientsPage() {
   const [active, setActive] = useState('')
   const [accessMethod, setAccessMethod] = useState('')
   const [medium, setMedium] = useState('')
+  const [healthLevel, setHealthLevel] = useState('')
   const [page, setPage] = useState(1)
   const limit = 10
 
@@ -123,7 +127,7 @@ export function ClientsPage() {
 
   // Consultar Clientes
   const { data: clientsData = { items: [], total: 0 }, isLoading} = useQuery({
-    queryKey: ['clients', page, search, routerId, planId, siteId, active, accessMethod, medium, sortField, sortDir],
+    queryKey: ['clients', page, search, routerId, planId, siteId, active, accessMethod, medium, healthLevel, sortField, sortDir],
     queryFn: async () => {
       const params: any = {
         skip: (page - 1) * limit,
@@ -138,6 +142,7 @@ export function ClientsPage() {
       if (active) params.active = active === 'true'
       if (accessMethod) params.access_method = accessMethod
       if (medium) params.medium = medium
+      if (healthLevel) params.health_level = healthLevel
 
       const { data } = await api.get('/clients', { params })
       return data
@@ -204,7 +209,7 @@ export function ClientsPage() {
         </div>
         
         <div className="grid sm:grid-cols-1 gap-3">
-          <div className="hidden sm:grid grid-cols-6 gap-3">
+          <div className="hidden sm:grid grid-cols-4 lg:grid-cols-7 gap-3">
           {/* Router */}
           <select
             value={routerId}
@@ -274,6 +279,21 @@ export function ClientsPage() {
             <option value="">Cualquier método</option>
             <option value="static">IP Estática</option>
             <option value="pppoe">PPPoE</option>
+          </select>
+
+          {/* Salud (último puntaje diario) */}
+          <select
+            value={healthLevel}
+            onChange={(e) => { setHealthLevel(e.target.value); setPage(1) }}
+            className="input-field cursor-pointer"
+            aria-label="Salud"
+          >
+            <option value="">Cualquier salud</option>
+            <option value="at_risk">En riesgo o atención</option>
+            <option value="poor">En riesgo</option>
+            <option value="fair">Atención</option>
+            <option value="good">Saludable</option>
+            <option value="unknown">Sin datos de red</option>
           </select>
           </div>
 
@@ -422,6 +442,17 @@ export function ClientsPage() {
                         </div>
                       </th>
 
+                      <th onClick={() => handleSort('health')} className="hidden md:table-cell cursor-pointer select-none hover:bg-secondary/20 transition-colors">
+                        <div className="flex items-center gap-1">
+                          <span>Salud</span>
+                          {sortField === 'health' ? (
+                            sortDir === 'asc' ? <ChevronUp className="w-3.5 h-3.5 text-brand-400" /> : <ChevronDown className="w-3.5 h-3.5 text-brand-400" />
+                          ) : (
+                            <ArrowUpDown className="w-3 h-3 opacity-30" />
+                          )}
+                        </div>
+                      </th>
+
                       <th onClick={() => handleSort('medium')} className="hidden lg:table-cell cursor-pointer select-none hover:bg-secondary/20 transition-colors">
                         <div className="flex items-center gap-1">
                           <span>Medio</span>
@@ -541,6 +572,9 @@ export function ClientsPage() {
                               )
                             }
                           })()}
+                        </td>
+                        <td className="hidden md:table-cell">
+                          <HealthBadge health={client.health} />
                         </td>
                         <td className="hidden lg:table-cell">
                           {client.medium === 'radio' ? (

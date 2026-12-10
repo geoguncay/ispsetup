@@ -96,6 +96,10 @@ Servicio nuevo `services/client_stats.py` con una función por bloque (testeable
 Seguir la skill `dataviz` para colores y formas; mismas tarjetas `Stat` que `TrafficInsights.tsx`.
 Mover el KPI "Conexión" a mostrar uptime 30 d además del estado actual.
 
+**Implementado (2026-12-10):** `frontend/src/pages/clients/profile/stats/` (StatsTab y una sección por bloque;
+fechas en la zona horaria de Ajustes con `useBucketFormat`). Pendiente: el KPI "Conexión" de
+`ClientKpiStrip.tsx` (archivo con cambios de facturación en curso).
+
 ### Fase 4 — Puntaje de salud y alertas
 
 - Puntaje ponderado (configurable en Ajustes): disponibilidad 30 %, calidad 20 %, radio 20 %,
@@ -105,6 +109,23 @@ Mover el KPI "Conexión" a mostrar uptime 30 d además del estado actual.
 - Alertas (sin enviar mensajes todavía; solo panel / badge): señal degradándose > 5 dB en 7 días,
   uptime < 95 %, latencia p95 > umbral, MAC distinta persistente, saturación constante del plan.
 - Columna opcional "Salud" y filtro en `ClientsPage.tsx`.
+
+**Implementado (2026-12-10):**
+- Configuración en `system_settings.client_health_config` (JSON; `schemas/client_health.py`, valores por
+  defecto si falta): pesos, escalas 0–100 de disponibilidad/latencia/señal, señal débil, umbral de
+  saturación y umbrales de alertas. `GET/PUT /settings/system/client-health` (solo admin, auditado);
+  tarjeta "Salud de clientes" en Ajustes → Integraciones.
+- `client_health_daily` (migración `0025_client_health`): puntaje de 30 días, nivel, desglose y alertas
+  por cliente y día local. Tarea `record_client_health` cada hora (minuto 20; recalcula el día), retención
+  `HEALTH_RETENTION_DAYS` = 400.
+- Alertas (`services/client_health.py::compute_alerts`): corte en curso, disponibilidad 30 d, latencia p95,
+  pérdida, caída de señal 24 h vs. semana anterior, señal débil, MAC distinta, horas saturadas en 7 d.
+  Clientes suspendidos: sin alertas de red. `/clients/{id}/stats` añade `alerts` y `health_history`.
+- Nivel `unknown` cuando no hay ningún dato de red (presencia, ping ni SNMP).
+- La calidad (latencia/pérdida/jitter) se mide solo con el cliente en línea: el ping a un cliente caído o
+  nunca visto daba 100 % de pérdida y mezclaba cortes con mala calidad.
+- Lista de clientes: columna "Salud" (icono + puntaje + alertas) ordenable y filtro `health_level`
+  (`at_risk` = atención + en riesgo, `good`, `fair`, `poor`, `unknown`, `none`).
 
 ### Fase 5 — Exportación y comparación
 

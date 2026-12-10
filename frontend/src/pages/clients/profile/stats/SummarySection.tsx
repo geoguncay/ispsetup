@@ -1,7 +1,9 @@
-import { CheckCircle2, AlertTriangle, XCircle } from 'lucide-react'
+import { Line, LineChart, ResponsiveContainer, Tooltip, YAxis } from 'recharts'
 import { signalTone } from '../../snmpFormat'
 import type { ClientStats, HealthKey } from './types'
-import { delta, fmtMs, fmtPct, STATUS } from './chartTheme'
+import { HEALTH_LEVELS } from '../../healthLevel'
+import { delta, fmtMs, fmtPct, SERIES, STATUS, TOOLTIP_STYLE } from './chartTheme'
+import { useBucketFormat } from './useBucketFormat'
 import { StatTile, type Tone } from './chartKit'
 
 const COMPONENT_LABELS: Record<HealthKey, string> = {
@@ -11,12 +13,6 @@ const COMPONENT_LABELS: Record<HealthKey, string> = {
   billing: 'Pagos',
   support: 'Soporte',
 }
-
-const LEVEL = {
-  good: { label: 'Saludable', color: STATUS.good, Icon: CheckCircle2 },
-  fair: { label: 'Atención', color: STATUS.warning, Icon: AlertTriangle },
-  poor: { label: 'En riesgo', color: STATUS.critical, Icon: XCircle },
-} as const
 
 function scoreColor(score: number) {
   return score >= 80 ? STATUS.good : score >= 60 ? STATUS.warning : STATUS.critical
@@ -35,7 +31,8 @@ function latencyTone(ms: number | null): Tone {
 /** Puntaje de salud con su desglose y los cuatro indicadores principales del periodo. */
 export function SummarySection({ stats }: { stats: ClientStats }) {
   const { health, availability, quality, radio, billing } = stats
-  const level = LEVEL[health.level]
+  const level = HEALTH_LEVELS[health.level]
+  const known = health.level !== 'unknown'
   const signals = radio.devices.map((d) => d.signal_avg_dbm).filter((v): v is number => v != null)
   const worstSignal = signals.length ? Math.min(...signals) : null
   const sTone = signalTone(worstSignal)
@@ -48,9 +45,9 @@ export function SummarySection({ stats }: { stats: ClientStats }) {
           <div
             className="flex h-20 w-20 shrink-0 flex-col items-center justify-center rounded-full border-4"
             style={{ borderColor: level.color }}
-            aria-label={`Puntaje de salud ${health.score} de 100`}
+            aria-label={known ? `Puntaje de salud ${health.score} de 100` : 'Sin datos de red para el puntaje'}
           >
-            <span className="font-mono text-2xl font-bold text-foreground">{Math.round(health.score)}</span>
+            <span className="font-mono text-2xl font-bold text-foreground">{known ? Math.round(health.score) : '—'}</span>
             <span className="text-[9px] uppercase tracking-wider text-muted-foreground">de 100</span>
           </div>
           <div>
@@ -58,8 +55,14 @@ export function SummarySection({ stats }: { stats: ClientStats }) {
             <p className="mt-1 flex items-center gap-1.5 text-lg font-bold text-foreground">
               <level.Icon className="h-5 w-5" style={{ color: level.color }} /> {level.label}
             </p>
+            {!known && (
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                Sin presencia, pings ni SNMP en el periodo: el puntaje solo refleja pagos y soporte.
+              </p>
+            )}
           </div>
         </div>
+        <HealthTrend stats={stats} />
         <ul className="mt-4 space-y-2.5">
           {components.map((k) => {
             const c = health.components[k]!
@@ -122,6 +125,33 @@ export function SummarySection({ stats }: { stats: ClientStats }) {
               ? `${billing.invoices_measured} factura${billing.invoices_measured === 1 ? '' : 's'} con vencimiento en el periodo`
               : 'Sin facturas que medir en el periodo'}
         />
+      </div>
+    </div>
+  )
+}
+
+/** Tendencia del puntaje diario guardado (una línea, eje 0–100). */
+function HealthTrend({ stats }: { stats: ClientStats }) {
+  const fmt = useBucketFormat(stats.timezone, false)
+  const points = stats.health_history
+    .filter((d) => d.level !== 'unknown')
+    .map((d) => ({ day: d.day, score: d.score }))
+  if (points.length < 2) return null
+  return (
+    <div className="mt-4">
+      <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Puntaje por día</p>
+      <div className="h-14">
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart data={points} margin={{ top: 4, right: 4, bottom: 0, left: 4 }}>
+            <YAxis domain={[0, 100]} hide />
+            <Tooltip
+              {...TOOLTIP_STYLE}
+              labelFormatter={(d) => fmt.label(`${d}T12:00:00Z`)}
+              formatter={(v) => [Math.round(Number(v)), 'Puntaje']}
+            />
+            <Line dataKey="score" stroke={SERIES.primary} strokeWidth={2} dot={false} isAnimationActive={false} />
+          </LineChart>
+        </ResponsiveContainer>
       </div>
     </div>
   )

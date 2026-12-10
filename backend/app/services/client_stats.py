@@ -22,6 +22,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.client import Client
+from app.models.system_settings import SystemSettings
 from app.models.client_status_history import ClientOutage, ClientStatusRollup, ClientStatusSample
 from app.models.equipment_snmp import EquipmentSnmpSample, EquipmentSnmpStatus
 from app.models.invoice import Invoice
@@ -31,6 +32,7 @@ from app.models.suspension_log import SuspensionLog
 from app.models.ticket import ClientTicket
 from app.models.traffic_rollup import RES_1D, RES_1H, TrafficClientRollup
 from app.models.traffic_sample import TrafficSample
+from app.schemas.client_health import ClientHealthConfig, parse_config
 from app.services.client_history import WATERMARK_KEYS, StatusAcc, percentile
 from app.services.plan_assignment import current_plan_of
 from app.services.router.stats import _local_timezone
@@ -47,13 +49,9 @@ MAX_CUSTOM_DAYS = 366
 # Hasta este tamaño de periodo la serie va por hora; más largo, por día.
 HOURLY_SERIES_MAX = timedelta(days=8)
 
-# Umbrales (fase 4: pasarán a Ajustes).
-WEAK_SIGNAL_DBM = -75.0
-SATURATION_RATIO = 0.9
 MAX_OUTAGES_LISTED = 50
-
-# Pesos del puntaje de salud; los componentes sin datos se excluyen y el resto se renormaliza.
-HEALTH_WEIGHTS = {"availability": 30, "quality": 20, "radio": 20, "billing": 20, "support": 10}
+# Pesos, escalas y umbrales: Ajustes → Integraciones (app/schemas/client_health.py).
+HEALTH_KEYS = ("availability", "quality", "radio", "billing", "support")
 
 
 @dataclass(frozen=True)
@@ -258,7 +256,12 @@ def presence_stats(db: Session, client_id: uuid.UUID, period: Period, now: datet
 
 # ── radio (SNMP) ──────────────────────────────────────────────────────────────
 
-def radio_stats(db: Session, client_id: uuid.UUID, period: Period) -> dict:
+def load_health_config(db: Session) -> ClientHealthConfig:
+    raw = db.query(SystemSettings.client_health_config).first()
+    return parse_config(raw[0] if raw else None)
+
+
+def radio_stats(db: Session, client_id: uuid.UUID, period: Period, weak_dbm: float = -75.0) -> dict:
     """Por equipo: medias del periodo, % del tiempo con señal débil y serie de señal/ruido/CCQ."""
     snmp = EquipmentSnmpSample
     rows = db.execute(select(snmp.ip, snmp.timestamp, snmp.signal_dbm, snmp.noise_dbm, snmp.ccq,
@@ -292,7 +295,7 @@ def radio_stats(db: Session, client_id: uuid.UUID, period: Period) -> dict:
             "ccq_avg_pct": _mean(r.ccq for r in samples),
             "tx_rate_avg_mbps": _mean(r.tx_rate_mbps for r in samples),
             "rx_rate_avg_mbps": _mean(r.rx_rate_mbps for r in samples),
-            "weak_signal_pct": _pct(sum(1 for v in signal if v < WEAK_SIGNAL_DBM), len(signal)),
+            "weak_signal_pct": _pct(sum(1 for v in signal if v < weak_dbm), len(signal)),
             "series": [{
                 "bucket": b,
                 "signal_avg_dbm": _mean(x.signal_dbm for x in rs),
@@ -300,7 +303,7 @@ def radio_stats(db: Session, client_id: uuid.UUID, period: Period) -> dict:
                 "ccq_avg_pct": _mean(x.ccq for x in rs),
             } for b, rs in sorted(series.items())],
         })
-    return {"weak_signal_threshold_dbm": WEAK_SIGNAL_DBM, "devices": devices}
+    return {"weak_signal_threshold_dbm": weak_dbm, "devices": devices}
 
 
 # ── uso (tráfico) ─────────────────────────────────────────────────────────────
@@ -328,7 +331,8 @@ def _traffic_series(db: Session, client_id: uuid.UUID, period: Period, resolutio
     return sorted(out)
 
 
-def usage_stats(db: Session, client_id: uuid.UUID, period: Period, plan: Plan | None, tz: ZoneInfo) -> dict:
+def usage_stats(db: Session, client_id: uuid.UUID, period: Period, plan: Plan | None, tz: ZoneInfo,
+                saturation_pct: int = 90) -> dict:
     """Consumo (rx = descarga), mapa de calor día × hora local y saturación del plan."""
     series = _traffic_series(db, client_id, period, period.resolution)
     hourly = series if period.resolution == RES_1H else _traffic_series(db, client_id, period, RES_1H)
@@ -359,9 +363,9 @@ def usage_stats(db: Session, client_id: uuid.UUID, period: Period, plan: Plan | 
         "peak_download_bps": max((int(m) for m, _, _ in rates), default=None),
         "p95_hourly_download_bps": percentile(hour_avgs, 95),
         "plan_download_bps": plan_bps,
-        "saturated_hours": sum(1 for m, _, _ in rates if plan_bps and m >= SATURATION_RATIO * plan_bps)
+        "saturated_hours": sum(1 for m, _, _ in rates if plan_bps and m >= saturation_pct / 100 * plan_bps)
         if plan_bps else None,
-        "saturation_threshold_pct": int(SATURATION_RATIO * 100),
+        "saturation_threshold_pct": saturation_pct,
         "hours_with_rates": len(rates),
     }
 
@@ -464,19 +468,23 @@ def _scale(value: float, bad: float, good: float) -> float:
     return round(max(0.0, min(1.0, t)) * 100, 1)
 
 
-def health_score(availability: dict, quality: dict, radio: dict, billing: dict, support: dict) -> dict:
+def health_score(availability: dict, quality: dict, radio: dict, billing: dict, support: dict,
+                 cfg: ClientHealthConfig | None = None) -> dict:
+    cfg = cfg or ClientHealthConfig()
     comps: dict[str, dict] = {}
     if availability["availability_pct"] is not None:
         a = availability["availability_pct"]
-        comps["availability"] = {"score": _scale(a, 90, 99.5), "reason": f"Disponibilidad {_num(a, 2)} %"}
+        comps["availability"] = {"score": _scale(a, cfg.availability_bad_pct, cfg.availability_good_pct),
+                                 "reason": f"Disponibilidad {_num(a, 2)} %"}
     if quality["latency_p95_ms"] is not None:
         lat, loss = quality["latency_p95_ms"], quality["packet_loss_avg_pct"] or 0
-        score = min(_scale(lat, 150, 20), _scale(loss, 10, 0))
+        score = min(_scale(lat, cfg.latency_bad_ms, cfg.latency_good_ms), _scale(loss, 10, 0))
         comps["quality"] = {"score": score, "reason": f"Latencia p95 {lat:.0f} ms, pérdida {_num(loss, 1)} %"}
     signals = [d["signal_avg_dbm"] for d in radio["devices"] if d["signal_avg_dbm"] is not None]
     if signals:
         worst = min(signals)
-        comps["radio"] = {"score": _scale(worst, -80, -60), "reason": f"Señal media {worst:.0f} dBm"}
+        comps["radio"] = {"score": _scale(worst, cfg.signal_bad_dbm, cfg.signal_good_dbm),
+                          "reason": f"Señal media {worst:.0f} dBm"}
     if billing["on_time_pct"] is not None or billing["overdue_debt"]:
         score = billing["on_time_pct"] if billing["on_time_pct"] is not None else 100.0
         if billing["overdue_debt"]:
@@ -489,27 +497,39 @@ def health_score(availability: dict, quality: dict, radio: dict, billing: dict, 
     comps["support"] = {"score": float(max(100 - 20 * support["tickets"], 0)),
                         "reason": f"{support['tickets']} ticket{'' if support['tickets'] == 1 else 's'} en el periodo"}
 
-    total_w = sum(HEALTH_WEIGHTS[k] for k in comps)
-    score = round(sum(c["score"] * HEALTH_WEIGHTS[k] for k, c in comps.items()) / total_w, 1)
+    weights = cfg.weights.model_dump()
     for k, c in comps.items():
-        c["weight"] = HEALTH_WEIGHTS[k]
+        c["weight"] = weights[k]
+    total_w = sum(c["weight"] for c in comps.values())
+    if total_w:
+        score = round(sum(c["score"] * c["weight"] for c in comps.values()) / total_w, 1)
+    else:  # solo hay componentes con peso 0: se promedian por igual
+        score = round(sum(c["score"] for c in comps.values()) / len(comps), 1)
+    # Sin ningún dato de red (presencia, ping o SNMP) el puntaje no dice nada del servicio.
+    has_network = any(k in comps for k in ("availability", "quality", "radio"))
     return {
         "score": score,
-        "level": "good" if score >= 80 else "fair" if score >= 60 else "poor",
+        "level": health_level(score) if has_network else "unknown",
         "components": comps,
-        "missing": [k for k in HEALTH_WEIGHTS if k not in comps],
+        "missing": [k for k in HEALTH_KEYS if k not in comps],
     }
+
+
+def health_level(score: float) -> str:
+    return "good" if score >= 80 else "fair" if score >= 60 else "poor"
 
 
 # ── todo junto ────────────────────────────────────────────────────────────────
 
-def client_stats(db: Session, client: Client, period: Period, now: datetime | None = None) -> dict:
+def client_stats(db: Session, client: Client, period: Period, now: datetime | None = None,
+                 cfg: ClientHealthConfig | None = None, tz: ZoneInfo | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
-    tz = _local_timezone(db)
+    cfg = cfg or load_health_config(db)
+    tz = tz or _local_timezone(db)
     plan = current_plan_of(db, client)
     availability, quality = presence_stats(db, client.id, period, now)
-    radio = radio_stats(db, client.id, period)
-    usage = usage_stats(db, client.id, period, plan, tz)
+    radio = radio_stats(db, client.id, period, cfg.weak_signal_dbm)
+    usage = usage_stats(db, client.id, period, plan, tz, cfg.saturation_pct)
     billing = billing_stats(db, client, period, now)
     support = support_stats(db, client.id, period, now)
     return {
@@ -524,5 +544,5 @@ def client_stats(db: Session, client: Client, period: Period, now: datetime | No
         "usage": usage,
         "billing": billing,
         "support": support,
-        "health": health_score(availability, quality, radio, billing, support),
+        "health": health_score(availability, quality, radio, billing, support, cfg),
     }

@@ -200,6 +200,10 @@ def test_health_score_renormalizes_missing_components():
     h = cs.health_score(availability, quality, radio, billing, support)
     assert h["score"] == 100.0 and h["level"] == "good" and set(h["missing"]) == {"radio", "billing"}
 
+    # Solo soporte (sin datos de red): el nivel es "unknown" aunque el puntaje sea 100.
+    h = cs.health_score({"availability_pct": None}, {"latency_p95_ms": None}, radio, billing, support)
+    assert h["score"] == 100.0 and h["level"] == "unknown"
+
     h = cs.health_score({"availability_pct": 90.0}, {"latency_p95_ms": None}, radio,
                         {"on_time_pct": 50.0, "overdue_debt": 10.0}, {"tickets": 1})
     # disponibilidad 0 (×30), pagos 20 (×20), soporte 80 (×10) → 1200 / 60

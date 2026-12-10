@@ -3,7 +3,7 @@ Schemas Pydantic v2 para Clientes y asignación de Planes.
 """
 import ipaddress
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from pydantic import BaseModel, Field, field_validator
 
 from app.core.validators import validate_ecuadorian_cedula
@@ -261,6 +261,16 @@ class ClientConnectionStatus(BaseModel):
     checked_at: datetime
 
 
+class ClientHealthSummary(BaseModel):
+    """Último puntaje de salud guardado (tarea client_health, cada hora)."""
+    model_config = {"from_attributes": True}
+
+    day: date
+    score: float
+    level: str
+    alert_count: int
+
+
 # Schema de respuesta de Cliente
 class ClientResponse(ClientBase):
     model_config = {"from_attributes": True}
@@ -286,6 +296,7 @@ class ClientResponse(ClientBase):
     pending_plan_requested_at: datetime | None = None
     pending_plan: PlanResponse | None = None
     connection_status: ClientConnectionStatus | None = None
+    health: ClientHealthSummary | None = None
 
 
 # Schema de respuesta de listado de clientes con paginación

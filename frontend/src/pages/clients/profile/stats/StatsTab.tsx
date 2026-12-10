@@ -5,6 +5,7 @@ import api from '@/services/api'
 import { TrafficTab } from '../tabs/TrafficTab'
 import type { ClientStats, StatsRange } from './types'
 import { SummarySection } from './SummarySection'
+import { AlertsSection } from './AlertsSection'
 import { AvailabilitySection } from './AvailabilitySection'
 import { QualitySection } from './QualitySection'
 import { RadioSection } from './RadioSection'
@@ -72,6 +73,7 @@ export function StatsTab({ clientId, routerId, planDownMbps, planUpMbps }: Stats
         </div>
       ) : (
         <div className={`space-y-4 transition-opacity ${isFetching ? 'opacity-70' : ''}`}>
+          <AlertsSection alerts={data.alerts} />
           <SummarySection stats={data} />
           <AvailabilitySection stats={data} />
           <QualitySection stats={data} />

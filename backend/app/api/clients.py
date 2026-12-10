@@ -208,6 +208,7 @@ def list_clients(
     access_method: str | None = None,
     medium: str | None = None,
     search: str | None = None,
+    health_level: str | None = None,
     sort_by: str | None = None,
     sort_dir: str = "desc",
     skip: int = 0,
@@ -224,8 +225,26 @@ def list_clients(
         access_method=access_method, medium=medium, search=search,
     )
 
+    # Salud: último puntaje guardado. health_level = good | fair | poor | unknown (sin datos de red)
+    # | at_risk (fair + poor) | none (sin puntaje todavía).
+    from app.services.client_health import latest_health, latest_health_subquery
+    health_sq = None
+    if health_level or sort_by == "health":
+        health_sq = latest_health_subquery()
+        query = query.outerjoin(health_sq, health_sq.c.client_id == Client.id)
+    if health_level == "at_risk":
+        query = query.filter(health_sq.c.level.in_(["fair", "poor"]))
+    elif health_level == "none":
+        query = query.filter(health_sq.c.level.is_(None))
+    elif health_level in ("good", "fair", "poor", "unknown"):
+        query = query.filter(health_sq.c.level == health_level)
+    elif health_level:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Nivel de salud no válido")
+
     # Ordenamiento dinámico
     sort_column = Client.created_at
+    if sort_by == "health":
+        sort_column = health_sq.c.score
     if sort_by == "last_name":
         sort_column = Client.last_name
     elif sort_by == "first_name":
@@ -272,15 +291,18 @@ def list_clients(
         ).outerjoin(plan_alias, client_plan_alias.plan_id == plan_alias.id)
         sort_column = plan_alias.name
 
-    if sort_dir == "asc":
-        query = query.order_by(sort_column.asc())
-    else:
-        query = query.order_by(sort_column.desc())
+    order = sort_column.asc() if sort_dir == "asc" else sort_column.desc()
+    # Sin puntaje (cliente nuevo o sin calcular) siempre al final.
+    query = query.order_by(order.nulls_last() if sort_by == "health" else order)
 
     total = query.count()
     items = query.options(selectinload(Client.connection_status)).offset(skip).limit(limit).all()
 
+    healths = latest_health(db, [c.id for c in items])
     enriched_items = [_enrich_client(item, db) for item in items]
+    for data in enriched_items:
+        h = healths.get(data["id"])
+        data["health"] = h
     return ClientListResponse(items=enriched_items, total=total)
 
 
@@ -1989,11 +2011,22 @@ def get_client_stats(
     if not client:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cliente no encontrado")
     now = datetime.now(timezone.utc)
+    from app.services import client_health
+
     try:
         period = client_stats.resolve_period(range, start, end, now)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
-    return client_stats.client_stats(db, client, period, now)
+    cfg = client_stats.load_health_config(db)
+    out = client_stats.client_stats(db, client, period, now, cfg)
+    # Alertas con ventanas fijas (no dependen del periodo elegido) e historial diario del puntaje.
+    if period.duration == timedelta(days=30) and period.end == now:
+        thirty = (out["availability"], out["quality"])
+    else:
+        thirty = (None, None)
+    out["alerts"] = client_health.compute_alerts(db, client, now, cfg, *thirty)
+    out["health_history"] = client_health.health_history(db, client.id, period.start, period.end)
+    return out
 
 
 @router.get("/{client_id}/traffic", response_model=TrafficResponse)

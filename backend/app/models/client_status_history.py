@@ -8,6 +8,7 @@ calcular disponibilidad, cortes y tendencias de latencia (docs/PLAN_ESTADISTICAS
     Retención corta (RAW_RETENTION_DAYS).
   - `client_status_rollups`: resumen por hora y por día calculado desde las muestras.
   - `client_outages`: cortes atribuibles al cliente (fuera de línea sin estar suspendido).
+  - `client_health_daily`: puntaje de salud y alertas por día (fase 4; tarea client_health).
 
 Estados de una muestra:
   online     en línea (PPP activo, ARP vivo, respondió al ping o visto hace menos del margen)
@@ -16,9 +17,11 @@ Estados de una muestra:
   unknown    sin dato: el router no respondió o nunca se ha visto al cliente
 """
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
+    JSON,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -39,6 +42,8 @@ STATE_UNKNOWN = "unknown"
 
 # Días de muestras crudas. Cubre de sobra el cálculo del resumen diario y deja una semana de detalle.
 RAW_RETENTION_DAYS = 8
+# Días de puntaje de salud diario.
+HEALTH_RETENTION_DAYS = 400
 # Días de resumen horario; el diario se conserva indefinidamente.
 HOURLY_RETENTION_DAYS = 90
 
@@ -116,4 +121,25 @@ class ClientOutage(Base):
     __table_args__ = (
         Index("ix_client_outages_client", "client_id", "started_at"),
         Index("ix_client_outages_open", "client_id", "ended_at"),
+    )
+
+
+class ClientHealthDaily(Base):
+    """Puntaje de salud de un cliente por día (local), con su desglose y las alertas de ese día."""
+    __tablename__ = "client_health_daily"
+
+    client_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(native_uuid=False), ForeignKey("clients.id", ondelete="CASCADE"), nullable=False
+    )
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    score: Mapped[float] = mapped_column(Float, nullable=False)
+    level: Mapped[str] = mapped_column(String(10), nullable=False)  # "good" | "fair" | "poor"
+    components: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    alerts: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    alert_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        PrimaryKeyConstraint("client_id", "day"),
+        Index("ix_client_health_daily_day", "day", "level"),
     )

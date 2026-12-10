@@ -40,3 +40,26 @@ def purge_client_status_history():
         db.rollback()
     finally:
         db.close()
+
+
+HEALTH_TASK = "app.workers.client_history.record_client_health"
+
+
+@celery_app.task(name=HEALTH_TASK)
+@single_instance(HEALTH_TASK)
+def record_client_health():
+    """Puntaje de salud y alertas de hoy para todos los clientes (cada hora: el día se recalcula)."""
+    from app.services import client_health
+
+    db = database.SessionLocal()
+    now = datetime.now(timezone.utc)
+    try:
+        written = client_health.record_daily(db, now)
+        logger.info("Salud de clientes: %s clientes evaluados", written)
+        if now.hour == 4:
+            client_health.purge_old(db, now)
+    except Exception as exc:
+        logger.error("Error en record_client_health: %s", exc, exc_info=True)
+        db.rollback()
+    finally:
+        db.close()
