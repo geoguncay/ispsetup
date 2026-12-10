@@ -128,18 +128,17 @@ export function StatsTab({ clientId, routerId, planDownMbps, planUpMbps }: Stats
         <div className={`space-y-4 transition-opacity ${isFetching ? 'opacity-70' : ''}`}>
           <AlertsSection alerts={data.alerts} />
           <SummarySection stats={data} />
-          <CompareSection compare={compare.data} />
           <AvailabilitySection stats={data} />
           <QualitySection stats={data} />
           <RadioSection stats={data} />
           <UsageSection stats={data} />
           <BillingSupportSection stats={data} />
+          <Section title="Tráfico detallado" subtitle="Tráfico en vivo e historial con su propio selector de periodo.">
+            <TrafficTab clientId={clientId} routerId={routerId} planDownMbps={planDownMbps} planUpMbps={planUpMbps} />
+          </Section>
+          <CompareSection compare={compare.data} />
         </div>
       )}
-
-      <Section title="Tráfico detallado" subtitle="Tráfico en vivo e historial con su propio selector de periodo.">
-        <TrafficTab clientId={clientId} routerId={routerId} planDownMbps={planDownMbps} planUpMbps={planUpMbps} />
-      </Section>
     </div>
   )
 }
