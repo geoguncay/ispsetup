@@ -145,7 +145,9 @@ def test_api_billing_audit(api, db):
     api.post("/api/payments", json={"invoice_id": str(invoice_id), "amount": 25, "method": "cash"})
 
     events = api.get(f"/api/clients/{client_id}/billing/audit", params={"invoice_id": str(invoice_id)}).json()
-    assert [e["action"] for e in events] == ["UPDATE_INVOICE", "CREATE_PAYMENT"]
-    assert events[0]["summary"] == "Factura editada" and events[0]["user_name"] == "Admin"
+    # SQLite guarda created_at al segundo: dos eventos del mismo segundo no tienen orden garantizado.
+    assert sorted(e["action"] for e in events) == ["CREATE_PAYMENT", "UPDATE_INVOICE"]
+    edit = next(e for e in events if e["action"] == "UPDATE_INVOICE")
+    assert edit["summary"] == "Factura editada" and edit["user_name"] == "Admin"
     assert api.get(f"/api/clients/{client_id}/billing/audit", params={"invoice_id": str(foreign_id)}).status_code == 404
     assert api.get(f"/api/clients/{client_id}/billing/audit").status_code == 400

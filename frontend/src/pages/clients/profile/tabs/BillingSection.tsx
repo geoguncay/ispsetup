@@ -11,7 +11,10 @@ import { LedgerTable } from '../billing/LedgerTable'
 import type { LedgerActions } from '../billing/LedgerTable'
 import { BillingConfirmDialog } from '../billing/BillingConfirmDialog'
 import type { BillingConfirmRequest } from '../billing/BillingConfirmDialog'
-import { downloadReceipt, useBillingActions, useBillingMonthly, useBillingSummary } from '../billing/useClientBilling'
+import {
+  downloadInvoicePdf, downloadReceipt, downloadStatement, useBillingActions, useBillingMonthly, useBillingSummary,
+  useSaveBillingDocument,
+} from '../billing/useClientBilling'
 import { money } from '../billing/types'
 import type { LedgerEntry } from '../billing/types'
 import type { AddToast } from '../types'
@@ -32,12 +35,27 @@ export function BillingSection({ clientId, client, addToast, onNewInvoice, onCli
   const summary = useBillingSummary(clientId)
   const monthly = useBillingMonthly(clientId)
   const actions = useBillingActions(clientId, onClientChanged)
+  const saveDocument = useSaveBillingDocument(clientId)
 
   const [collectInvoice, setCollectInvoice] = useState<any>(null)
   const [accountPayment, setAccountPayment] = useState(false)
   const [editingInvoice, setEditingInvoice] = useState<any>(null)
   const [confirm, setConfirm] = useState<BillingConfirmRequest | null>(null)
   const [receiptLoading, setReceiptLoading] = useState<Record<string, boolean>>({})
+  const [busy, setBusy] = useState<Record<string, boolean>>({})
+
+  /** Ejecuta una descarga o guardado marcando `key` como ocupado y avisando el resultado. */
+  const track = async (key: string, task: () => Promise<unknown>, success: string | null, failure: string) => {
+    setBusy((m) => ({ ...m, [key]: true }))
+    try {
+      await task()
+      if (success) addToast(success, 'success')
+    } catch (err) {
+      addToast(actions.errorDetail(err, failure), 'error')
+    } finally {
+      setBusy((m) => ({ ...m, [key]: false }))
+    }
+  }
 
   const invoiceFrom = (e: LedgerEntry) => ({
     id: e.invoice_id!,
@@ -90,6 +108,22 @@ export function BillingSection({ clientId, client, addToast, onNewInvoice, onCli
       }
     },
     receiptLoading,
+    onInvoicePdf: (e) => track(`invoice:${e.invoice_id}`, () => downloadInvoicePdf(e.invoice_id!), null,
+      'No se pudo generar la factura en PDF'),
+    onSaveInvoice: (e) => track(`save:${e.invoice_id}`,
+      () => saveDocument.mutateAsync({ kind: 'invoice', invoiceId: e.invoice_id! }),
+      `Factura ${e.detail.period} guardada en Documentos`, 'No se pudo guardar la factura'),
+    onStatement: (range, target) => {
+      if (!clientId) return
+      if (target === 'save') {
+        track('statement', () => saveDocument.mutateAsync({ kind: 'statement', range, format: 'pdf' }),
+          'Estado de cuenta guardado en Documentos', 'No se pudo guardar el estado de cuenta')
+      } else {
+        track('statement', () => downloadStatement(clientId, range, target), null,
+          'No se pudo generar el estado de cuenta')
+      }
+    },
+    busy,
   }
 
   const onPaymentRegistered = (payment: any) => {

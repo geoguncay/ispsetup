@@ -1,5 +1,6 @@
-import { Fragment, useState } from 'react'
-import { Ban, ChevronDown, ChevronRight, CreditCard, Download, FileDown, Pencil, RefreshCw, Search, Trash2 } from 'lucide-react'
+import { Fragment, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { Ban, ChevronDown, ChevronRight, CreditCard, Download, FileDown, FileSpreadsheet, FileText, FolderInput, Pencil, RefreshCw, Search, Trash2 } from 'lucide-react'
 import { useDateFormat } from '@/hooks/useDateFormat'
 import { formatDate } from '@/lib/utils'
 import { Section } from '../stats/chartKit'
@@ -15,6 +16,11 @@ export interface LedgerActions {
   onDeleteInvoice: (entry: LedgerEntry) => void
   onVoidPayment: (entry: LedgerEntry) => void
   onReceipt: (paymentId: string) => void
+  onInvoicePdf: (entry: LedgerEntry) => void
+  onSaveInvoice: (entry: LedgerEntry) => void
+  /** Estado de cuenta del rango de fechas del filtro. */
+  onStatement: (range: { dateFrom: string; dateTo: string }, target: 'pdf' | 'xlsx' | 'save') => void
+  busy: Record<string, boolean>
   receiptLoading: Record<string, boolean>
 }
 
@@ -82,9 +88,13 @@ export function LedgerTable({ clientId, clientName, actions }: { clientId: strin
       title="Estado de cuenta"
       subtitle="Facturas como cargos; pagos y ajustes a favor como abonos. Lo anulado se muestra tachado y no mueve el saldo."
       actions={
-        <button onClick={exportCsv} disabled={exporting || !data?.total} className="btn-secondary text-xs py-1.5 px-3 h-auto flex items-center gap-1.5 disabled:opacity-50">
-          {exporting ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <FileDown className="h-3.5 w-3.5" />} Exportar CSV
-        </button>
+        <ExportMenu
+          busy={exporting || Object.values(actions.busy).some(Boolean)}
+          hasRange={!!(filters.dateFrom || filters.dateTo)}
+          onPick={(target) => target === 'csv'
+            ? exportCsv()
+            : actions.onStatement({ dateFrom: filters.dateFrom, dateTo: filters.dateTo }, target)}
+        />
       }
     >
       {/* Filtros en una fila */}
@@ -185,7 +195,7 @@ export function LedgerTable({ clientId, clientName, actions }: { clientId: strin
                     </tr>
                     {open && (
                       <tr>
-                        <td colSpan={9} className="p-0"><LedgerRowDetail clientId={clientId} entry={e} /></td>
+                        <td colSpan={9} className="p-0"><LedgerRowDetail clientId={clientId} entry={e} actions={actions} /></td>
                       </tr>
                     )}
                   </Fragment>
@@ -224,6 +234,11 @@ function RowActions({ entry: e, actions: a }: { entry: LedgerEntry; actions: Led
     </button>
   )
   const buttons = []
+  const pdf = e.type === 'invoice' && e.invoice_id && (
+    <button key="pdf" title="Factura en PDF" disabled={a.busy[`invoice:${e.invoice_id}`]} onClick={() => a.onInvoicePdf(e)} className={neutral}>
+      {a.busy[`invoice:${e.invoice_id}`] ? <RefreshCw className="h-3 w-3 animate-spin" /> : <FileText className="h-3 w-3" />}
+    </button>
+  )
   if (e.type === 'invoice' && UNPAID.includes(e.status ?? '')) {
     buttons.push(
       <button key="collect" onClick={() => a.onCollect(e)} className="flex items-center gap-1 rounded bg-emerald-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-emerald-700">
@@ -243,5 +258,86 @@ function RowActions({ entry: e, actions: a }: { entry: LedgerEntry; actions: Led
       <button key="void" title="Anular pago" onClick={() => a.onVoidPayment(e)} className={neutral}><Ban className="h-3 w-3" /></button>,
     )
   }
+  if (pdf) buttons.unshift(pdf)
   return buttons.length ? <div className="flex justify-end gap-1.5">{buttons}</div> : <span className="text-muted-foreground">—</span>
+}
+
+type ExportTarget = 'pdf' | 'xlsx' | 'csv' | 'save'
+
+const EXPORT_OPTIONS: Array<{ id: ExportTarget; label: string; hint: string; icon: typeof FileText }> = [
+  { id: 'pdf', label: 'Estado de cuenta PDF', hint: 'Para enviar al cliente', icon: FileText },
+  { id: 'xlsx', label: 'Estado de cuenta Excel', hint: 'Con antigüedad de la deuda', icon: FileSpreadsheet },
+  { id: 'save', label: 'Guardar PDF en Documentos', hint: 'Queda en la pestaña Documentos', icon: FolderInput },
+  { id: 'csv', label: 'CSV de la vista', hint: 'Con todos los filtros aplicados', icon: FileDown },
+]
+
+/** Menú de exportación: el PDF/Excel usan solo el rango de fechas; el CSV respeta todos los filtros. */
+function ExportMenu({ busy, hasRange, onPick }: { busy: boolean; hasRange: boolean; onPick: (t: ExportTarget) => void }) {
+  // Posición fija en un portal: las tarjetas (glass-card) crean su propio contexto de apilamiento y taparían el menú.
+  const [anchor, setAnchor] = useState<{ top: number; left: number } | null>(null)
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const open = anchor !== null
+  const toggle = () => {
+    const r = buttonRef.current?.getBoundingClientRect()
+    // Alineado al borde derecho del botón (w-64 = 256px), sin salirse de la pantalla.
+    setAnchor(open || !r ? null : { top: r.bottom + 4, left: Math.max(8, Math.min(r.right - 256, window.innerWidth - 264)) })
+  }
+  useEffect(() => {
+    if (!open) return
+    const close = (ev: Event) => {
+      const target = ev.target as Node
+      if (!menuRef.current?.contains(target) && !buttonRef.current?.contains(target)) setAnchor(null)
+    }
+    const dismiss = () => setAnchor(null)
+    const esc = (ev: KeyboardEvent) => { if (ev.key === 'Escape') setAnchor(null) }
+    document.addEventListener('mousedown', close)
+    document.addEventListener('keydown', esc)
+    window.addEventListener('resize', dismiss)
+    document.addEventListener('scroll', dismiss, true)
+    return () => {
+      document.removeEventListener('mousedown', close)
+      document.removeEventListener('keydown', esc)
+      window.removeEventListener('resize', dismiss)
+      document.removeEventListener('scroll', dismiss, true)
+    }
+  }, [open])
+
+  return (
+    <>
+      <button
+        ref={buttonRef}
+        onClick={toggle}
+        disabled={busy}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className="btn-secondary text-xs py-1.5 px-3 h-auto flex items-center gap-1.5 disabled:opacity-50"
+      >
+        {busy ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />} Exportar
+        <ChevronDown className="h-3 w-3" />
+      </button>
+      {anchor && createPortal(
+        <div ref={menuRef} role="menu" style={{ top: anchor.top, left: anchor.left }} className="fixed z-50 w-64 rounded-lg border border-border bg-card p-1 shadow-xl">
+          <p className="px-2.5 pb-1 pt-1.5 text-[10px] text-muted-foreground">
+            {hasRange ? 'PDF y Excel usan el rango de fechas elegido.' : 'PDF y Excel: todo el historial (elija fechas para acotar).'}
+          </p>
+          {EXPORT_OPTIONS.map(({ id, label, hint, icon: Icon }) => (
+            <button
+              key={id}
+              role="menuitem"
+              onClick={() => { setAnchor(null); onPick(id) }}
+              className="flex w-full items-start gap-2 rounded-md px-2.5 py-2 text-left hover:bg-secondary"
+            >
+              <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+              <span>
+                <span className="block text-xs font-semibold text-foreground">{label}</span>
+                <span className="block text-[10px] text-muted-foreground">{hint}</span>
+              </span>
+            </button>
+          ))}
+        </div>,
+        document.body,
+      )}
+    </>
+  )
 }

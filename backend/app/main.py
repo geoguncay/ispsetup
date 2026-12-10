@@ -78,6 +78,8 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    # El frontend lee el nombre de los archivos descargados (PDF/Excel) de esta cabecera.
+    expose_headers=["Content-Disposition"],
 )
 
 # ── Routers ───────────────────────────────────────────────────────────────────

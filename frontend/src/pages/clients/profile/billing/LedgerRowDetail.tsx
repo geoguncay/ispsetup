@@ -1,10 +1,11 @@
-import { RefreshCw } from 'lucide-react'
+import { FileText, FolderInput, RefreshCw } from 'lucide-react'
 import { ACTION_LABELS } from '@/components/auditLogMeta'
 import { useDateFormat } from '@/hooks/useDateFormat'
 import { formatDate } from '@/lib/utils'
 import { useBillingAudit } from './useClientBilling'
 import { METHOD_LABELS, money } from './types'
 import type { LedgerEntry } from './types'
+import type { LedgerActions } from './LedgerTable'
 
 function Block({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -29,7 +30,7 @@ function Rows({ rows }: { rows: Array<[string, React.ReactNode]> }) {
 }
 
 /** Detalle expandido de una fila del libro: líneas, pagos aplicados, fechas e historial de auditoría. */
-export function LedgerRowDetail({ clientId, entry }: { clientId: string | undefined; entry: LedgerEntry }) {
+export function LedgerRowDetail({ clientId, entry, actions }: { clientId: string | undefined; entry: LedgerEntry; actions: LedgerActions }) {
   const dateFormat = useDateFormat()
   const d = entry.detail
   const audit = useBillingAudit(clientId, entry.type === 'invoice'
@@ -106,6 +107,16 @@ export function LedgerRowDetail({ clientId, entry }: { clientId: string | undefi
             </ol>
           ) : <p className="text-muted-foreground">Sin eventos registrados.</p>}
         </Block>
+      )}
+      {entry.type === 'invoice' && entry.invoice_id && (
+        <div className="flex flex-wrap gap-2 border-t border-border/40 pt-3 md:col-span-3">
+          <button onClick={() => actions.onInvoicePdf(entry)} disabled={actions.busy[`invoice:${entry.invoice_id}`]} className="btn-secondary h-auto gap-1.5 px-3 py-1.5 text-xs disabled:opacity-50">
+            <FileText className="h-3.5 w-3.5" /> Descargar factura PDF
+          </button>
+          <button onClick={() => actions.onSaveInvoice(entry)} disabled={actions.busy[`save:${entry.invoice_id}`]} className="btn-secondary h-auto gap-1.5 px-3 py-1.5 text-xs disabled:opacity-50">
+            {actions.busy[`save:${entry.invoice_id}`] ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <FolderInput className="h-3.5 w-3.5" />} Guardar en Documentos
+          </button>
+        </div>
       )}
     </div>
   )

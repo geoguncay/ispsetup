@@ -103,12 +103,56 @@ export function useBillingActions(id: string | undefined, onClientChanged: () =>
 /** Descarga el recibo PDF de un pago. */
 export async function downloadReceipt(paymentId: string) {
   const response = await api.get(`/payments/${paymentId}/receipt`, { responseType: 'blob' })
-  const url = window.URL.createObjectURL(new Blob([response.data], { type: 'application/pdf' }))
+  saveBlob(response.data, 'application/pdf', `recibo_${paymentId.substring(0, 8).toUpperCase()}.pdf`)
+}
+
+function saveBlob(data: BlobPart, type: string, filename: string) {
+  const url = window.URL.createObjectURL(new Blob([data], { type }))
   const link = document.createElement('a')
   link.href = url
-  link.setAttribute('download', `recibo_${paymentId.substring(0, 8).toUpperCase()}.pdf`)
+  link.setAttribute('download', filename)
   document.body.appendChild(link)
   link.click()
   link.remove()
   window.URL.revokeObjectURL(url)
+}
+
+/** Descarga un archivo generado por el backend con el nombre que este propone (Content-Disposition). */
+async function downloadFrom(path: string, params: Record<string, string | undefined>, fallback: string) {
+  const response = await api.get(path, { params, responseType: 'blob' })
+  const disposition = String(response.headers['content-disposition'] ?? '')
+  const filename = /filename="?([^";]+)"?/.exec(disposition)?.[1] ?? fallback
+  saveBlob(response.data, String(response.headers['content-type'] ?? 'application/octet-stream'), filename)
+}
+
+export interface StatementRange { dateFrom: string; dateTo: string }
+
+/** Estado de cuenta en PDF o Excel. Solo toma el rango de fechas: incluye todos los movimientos. */
+export function downloadStatement(clientId: string, range: StatementRange, format: 'pdf' | 'xlsx') {
+  return downloadFrom(`/clients/${clientId}/billing/statement`, {
+    format, date_from: range.dateFrom || undefined, date_to: range.dateTo || undefined,
+  }, `estado_cuenta.${format}`)
+}
+
+/** Factura en PDF con líneas, impuestos y pagos aplicados. */
+export function downloadInvoicePdf(invoiceId: string) {
+  return downloadFrom(`/invoices/${invoiceId}/pdf`, {}, 'factura.pdf')
+}
+
+export type SaveDocumentRequest =
+  | { kind: 'invoice'; invoiceId: string }
+  | { kind: 'statement'; range: StatementRange; format: 'pdf' | 'xlsx' }
+
+/** Genera la factura o el estado de cuenta y lo guarda en Documentos del cliente. */
+export function useSaveBillingDocument(id: string | undefined) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async (req: SaveDocumentRequest) => {
+      const body = req.kind === 'invoice'
+        ? { kind: 'invoice', invoice_id: req.invoiceId }
+        : { kind: 'statement', format: req.format, date_from: req.range.dateFrom || null, date_to: req.range.dateTo || null }
+      return (await api.post(`/clients/${id}/billing/documents`, body)).data as { filename: string }
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['client-documents', id] }),
+  })
 }

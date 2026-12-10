@@ -168,6 +168,17 @@ def get_invoice(
     return invoice
 
 
+@router.get("/{invoice_id}/pdf")
+def get_invoice_pdf(invoice_id: uuid.UUID, db: DBSession, _: AdminOrTechnician):
+    """Factura en PDF con sus líneas, impuestos y pagos aplicados."""
+    from app.api.client_billing import _download, render_invoice
+
+    invoice = db.get(Invoice, invoice_id)
+    if not invoice:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Factura no encontrada")
+    return _download(*render_invoice(db, invoice))
+
+
 @router.post("/{invoice_id}/void", response_model=InvoiceResponse)
 def void_invoice(
     invoice_id: uuid.UUID,

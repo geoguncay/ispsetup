@@ -3,15 +3,21 @@ Reporte de facturación del cliente para la pestaña Facturación del perfil:
 resumen de cuenta, libro de movimientos con saldo corrido, serie mensual y aplicar saldo a favor.
 """
 import uuid
+from io import BytesIO
 from dataclasses import asdict
 from datetime import date, datetime, time
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Response, status
+from pydantic import BaseModel
 
+from app.core import storage
+from app.core.config import settings
 from app.core.deps import AdminOrTechnician, DBSession
 from app.models.audit_log import AuditLog
 from app.models.client import Client
+from app.models.client_document import ClientDocument
+from app.models.company import Company
 from app.models.invoice import Invoice
 from app.models.payment import ClientPayment
 from app.schemas.billing_report import (
@@ -23,6 +29,14 @@ from app.schemas.billing_report import (
 )
 from app.services.audit_service import AuditAction, audit_detail, log_event
 from app.services.billing_ledger import apply_credit, credit_balance, money
+from app.schemas.client_document import ClientDocumentResponse
+from app.services.billing_documents import (
+    build_statement,
+    generate_invoice_pdf,
+    generate_statement_pdf,
+    generate_statement_xlsx,
+    invoice_number,
+)
 from app.services.billing_report import billing_monthly, billing_summary, build_ledger, filter_ledger
 
 router = APIRouter(prefix="/clients", tags=["client-billing"])
@@ -165,3 +179,104 @@ def get_billing_audit(
         }
         for log in logs
     ]
+
+
+# ── Documentos (Fase 4) ──────────────────────────────────────────────────────
+
+PDF = "application/pdf"
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def _client_invoice_or_404(db, client_id: uuid.UUID, invoice_id: uuid.UUID) -> Invoice:
+    invoice = db.get(Invoice, invoice_id)
+    if not invoice or invoice.client_id != client_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Factura no encontrada para este cliente")
+    return invoice
+
+
+def render_statement(db, client: Client, date_from: date | None, date_to: date | None,
+                     fmt: str) -> tuple[bytes, str, str]:
+    """(contenido, nombre de archivo, tipo) del estado de cuenta."""
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="La fecha inicial no puede ser posterior a la final.")
+    st = build_statement(db, client, date_from, date_to)
+    company = db.query(Company).first()
+    stamp = st.date_to.strftime("%Y%m%d")
+    base = f"estado_cuenta_{client.cedula}_{stamp}"
+    if fmt == "xlsx":
+        return generate_statement_xlsx(st, company).getvalue(), f"{base}.xlsx", XLSX
+    return generate_statement_pdf(st, company).getvalue(), f"{base}.pdf", PDF
+
+
+def render_invoice(db, invoice: Invoice) -> tuple[bytes, str, str]:
+    company = db.query(Company).first()
+    return generate_invoice_pdf(invoice, company).getvalue(), f"factura_{invoice_number(invoice)}.pdf", PDF
+
+
+def _download(content: bytes, filename: str, media_type: str) -> Response:
+    return Response(content=content, media_type=media_type,
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+@router.get("/{client_id}/billing/statement")
+def download_statement(
+    client_id: uuid.UUID, db: DBSession, _: AdminOrTechnician,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    format: Literal["pdf", "xlsx"] = "pdf",
+):
+    """Estado de cuenta del rango (sin `date_from`: desde el inicio) en PDF o Excel."""
+    return _download(*render_statement(db, _client_or_404(db, client_id), date_from, date_to, format))
+
+
+@router.get("/{client_id}/billing/invoices/{invoice_id}/pdf")
+def download_client_invoice(client_id: uuid.UUID, invoice_id: uuid.UUID, db: DBSession, _: AdminOrTechnician):
+    """Factura en PDF con sus líneas, impuestos y pagos aplicados."""
+    return _download(*render_invoice(db, _client_invoice_or_404(db, client_id, invoice_id)))
+
+
+class SaveBillingDocument(BaseModel):
+    kind: Literal["invoice", "statement"]
+    invoice_id: uuid.UUID | None = None
+    date_from: date | None = None
+    date_to: date | None = None
+    format: Literal["pdf", "xlsx"] = "pdf"
+
+
+@router.post("/{client_id}/billing/documents", response_model=ClientDocumentResponse,
+             status_code=status.HTTP_201_CREATED)
+def save_billing_document(
+    client_id: uuid.UUID, payload: SaveBillingDocument, db: DBSession, current_user: AdminOrTechnician,
+) -> ClientDocument:
+    """Genera la factura o el estado de cuenta y lo guarda en Documentos del cliente."""
+    client = _client_or_404(db, client_id)
+    if payload.kind == "invoice":
+        if not payload.invoice_id:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Indique la factura")
+        content, filename, media_type = render_invoice(db, _client_invoice_or_404(db, client_id, payload.invoice_id))
+    else:
+        content, filename, media_type = render_statement(db, client, payload.date_from, payload.date_to,
+                                                         payload.format)
+
+    stored_path, size = storage.save_private_document(
+        BytesIO(content), filename, owner_id=client_id,
+        allowed_ext=(".pdf", ".xlsx"), max_bytes=settings.DOCUMENT_MAX_BYTES,
+    )
+    doc = ClientDocument(client_id=client_id, filename=filename, stored_path=stored_path,
+                         content_type=media_type, size_bytes=size, uploaded_by=current_user.id)
+    try:
+        db.add(doc)
+        db.commit()
+    except Exception:
+        db.rollback()
+        storage.delete_private_document(stored_path)
+        raise
+    db.refresh(doc)
+    log_event(
+        db, AuditAction.UPLOAD_CLIENT_DOCUMENT,
+        entity_type="Client", entity_id=client_id, entity_name=client.full_name,
+        user_id=current_user.id, user_name=current_user.name,
+        detail=audit_detail("Documento de facturación generado", filename=filename, size_bytes=size),
+    )
+    return doc

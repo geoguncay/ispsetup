@@ -183,6 +183,19 @@ Carpeta `frontend/src/pages/clients/profile/billing/`:
 - Guardar el PDF generado en Documentos del cliente (`client_documents`) opcionalmente.
 - (Opcional, después) envío por correo/WhatsApp desde `services/notifications`.
 
+**Estado (2026-12-10): implementada** (sin el envío por correo/WhatsApp). `services/billing_documents.py`:
+
+- Factura PDF: datos de la empresa y del cliente, líneas guardadas con IVA, subtotal/IVA/total, pagado,
+  saldo y pagos aplicados; si está anulada lo indica con el motivo. No hay numeración fiscal: el número
+  es `MM-AAAA-<8 del id>` y el pie aclara que no sustituye al comprobante electrónico autorizado.
+- Estado de cuenta (PDF y Excel): mismo libro que la pestaña, saldo inicial y final del rango, totales,
+  anulados tachados y antigüedad de la deuda a la fecha. El Excel trae una hoja "Antigüedad".
+- Endpoints: `GET /invoices/{id}/pdf`, `GET /clients/{id}/billing/invoices/{invoice_id}/pdf`,
+  `GET /clients/{id}/billing/statement?date_from&date_to&format=pdf|xlsx` y
+  `POST /clients/{id}/billing/documents` (guarda en Documentos del cliente, con auditoría).
+- CORS expone `Content-Disposition` para que el navegador tome el nombre del archivo.
+- Pestaña: menú "Exportar" (PDF, Excel, guardar en Documentos, CSV) y botón de factura PDF por fila.
+
 ### Fase 5 — Acciones de cobranza
 
 - **Registrar abono / saldo a favor** manual y **nota de crédito** (descuento sobre una factura) en vez
