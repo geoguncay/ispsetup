@@ -625,6 +625,116 @@ def totals_by_hour_of_day(db: Session, a: datetime, b: datetime) -> dict[int, in
     return totals
 
 
+def detailed_totals_by_client(
+    db: Session,
+    a: datetime,
+    b: datetime,
+    client_ids: Collection[uuid.UUID] | None = None,
+) -> dict[uuid.UUID, tuple[int, int, int]] | None:
+    """
+    (rx_bytes, tx_bytes, peak_rate_bps) por cliente en [a, b], exactos.
+    None si todavía no hay rollup.
+    """
+    wm_1h, wm_5m, wm_1d = get_watermark(db, KEY_1H), get_watermark(db, KEY_5M), get_watermark(db, KEY_1D)
+    if wm_5m is None:
+        return None
+    if client_ids is not None and len(client_ids) == 0:
+        return {}
+    totals: dict[uuid.UUID, list[int]] = {}
+    parts = segments(a, b, wm_1h, wm_5m, wm_1d)
+    for index, (res, x, y) in enumerate(parts):
+        last_raw = res == 0 and index == len(parts) - 1
+        if res == 0:
+            upper = TS.timestamp <= y if last_raw else TS.timestamp < y
+            stmt = (
+                select(
+                    TS.client_id,
+                    func.sum(TS.rx_delta_bytes),
+                    func.sum(TS.tx_delta_bytes),
+                    func.max(TS.rx_rate),
+                    func.max(TS.tx_rate),
+                )
+                .where(TS.client_id.is_not(None), TS.timestamp >= x, upper)
+                .group_by(TS.client_id)
+            )
+            if client_ids is not None:
+                stmt = stmt.where(TS.client_id.in_(client_ids))
+        else:
+            stmt = (
+                select(
+                    CR.client_id,
+                    func.sum(CR.rx_bytes),
+                    func.sum(CR.tx_bytes),
+                    func.max(CR.rx_rate_max),
+                    func.max(CR.tx_rate_max),
+                )
+                .where(CR.resolution == res, CR.bucket >= x, CR.bucket < y)
+                .group_by(CR.client_id)
+            )
+            if client_ids is not None:
+                stmt = stmt.where(CR.client_id.in_(client_ids))
+        for client_id, rx, tx, rx_max, tx_max in db.execute(stmt).all():
+            key = client_id if isinstance(client_id, uuid.UUID) else uuid.UUID(str(client_id))
+            cur = totals.setdefault(key, [0, 0, 0])
+            cur[0] += int(rx or 0)
+            cur[1] += int(tx or 0)
+            cur[2] = max(cur[2], int(rx_max or 0), int(tx_max or 0))
+    return {cid: (v[0], v[1], v[2]) for cid, v in totals.items()}
+
+
+def detailed_bucket_totals(
+    db: Session,
+    a: datetime,
+    b: datetime,
+    router_id: uuid.UUID | None = None,
+    client_ids: Collection[uuid.UUID] | None = None,
+) -> list[tuple[datetime, int, int]] | None:
+    """
+    (inicio del bucket UTC, rx_bytes, tx_bytes) en [a, b], exactos, a la resolución
+    más fina disponible (5 min del crudo/rollup, 1 h para lo antiguo).
+    Si se pasa `client_ids`, agrega desde el rollup por cliente.
+    None si todavía no hay rollup.
+    """
+    wm_1h, wm_5m = get_watermark(db, KEY_1H), get_watermark(db, KEY_5M)
+    if wm_5m is None:
+        return None
+    if client_ids is not None and len(client_ids) == 0:
+        return []
+    out: list[tuple[datetime, int, int]] = []
+    parts = segments(a, b, wm_1h, wm_5m)
+    for index, (res, x, y) in enumerate(parts):
+        last_raw = res == 0 and index == len(parts) - 1
+        if res == 0:
+            bucket = bucket_expr(db, TS.timestamp, RES_5M)
+            upper = TS.timestamp <= y if last_raw else TS.timestamp < y
+            stmt = (
+                select(bucket, func.sum(TS.rx_delta_bytes), func.sum(TS.tx_delta_bytes))
+                .where(TS.client_id.is_not(None), TS.timestamp >= x, upper)
+                .group_by(bucket)
+            )
+            if router_id is not None:
+                stmt = stmt.where(TS.router_id == router_id)
+            if client_ids is not None:
+                stmt = stmt.where(TS.client_id.in_(client_ids))
+        elif client_ids is not None:
+            stmt = (
+                select(CR.bucket, func.sum(CR.rx_bytes), func.sum(CR.tx_bytes))
+                .where(CR.resolution == res, CR.bucket >= x, CR.bucket < y, CR.client_id.in_(client_ids))
+                .group_by(CR.bucket)
+            )
+        else:
+            stmt = (
+                select(RR.bucket, func.sum(RR.rx_bytes), func.sum(RR.tx_bytes))
+                .where(RR.resolution == res, RR.bucket >= x, RR.bucket < y)
+                .group_by(RR.bucket)
+            )
+            if router_id is not None:
+                stmt = stmt.where(RR.router_id == router_id)
+        for bucket_value, rx, tx in db.execute(stmt).all():
+            out.append((aware(_to_dt(bucket_value)), int(rx or 0), int(tx or 0)))
+    return out
+
+
 # ── cobertura histórica (cuando el crudo ya fue purgado) ──────────────────────
 
 # Un bucket de 5 min cuenta como cubierto si tuvo al menos la mitad de sus ticks esperados

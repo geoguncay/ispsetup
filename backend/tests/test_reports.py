@@ -393,3 +393,205 @@ def test_pdf_title_escapes_company_name():
                            total_invoices=0, total_amount=0)
     pdf = generate_overdue_pdf(report, SimpleNamespace(name="Redes & Fibra <Norte>")).getvalue()
     assert pdf.startswith(b"%PDF")
+
+
+# ── Nuevas pruebas de mejoras ─────────────────────────────────────────────────
+def test_revenue_report_uses_payment_allocations_invoiced_and_methods():
+    from app.models.billing_ledger import PaymentAllocation
+
+    db = TestingSessionLocal()
+    site = Site(name="Sitio Centro")
+    db.add(site)
+    db.flush()
+    router = Router(name="R1", ip="10.0.0.1", api_port=8728, api_username="a", password_enc="x", site_id=site.id)
+    db.add(router)
+    db.flush()
+    plan_a = Plan(name="Fibra 50", speed_down_mbps=50, speed_up_mbps=25, price=25.0)
+    plan_b = Plan(name="Fibra 100", speed_down_mbps=100, speed_up_mbps=50, price=40.0)
+    db.add_all([plan_a, plan_b])
+    db.flush()
+
+    c1 = _client(db, router, "Cliente Multi", "1710000100")
+    mar_1 = datetime(2026, 3, 1, 10, 0, tzinfo=timezone.utc)
+    inv_a = Invoice(client_id=c1.id, plan_id=plan_a.id, period="03/2026", amount=25.0, issue_date=mar_1, due_date=mar_1, status="paid")
+    inv_b = Invoice(client_id=c1.id, plan_id=plan_b.id, period="03/2026", amount=40.0, issue_date=mar_1, due_date=mar_1, status="paid")
+    db.add_all([inv_a, inv_b])
+    db.flush()
+
+    # Pago único de $70 que cubre ambas facturas ($25 + $40) y deja $5 de anticipo
+    pay = ClientPayment(
+        client_id=c1.id, invoice_id=inv_a.id, amount=70.0,
+        payment_date=datetime(2026, 3, 5, 12, 0, tzinfo=timezone.utc),
+        method="transfer", status="completed",
+    )
+    db.add(pay)
+    db.flush()
+    db.add(PaymentAllocation(payment_id=pay.id, invoice_id=inv_a.id, amount=25.0))
+    db.add(PaymentAllocation(payment_id=pay.id, invoice_id=inv_b.id, amount=40.0))
+    # Pago en período anterior para comparar crecimiento
+    db.add(ClientPayment(
+        client_id=c1.id, amount=35.0,
+        payment_date=datetime(2026, 2, 10, 12, 0, tzinfo=timezone.utc),
+        method="cash", status="completed",
+    ))
+    db.commit()
+
+    report = get_revenue_report(
+        db, "day", datetime(2026, 3, 1, tzinfo=timezone.utc), datetime(2026, 3, 31, 23, 59, tzinfo=timezone.utc)
+    )
+    assert report.total_amount == 70.0
+    assert report.total_invoiced == 65.0
+    assert report.collection_rate_pct == round(70.0 / 65.0 * 100, 1)
+    assert report.previous_period_amount == 35.0
+    assert report.growth_pct == 100.0
+    plan_totals = {p.plan_name: p.amount for p in report.by_plan}
+    assert plan_totals == {"Fibra 50": 25.0, "Fibra 100": 40.0, "Saldo a favor / anticipo": 5.0}
+    assert report.by_method[0].method == "transfer"
+    assert report.by_method[0].label == "Transferencia"
+    assert report.by_period[0].label == "2026-03-01"
+    db.close()
+
+
+def test_clients_report_breakdowns_reactivations_and_filters():
+    from app.models.client_status import ClientStatus
+
+    db = TestingSessionLocal()
+    site = Site(name="Norte")
+    db.add(site)
+    db.flush()
+    router = Router(name="R-Norte", ip="10.0.0.10", api_port=8728, api_username="a", password_enc="x", site_id=site.id)
+    db.add(router)
+    db.flush()
+    plan = Plan(name="Hogar 30", speed_down_mbps=30, speed_up_mbps=15, price=25.0)
+    db.add(plan)
+    db.flush()
+
+    c1 = _client(db, router, "Fibra Activo", "1710000201", active=True)
+    c1.medium = "fiber"
+    c1.access_method = "pppoe"
+    c2 = _client(db, router, "Radio Susp", "1710000202", active=False)
+    c2.medium = "radio"
+    db.flush()
+    c1.created_at = datetime(2026, 4, 2, tzinfo=timezone.utc)
+    c2.created_at = datetime(2026, 4, 3, tzinfo=timezone.utc)
+
+    db.add(ClientPlan(cliente_id=c1.id, plan_id=plan.id, estado="activo"))
+    db.add(ClientPlan(cliente_id=c2.id, plan_id=plan.id, estado="activo"))
+    db.add(ClientStatus(client_id=c1.id, router_id=router.id, online=True, checked_at=datetime.now(timezone.utc)))
+    db.add(SuspensionLog(
+        client_id=c2.id, reason="Corte manual",
+        suspended_at=datetime(2026, 4, 10, tzinfo=timezone.utc),
+        reactivated_at=datetime(2026, 4, 12, tzinfo=timezone.utc),
+    ))
+    db.commit()
+
+    report = get_clients_report(
+        db, datetime(2026, 4, 1, tzinfo=timezone.utc), datetime(2026, 4, 30, tzinfo=timezone.utc)
+    )
+    assert report.online_clients == 1
+    assert report.estimated_mrr == 25.0
+    assert report.reactivated_in_period == 1
+    assert report.by_plan[0].plan_name == "Hogar 30"
+    assert report.by_site[0].name == "Norte"
+    assert {m.key: m.count for m in report.by_medium} == {"fiber": 1, "radio": 1}
+
+    only_fiber = get_clients_report(
+        db, datetime(2026, 4, 1, tzinfo=timezone.utc), datetime(2026, 4, 30, tzinfo=timezone.utc), medium="fiber"
+    )
+    assert only_fiber.total_clients == 1
+    assert only_fiber.active_clients == 1
+    db.close()
+
+
+def test_consumption_report_local_timezone_offset_matches_rollups(monkeypatch):
+    from app.core.config import settings
+    from app.services import traffic_rollups
+
+    db = TestingSessionLocal()
+    router = Router(name="R1", ip="10.0.0.1", api_port=8728, api_username="a", password_enc="x")
+    db.add(router)
+    db.flush()
+    c1 = _client(db, router, "Heavy", "1710000301")
+    # 20:00 UTC equivale a 15:00 en UTC-5 (-300 min)
+    ts = datetime(2026, 3, 1, 20, 15, tzinfo=timezone.utc)
+    db.add(TrafficSample(router_id=router.id, client_id=c1.id, rx_delta_bytes=4000, tx_delta_bytes=1000, rx_rate=2_000_000, tx_rate=500_000, timestamp=ts))
+    db.commit()
+
+    d_from = datetime(2026, 3, 1, 0, 0, tzinfo=timezone.utc)
+    d_to = datetime(2026, 3, 2, 0, 0, tzinfo=timezone.utc)
+
+    raw_report = get_consumption_report(db, d_from, d_to, tz_offset_minutes=-300)
+    assert raw_report.peak_hour == 15
+    assert raw_report.total_rx_bytes == 4000
+    assert raw_report.total_tx_bytes == 1000
+    assert raw_report.top_consumers[0].peak_rate_bps == 2_000_000
+    assert raw_report.by_router[0].router_name == "R1"
+    assert raw_report.daily_trend[0].date == "2026-03-01"
+
+    traffic_rollups.run_rollup(db, datetime(2026, 3, 2, 2, 0, tzinfo=timezone.utc))
+    monkeypatch.setattr(settings, "TRAFFIC_ROLLUP_READS", True)
+    rollup_report = get_consumption_report(db, d_from, d_to, tz_offset_minutes=-300)
+    assert rollup_report.model_dump() == raw_report.model_dump()
+    db.close()
+
+
+def test_overdue_report_effective_status_aging_and_promises():
+    from datetime import date
+    from app.models.payment_promise import PaymentPromise
+
+    db = TestingSessionLocal()
+    router = Router(name="R1", ip="10.0.0.1", api_port=8728, api_username="a", password_enc="x")
+    db.add(router)
+    db.flush()
+    c1 = _client(db, router, "Cliente Promesa", "1710000401", active=True)
+    c2 = _client(db, router, "Cliente Antiguo", "1710000402", active=False)
+    now = datetime.now(timezone.utc)
+
+    # Factura pending ya vencida (worker nocturno aún no la marcó overdue) -> debe aparecer
+    db.add(Invoice(client_id=c1.id, period="11/2026", amount=25.0, due_date=now - timedelta(days=5), status="pending"))
+    # Dos facturas de c2 en distintos tramos (45d y 100d)
+    db.add(Invoice(client_id=c2.id, period="10/2026", amount=30.0, due_date=now - timedelta(days=45), status="overdue"))
+    db.add(Invoice(client_id=c2.id, period="08/2026", amount=30.0, due_date=now - timedelta(days=100), status="overdue"))
+    db.add(PaymentPromise(client_id=c1.id, promised_date=date.today() + timedelta(days=3), amount=25.0, status="active"))
+    db.commit()
+
+    report = get_overdue_report(db)
+    assert report.total_invoices == 3
+    assert report.total_clients == 2
+    assert report.total_amount == 85.0
+    assert report.promised_clients_count == 1
+    assert report.promised_amount == 25.0
+    aging_map = {a.bucket: a.amount for a in report.aging}
+    assert aging_map["1_30"] == 25.0
+    assert aging_map["31_60"] == 30.0
+    assert aging_map["90_plus"] == 30.0
+    assert report.by_client[0].client_name == "Cliente Antiguo"
+    assert report.by_client[0].invoices_count == 2
+    assert report.by_client[0].total_amount == 60.0
+
+    only_promised = get_overdue_report(db, has_promise=True)
+    assert only_promised.total_clients == 1
+    assert only_promised.by_client[0].promise_status == "active"
+
+    only_90_plus = get_overdue_report(db, aging_bucket="90_plus")
+    assert only_90_plus.total_invoices == 1
+    assert only_90_plus.total_amount == 30.0
+    db.close()
+
+
+def test_excel_exports_have_multiple_sheets(client: TestClient):
+    from io import BytesIO
+    from openpyxl import load_workbook
+
+    headers = {"Authorization": f"Bearer {_token(client)}"}
+    expected_sheets = {
+        "revenue": ["Resumen", "Desgloses"],
+        "clients": ["Resumen", "Distribución"],
+        "consumption": ["Resumen", "Planes y Routers", "Tendencia y Horas Pico"],
+        "overdue": ["Resumen y Aging", "Por Cliente", "Facturas Vencidas"],
+    }
+    for rep, sheets in expected_sheets.items():
+        r = client.get(f"/api/reports/{rep}/excel", headers=headers)
+        assert r.status_code == 200
+        wb = load_workbook(BytesIO(r.content))
+        assert wb.sheetnames == sheets

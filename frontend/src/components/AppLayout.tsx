@@ -6,7 +6,7 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
   LayoutDashboard, Router, Users,
-  LogOut, Menu, X, ChevronDown, Activity, Settings, Network,
+  LogOut, Menu, X, ChevronDown, Settings, Network,
   Zap, Building, Sliders, BarChart2, AlertTriangle, Receipt, DollarSign, Package, Truck,
   Bell, TrendingUp, Shuffle, MapPin, Radio, Cable,
 } from 'lucide-react'
@@ -68,7 +68,6 @@ const navItems: NavItem[] = [
     items: [
       { to: '/reports/revenue', icon: DollarSign, label: 'Ingresos' },
       { to: '/reports/clients', icon: Users, label: 'Clientes' },
-      { to: '/reports/traffic', icon: Activity, label: 'Tráfico' },
       { to: '/reports/consumption', icon: BarChart2, label: 'Consumo' },
       { to: '/reports/overdue', icon: AlertTriangle, label: 'Mora' },
     ]

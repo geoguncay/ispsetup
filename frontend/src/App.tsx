@@ -26,7 +26,6 @@ import { RevenueReportPage } from '@/pages/reports/RevenueReportPage'
 import { ClientsReportPage } from '@/pages/reports/ClientsReportPage'
 import { ConsumptionReportPage } from '@/pages/reports/ConsumptionReportPage'
 import { OverdueReportPage } from '@/pages/reports/OverdueReportPage'
-import { TrafficReportPage } from '@/pages/reports/TrafficReportPage'
 import { RadioMapPage } from '@/pages/maps/RadioMapPage'
 import { FiberMapPage } from '@/pages/maps/FiberMapPage'
 import { InventoryPage } from '@/pages/inventory/InventoryPage'
@@ -48,7 +47,7 @@ const queryClient = new QueryClient({
 function ReportsRedirect() {
   const [params] = useSearchParams()
   const tab = params.get('tab')
-  const valid = ['revenue', 'clients', 'consumption', 'overdue', 'traffic']
+  const valid = ['revenue', 'clients', 'consumption', 'overdue']
   return <Navigate to={`/reports/${tab && valid.includes(tab) ? tab : 'revenue'}`} replace />
 }
 
@@ -93,7 +92,7 @@ function AppContent() {
           <Route path="/routers/:id" element={<RouterProfilePage />} />
           <Route path="/load-balancers" element={<LoadBalancerPage />} />
           <Route path="/load-balancers/:id" element={<LoadBalancerProfilePage />} />
-          <Route path="/traffic" element={<Navigate to="/reports/traffic" replace />} />
+          <Route path="/traffic" element={<Navigate to="/reports/consumption" replace />} />
           <Route path="/clients" element={<ClientsPage />} />
           <Route path="/clients/:id" element={<ClientProfilePage />} />
           <Route path="/subscribers/stats" element={<Navigate to="/reports/clients" replace />} />
@@ -104,7 +103,7 @@ function AppContent() {
           <Route path="/reports" element={<ReportsRedirect />} />
           <Route path="/reports/revenue" element={<RevenueReportPage />} />
           <Route path="/reports/clients" element={<ClientsReportPage />} />
-          <Route path="/reports/traffic" element={<TrafficReportPage />} />
+          <Route path="/reports/traffic" element={<Navigate to="/reports/consumption" replace />} />
           <Route path="/reports/consumption" element={<ConsumptionReportPage />} />
           <Route path="/reports/overdue" element={<OverdueReportPage />} />
           <Route path="/maps" element={<Navigate to="/maps/radio" replace />} />
