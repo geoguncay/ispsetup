@@ -10,6 +10,7 @@ from app.models.client import Client
 from app.models.client_plan import ClientPlan
 from app.models.invoice import Invoice
 from app.services.billing_ledger import UNPAID_STATUSES
+from app.services.billing_collections import promise_holds_suspension
 from app.models.suspension_log import SuspensionLog
 from app.models.system_settings import SystemSettings
 from app.services.router.address_list import suspend_ip_in_firewall, unsuspend_ip_in_firewall
@@ -78,6 +79,12 @@ def daily_suspension_check():
             if now < due + grace_period:
                 continue
 
+            # Una promesa de pago vigente pospone la suspensión (las vencidas se resuelven aquí).
+            if promise_holds_suspension(db, client):
+                db.commit()
+                logger.info(f"Cliente {client.full_name} con promesa de pago vigente: no se suspende.")
+                continue
+
             reason = (
                 f"Mora de pago: factura del periodo {overdue_invoice.period} "
                 f"vencida el {due.strftime('%Y-%m-%d')} (gracia de {cfg.suspension_delay_days} días cumplida)"
@@ -119,7 +126,8 @@ def daily_suspension_check():
                     client_id=client.id,
                     reason=reason,
                     suspended_at=datetime.now(),
-                    user_id=None  # Nulo indica acción del sistema (automático)
+                    user_id=None,  # Nulo indica acción del sistema (automático)
+                    invoice_id=overdue_invoice.id,
                 )
                 db.add(log)
 

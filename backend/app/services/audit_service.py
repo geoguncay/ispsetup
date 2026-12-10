@@ -74,6 +74,13 @@ class AuditAction:
     CREATE_PAYMENT = "CREATE_PAYMENT"
     VOID_PAYMENT = "VOID_PAYMENT"
     APPLY_CLIENT_CREDIT = "APPLY_CLIENT_CREDIT"
+    ADD_CLIENT_CREDIT = "ADD_CLIENT_CREDIT"
+    CREATE_CREDIT_NOTE = "CREATE_CREDIT_NOTE"
+    VOID_CLIENT_CREDIT = "VOID_CLIENT_CREDIT"
+    APPLY_LATE_FEE = "APPLY_LATE_FEE"
+    CREATE_PAYMENT_PROMISE = "CREATE_PAYMENT_PROMISE"
+    CANCEL_PAYMENT_PROMISE = "CANCEL_PAYMENT_PROMISE"
+    RESOLVE_PAYMENT_PROMISE = "RESOLVE_PAYMENT_PROMISE"
     CREATE_INVOICE = "CREATE_INVOICE"
     UPDATE_INVOICE = "UPDATE_INVOICE"
     VOID_INVOICE = "VOID_INVOICE"
@@ -175,6 +182,13 @@ ACTION_DEFAULTS: dict[str, tuple[str, str, str]] = {
     AuditAction.CREATE_PAYMENT: ("Payment", "Pago", "Pago registrado"),
     AuditAction.VOID_PAYMENT: ("Payment", "Pago", "Pago anulado"),
     AuditAction.APPLY_CLIENT_CREDIT: ("Client", "Cliente", "Saldo a favor aplicado"),
+    AuditAction.ADD_CLIENT_CREDIT: ("Client", "Cliente", "Abono a favor registrado"),
+    AuditAction.CREATE_CREDIT_NOTE: ("Invoice", "Factura", "Nota de crédito emitida"),
+    AuditAction.VOID_CLIENT_CREDIT: ("Client", "Cliente", "Abono o nota de crédito anulado"),
+    AuditAction.APPLY_LATE_FEE: ("Invoice", "Factura", "Recargo por mora aplicado"),
+    AuditAction.CREATE_PAYMENT_PROMISE: ("Client", "Cliente", "Promesa de pago registrada"),
+    AuditAction.CANCEL_PAYMENT_PROMISE: ("Client", "Cliente", "Promesa de pago cancelada"),
+    AuditAction.RESOLVE_PAYMENT_PROMISE: ("Client", "Cliente", "Promesa de pago resuelta"),
     AuditAction.CREATE_INVOICE: ("Invoice", "Factura", "Factura creada"),
     AuditAction.UPDATE_INVOICE: ("Invoice", "Factura", "Factura editada"),
     AuditAction.VOID_INVOICE: ("Invoice", "Factura", "Factura anulada"),

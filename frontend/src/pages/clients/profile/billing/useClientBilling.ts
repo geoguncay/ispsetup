@@ -1,6 +1,33 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
-import type { BillingAuditEvent, BillingSummary, LedgerFilters, LedgerPage, MonthlyBillingPoint } from './types'
+import type {
+  BillingAuditEvent, BillingSummary, LedgerFilters, LedgerPage, MonthlyBillingPoint, PaymentPromise,
+} from './types'
+
+export interface CreditResult {
+  movement_id: string
+  amount: number
+  credit_balance: number
+  invoice_status: string | null
+  invoice_balance_due: number | null
+}
+
+export interface CollectionSettings {
+  late_fee_enabled: boolean
+  late_fee_mode: 'fixed' | 'percent'
+  late_fee_value: number
+  late_fee_after_days: number
+  promise_max_days: number
+}
+
+/** Recargo por mora y plazo de promesas (Ajustes → Facturación y cobros → Cobranza). */
+export function useCollectionSettings() {
+  return useQuery<CollectionSettings>({
+    queryKey: ['collection-settings'],
+    queryFn: async () => (await api.get('/settings/system/collection')).data,
+    staleTime: 5 * 60_000,
+  })
+}
 
 /**
  * Datos y acciones de la pestaña Facturación. Todas las claves cuelgan de ['client-invoices', id]:
@@ -90,6 +117,31 @@ export function useBillingActions(id: string | undefined, onClientChanged: () =>
     }),
     voidPayment: useMutation({
       mutationFn: async (paymentId: string) => (await api.post(`/payments/${paymentId}/void`)).data,
+      ...options,
+    }),
+    addCredit: useMutation({
+      mutationFn: async (body: { amount: number; description: string }) =>
+        (await api.post(`/clients/${id}/billing/credits`, body)).data as CreditResult,
+      ...options,
+    }),
+    creditNote: useMutation({
+      mutationFn: async ({ invoiceId, ...body }: { invoiceId: string; amount: number; reason: string }) =>
+        (await api.post(`/clients/${id}/billing/invoices/${invoiceId}/credit-note`, body)).data as CreditResult,
+      ...options,
+    }),
+    voidCredit: useMutation({
+      mutationFn: async (movementId: string) =>
+        (await api.post(`/clients/${id}/billing/credits/${movementId}/void`)).data as CreditResult,
+      ...options,
+    }),
+    createPromise: useMutation({
+      mutationFn: async (body: { promised_date: string; amount: number | null; note: string | null }) =>
+        (await api.post(`/clients/${id}/billing/promises`, body)).data as PaymentPromise,
+      ...options,
+    }),
+    cancelPromise: useMutation({
+      mutationFn: async (promiseId: string) =>
+        (await api.post(`/clients/${id}/billing/promises/${promiseId}/cancel`)).data as PaymentPromise,
       ...options,
     }),
     applyCredit: useMutation({

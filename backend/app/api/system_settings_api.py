@@ -11,6 +11,8 @@ from app.core.security import decrypt_secret, encrypt_secret
 from app.models.system_settings import SystemSettings
 from app.schemas.client_health import ClientHealthConfig, parse_config
 from app.schemas.system_settings import (
+    CollectionSettings,
+    CollectionSettingsRead,
     SnmpSettings,
     SnmpSettingsRead,
     SnmpTestRequest,
@@ -468,3 +470,27 @@ def run_manual_backup(db: DBSession, current_user: AdminOnly) -> BackupResult:
         ),
     )
     return BackupResult(filename=outcome["filename"], size_bytes=outcome["size_bytes"], created_at=created_at)
+
+
+@router.get("/system/collection", response_model=CollectionSettingsRead)
+def get_collection_settings(db: DBSession, _: CurrentUser) -> CollectionSettingsRead:
+    """Recargo por mora y plazo máximo de las promesas de pago (lo usa también la pestaña Facturación)."""
+    return CollectionSettingsRead.model_validate(_get_or_create(db))
+
+
+@router.put("/system/collection", response_model=CollectionSettingsRead)
+def update_collection_settings(
+    payload: CollectionSettings, db: DBSession, current_user: AdminOnly
+) -> CollectionSettingsRead:
+    cfg = _get_or_create(db)
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(cfg, field, value)
+    db.commit()
+    db.refresh(cfg)
+    log_event(
+        db, AuditAction.UPDATE_SUSPENSION_SETTINGS,
+        entity_type="SystemSettings",
+        user_id=current_user.id, user_name=current_user.name,
+        detail=audit_detail("Ajustes de cobranza actualizados", fields_changed=sorted(payload.model_fields_set)),
+    )
+    return CollectionSettingsRead.model_validate(cfg)

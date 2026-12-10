@@ -1,6 +1,6 @@
 /**
  * Ajustes de Facturación y Cobros — contenedor de la categoría "Facturación y Cobros" en SettingsPage.
- * Agrupa Facturación (impuesto y numeración + generación y vencimiento), Suspensión y Método de Pago.
+ * Agrupa Facturación (impuesto y numeración + generación y vencimiento), Suspensión, Cobranza y Método de Pago.
  */
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -10,16 +10,18 @@ import { saveButtonClass } from '@/lib/utils'
 import { useFormDirty } from '@/hooks/useFormDirty'
 import { BillingSettingsTab } from '@/pages/settings/BillingSettingsTab'
 import { SuspensionSettingsTab } from '@/pages/settings/SuspensionSettingsTab'
+import { CollectionSettingsTab } from '@/pages/settings/CollectionSettingsTab'
 import { PaymentMethodsSettingsTab } from '@/pages/settings/PaymentMethodsSettingsTab'
 import { SettingsSubTabs } from '@/pages/settings/SettingsSubTabs'
 
 type StatusSetter = (msg: { type: 'success' | 'error'; text: string } | null) => void
 
-type SubTab = 'facturacion' | 'suspension' | 'metodo_pago'
+type SubTab = 'facturacion' | 'suspension' | 'cobranza' | 'metodo_pago'
 
 const SUB_TABS: { id: SubTab; label: string }[] = [
   { id: 'facturacion', label: 'Facturación' },
   { id: 'suspension', label: 'Suspensión' },
+  { id: 'cobranza', label: 'Cobranza' },
   { id: 'metodo_pago', label: 'Método de Pago' },
 ]
 
@@ -135,6 +137,9 @@ export function BillingAndCollectionsTab({ isAdmin, setStatusMessage }: { isAdmi
       )}
       {subTab === 'suspension' && (
         <SuspensionSettingsTab isAdmin={isAdmin} setStatusMessage={setStatusMessage} />
+      )}
+      {subTab === 'cobranza' && (
+        <CollectionSettingsTab isAdmin={isAdmin} setStatusMessage={setStatusMessage} />
       )}
       {subTab === 'metodo_pago' && (
         <PaymentMethodsSettingsTab isAdmin={isAdmin} setStatusMessage={setStatusMessage} />

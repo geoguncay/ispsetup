@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Ban, ChevronDown, ChevronRight, CreditCard, Download, FileDown, FileSpreadsheet, FileText, FolderInput, Pencil, RefreshCw, Search, Trash2 } from 'lucide-react'
+import { Ban, ChevronDown, ChevronRight, CreditCard, Download, FileDown, FileSpreadsheet, FileText, FolderInput, Pencil, ReceiptText, RefreshCw, Search, Trash2 } from 'lucide-react'
 import { useDateFormat } from '@/hooks/useDateFormat'
 import { formatDate } from '@/lib/utils'
 import { Section } from '../stats/chartKit'
@@ -22,6 +22,9 @@ export interface LedgerActions {
   onStatement: (range: { dateFrom: string; dateTo: string }, target: 'pdf' | 'xlsx' | 'save') => void
   busy: Record<string, boolean>
   receiptLoading: Record<string, boolean>
+  isAdmin: boolean
+  onCreditNote: (entry: LedgerEntry) => void
+  onVoidCredit: (entry: LedgerEntry) => void
 }
 
 const TYPE_TABS: Array<{ id: LedgerType | 'all'; label: string }> = [
@@ -29,11 +32,13 @@ const TYPE_TABS: Array<{ id: LedgerType | 'all'; label: string }> = [
   { id: 'invoice', label: 'Facturas' },
   { id: 'payment', label: 'Pagos' },
   { id: 'credit', label: 'Ajustes' },
+  { id: 'event', label: 'Suspensiones' },
 ]
-const TYPE_LABELS: Record<LedgerType, string> = { invoice: 'Factura', payment: 'Pago', credit: 'Ajuste' }
+const TYPE_LABELS: Record<LedgerType, string> = { invoice: 'Factura', payment: 'Pago', credit: 'Ajuste', event: 'Evento' }
 const STATUS_OPTIONS = [
   ['', 'Todos los estados'], ['pending', 'Pendiente'], ['partial', 'Parcial'], ['overdue', 'Vencida'],
-  ['paid', 'Pagada'], ['completed', 'Pago aplicado'], ['cancelled', 'Anulado'],
+  ['paid', 'Pagada'], ['completed', 'Pago aplicado'], ['credit_note', 'Nota de crédito'], ['manual', 'Abono a favor'],
+  ['suspended', 'Suspensión'], ['reactivated', 'Reactivación'], ['cancelled', 'Anulado'],
 ]
 const UNPAID = ['pending', 'partial', 'overdue']
 
@@ -165,13 +170,14 @@ export function LedgerTable({ clientId, clientName, actions }: { clientId: strin
               {data.entries.map((e) => {
                 const open = expanded === e.id
                 const status = INVOICE_STATUS[e.status ?? '']
-                const strike = e.affects_balance ? '' : 'line-through opacity-60'
+                const event = e.type === 'event'
+                const strike = e.affects_balance || event ? '' : 'line-through opacity-60'
                 return (
                   <Fragment key={e.id}>
                     <tr className="cursor-pointer hover:bg-secondary/20" onClick={() => setExpanded(open ? null : e.id)}>
                       <td className="text-muted-foreground">{open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}</td>
                       <td className="whitespace-nowrap font-mono text-muted-foreground">{formatDate(e.date, dateFormat)}</td>
-                      <td>{TYPE_LABELS[e.type]}</td>
+                      <td className={event ? 'text-muted-foreground' : ''}>{TYPE_LABELS[e.type]}</td>
                       <td className={strike}>
                         <span className="font-semibold text-foreground">{e.document}</span>
                         <span className="block max-w-[260px] truncate text-[10px] text-muted-foreground" title={e.description}>
@@ -180,13 +186,16 @@ export function LedgerTable({ clientId, clientName, actions }: { clientId: strin
                       </td>
                       <td className={`text-right font-mono ${strike}`}>{e.charge ? money(e.charge) : ''}</td>
                       <td className={`text-right font-mono ${strike}`}>{e.credit ? money(e.credit) : ''}</td>
-                      <td className="text-right font-mono font-semibold text-foreground">{money(e.balance_after)}</td>
+                      <td className={`text-right font-mono ${event ? 'text-muted-foreground' : 'font-semibold text-foreground'}`}>{event ? '' : money(e.balance_after)}</td>
                       <td>
                         {status && (
-                          <span className={`rounded-full border px-1.5 py-0.5 text-[9px] font-bold uppercase ${status.className}`}>{status.label}</span>
+                          <span className={`whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[9px] font-bold uppercase ${status.className}`}>{status.label}</span>
                         )}
                         {e.type === 'invoice' && e.detail.amount_paid > 0 && UNPAID.includes(e.status ?? '') && (
                           <span className="block text-[9px] text-amber-400">Saldo {money(e.detail.balance_due)}</span>
+                        )}
+                        {e.type === 'invoice' && e.detail.late_fee > 0 && (
+                          <span className="block text-[9px] text-rose-400">Recargo {money(e.detail.late_fee)}</span>
                         )}
                       </td>
                       <td className="text-right" onClick={(ev) => ev.stopPropagation()}>
@@ -246,12 +255,25 @@ function RowActions({ entry: e, actions: a }: { entry: LedgerEntry; actions: Led
       </button>,
       <button key="edit" title="Editar factura" onClick={() => a.onEdit(e)} className={neutral}><Pencil className="h-3 w-3" /></button>,
     )
+    if (a.isAdmin) {
+      buttons.push(
+        <button key="note" title="Nota de crédito (descuento)" onClick={() => a.onCreditNote(e)} className={`${iconButton} border-violet-500/25 bg-violet-500/10 text-violet-300 hover:bg-violet-500/20`}>
+          <ReceiptText className="h-3 w-3" />
+        </button>,
+      )
+    }
     buttons.push(e.detail.amount_paid > 0
       ? <button key="void" title="Anular factura" onClick={() => a.onVoidInvoice(e)} className={neutral}><Ban className="h-3 w-3" /></button>
       : <button key="delete" title="Eliminar factura" onClick={() => a.onDeleteInvoice(e)} className={`${iconButton} border-rose-500/25 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20`}><Trash2 className="h-3 w-3" /></button>)
   } else if (e.type === 'invoice' && e.status === 'paid') {
     if (e.detail.payments?.[0]) buttons.push(receipt(e.detail.payments[0].payment_id))
     buttons.push(<button key="void" title="Anular factura" onClick={() => a.onVoidInvoice(e)} className={neutral}><Ban className="h-3 w-3" /></button>)
+  } else if (e.type === 'credit' && e.detail.voidable && a.isAdmin) {
+    buttons.push(
+      <button key="void" title={e.detail.kind === 'credit_note' ? 'Anular nota de crédito' : 'Anular abono'} onClick={() => a.onVoidCredit(e)} className={neutral}>
+        <Ban className="h-3 w-3" />
+      </button>,
+    )
   } else if (e.type === 'payment' && e.status !== 'cancelled' && e.payment_id) {
     buttons.push(
       receipt(e.payment_id),

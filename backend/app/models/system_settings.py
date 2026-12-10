@@ -4,7 +4,7 @@ Modelo SQLAlchemy: SystemSettings (singleton — siempre un único registro).
 import uuid
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Integer, Numeric, String, Text, Uuid, func
+from sqlalchemy import JSON, Boolean, DateTime, Integer, Numeric, String, Text, Uuid, false, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -99,6 +99,14 @@ class SystemSettings(Base):
     suspension_delay_days: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     suspension_allow_deferral: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     suspension_reasons: Mapped[list | None] = mapped_column(JSON, nullable=True)
+
+    # Cobranza: recargo por mora (una línea "late_fee" por factura, `late_fee_after_days` después del
+    # vencimiento; "fixed" = monto, "percent" = % del saldo pendiente) y promesas de pago (plazo máximo).
+    late_fee_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    late_fee_mode: Mapped[str] = mapped_column(String(10), nullable=False, default="fixed", server_default="fixed")
+    late_fee_value: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False, default=0, server_default="0")
+    late_fee_after_days: Mapped[int] = mapped_column(Integer, nullable=False, default=5, server_default="5")
+    promise_max_days: Mapped[int] = mapped_column(Integer, nullable=False, default=7, server_default="7")
 
     # Catálogos
     payment_methods: Mapped[list | None] = mapped_column(JSON, nullable=True)

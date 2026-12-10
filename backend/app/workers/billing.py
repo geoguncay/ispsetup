@@ -21,6 +21,8 @@ from app.services.plan_change import apply_plan_change
 from app.workers.celery_app import celery_app
 from app.workers.locks import single_instance
 from app.services.audit_service import AuditAction, audit_detail, log_event
+from app.models.payment_promise import PaymentPromise
+from app.services.billing_collections import apply_late_fees, resolve_promises
 
 logger = logging.getLogger(__name__)
 
@@ -211,15 +213,39 @@ def check_overdue_invoices():
             invoice.overdue_at = invoice.overdue_at or now
             updated_count += 1
             logger.info(f"Factura {invoice.id} del cliente {invoice.client_id} marcada como VENCIDA.")
-            
+
+        # Recargo por mora (Ajustes → Suspensión → Cobranza): una vez por factura, tras el plazo.
+        charged = apply_late_fees(db, _get_settings(db), now)
+        fees = [(inv.id, inv.period, inv.client_id, float(inv.items[-1].amount)) for inv in charged]
+
+        # Promesas de pago: se cierran como cumplidas o incumplidas.
+        resolved = []
+        for promise in db.query(PaymentPromise).filter(PaymentPromise.status == "active").all():
+            if resolve_promises(db, promise.client, now) is not None:
+                resolved.append((promise.client_id, promise.client.full_name, promise.status,
+                                 promise.promised_date.isoformat()))
+
         db.commit()
+        for invoice_id, period, client_id, fee in fees:
+            log_event(
+                db, AuditAction.APPLY_LATE_FEE,
+                entity_type="Invoice", entity_id=invoice_id, entity_name=f"Factura {period}",
+                detail=audit_detail("Recargo por mora aplicado", period=period, fee=fee, client_id=str(client_id)),
+            )
+        for client_id, name, status, promised in resolved:
+            log_event(
+                db, AuditAction.RESOLVE_PAYMENT_PROMISE,
+                entity_type="Client", entity_id=client_id, entity_name=name,
+                detail=audit_detail("Promesa de pago cumplida" if status == "kept" else "Promesa de pago incumplida",
+                                    promised_date=promised, status=status),
+            )
         log_event(
             db, AuditAction.MARK_INVOICES_OVERDUE,
             entity_type="InvoiceBatch", entity_id=now.date().isoformat(),
             entity_name="Control de vencimientos",
             detail=audit_detail(
                 "Verificación diaria de facturas vencidas completada",
-                updated_count=updated_count,
+                updated_count=updated_count, late_fees=len(charged),
             ),
         )
         logger.info(f"Verificación de vencimientos completada. Facturas marcadas como vencidas: {updated_count}")

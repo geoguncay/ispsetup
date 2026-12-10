@@ -83,7 +83,8 @@ class ClientCreditMovement(Base):
     )
     # Positivo suma saldo a favor, negativo lo consume.
     amount: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False)
-    # "overpayment" | "adjustment" | "void_refund" | "applied" | "reversal"
+    # "overpayment" | "adjustment" | "void_refund" | "applied" | "unapplied" | "reversal"
+    # | "manual" (abono a favor registrado a mano) | "credit_note" (nota de crédito sobre una factura)
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
     description: Mapped[str | None] = mapped_column(String(255), nullable=True)
     payment_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -98,7 +99,10 @@ class ClientCreditMovement(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+    # Abonos manuales y notas de crédito anulados (su reverso es otro movimiento, "reversal").
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     client = relationship("Client", back_populates="credit_movements")
+    user = relationship("User")
     invoice = relationship("Invoice", back_populates="credit_movements")
     payment = relationship("ClientPayment", back_populates="credit_movements")

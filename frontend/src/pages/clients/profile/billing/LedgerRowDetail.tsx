@@ -51,7 +51,8 @@ export function LedgerRowDetail({ clientId, entry, actions }: { clientId: string
               ['Vence', formatDate(d.due_date, dateFormat)],
               ['Pagado', money(d.amount_paid)],
               ['Saldo', money(d.balance_due)],
-              ...(d.credit_applied ? [['Saldo a favor aplicado', money(d.credit_applied)] as [string, string]] : []),
+              ...(d.credit_applied ? [['Saldo a favor y notas aplicados', money(d.credit_applied)] as [string, string]] : []),
+              ...(d.late_fee ? [['Recargo por mora', money(d.late_fee)] as [string, string]] : []),
               ...(d.paid_at ? [['Saldada el', formatDate(d.paid_at, dateFormat)] as [string, string]] : []),
               ...(d.cancel_reason ? [['Motivo de anulación', d.cancel_reason] as [string, string]] : []),
             ]} />
@@ -61,6 +62,15 @@ export function LedgerRowDetail({ clientId, entry, actions }: { clientId: string
                   <li key={p.payment_id}>
                     {formatDate(p.payment_date, dateFormat)} · {METHOD_LABELS[p.method] ?? p.method} ·{' '}
                     <span className="font-mono text-foreground">{money(p.amount)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {d.credit_notes?.length > 0 && (
+              <ul className="mt-2 space-y-1 text-muted-foreground">
+                {d.credit_notes.map((n: any) => (
+                  <li key={n.movement_id} className={n.voided ? 'line-through opacity-60' : ''}>
+                    Nota de crédito {formatDate(n.created_at, dateFormat)} · <span className="font-mono text-foreground">{money(n.amount)}</span>
                   </li>
                 ))}
               </ul>
@@ -88,11 +98,27 @@ export function LedgerRowDetail({ clientId, entry, actions }: { clientId: string
         </>
       )}
       {entry.type === 'credit' && (
-        <Block title="Ajuste a favor">
+        <Block title={entry.document}>
           <p className="text-muted-foreground">{entry.description}</p>
+          <Rows rows={[
+            ...(d.period ? [['Factura', d.period] as [string, string]] : []),
+            ['Registró', d.user_name ?? 'Sistema'],
+            ...(d.voided_at ? [['Anulado el', formatDate(d.voided_at, dateFormat)] as [string, string]] : []),
+          ]} />
         </Block>
       )}
-      {entry.type !== 'credit' && (
+      {entry.type === 'event' && (
+        <Block title={entry.document}>
+          <p className="text-muted-foreground">{entry.description}</p>
+          <Rows rows={[
+            ...(d.period ? [['Por la factura', d.period] as [string, string]] : []),
+            ...(d.user_name ? [['Responsable', d.user_name] as [string, string]] : []),
+            ...(d.reactivated_at ? [['Reactivado el', formatDate(d.reactivated_at, dateFormat)] as [string, string]] : []),
+            ...(d.suspended_at ? [['Suspendido el', formatDate(d.suspended_at, dateFormat)] as [string, string]] : []),
+          ]} />
+        </Block>
+      )}
+      {(entry.type === 'invoice' || entry.type === 'payment') && (
         <Block title="Historial">
           {audit.isLoading ? (
             <p className="flex items-center gap-1.5 text-muted-foreground"><RefreshCw className="h-3 w-3 animate-spin" /> Cargando…</p>

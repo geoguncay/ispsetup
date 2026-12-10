@@ -1,8 +1,8 @@
-import { AlertTriangle, HandCoins, Plus, Wallet } from 'lucide-react'
+import { AlertTriangle, CalendarClock, Gift, HandCoins, Plus, Wallet, X } from 'lucide-react'
 import { useDateFormat } from '@/hooks/useDateFormat'
 import { formatDate } from '@/lib/utils'
 import { Section, StatTile } from '../stats/chartKit'
-import { METHOD_LABELS, money } from './types'
+import { METHOD_LABELS, PROMISE_STATUS, money } from './types'
 import type { BillingSummary } from './types'
 
 interface Props {
@@ -11,16 +11,26 @@ interface Props {
   onRegisterPayment: () => void
   onNewInvoice: () => void
   onApplyCredit: () => void
+  /** Abonos y notas de crédito son solo de administradores (el backend también lo exige). */
+  isAdmin: boolean
+  onAddCredit: () => void
+  onPromise: () => void
+  onCancelPromise: (promiseId: string) => void
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 /** Resumen de cuenta: saldo, vencido, saldo a favor, próxima factura y puntualidad, con las acciones. */
-export function BillingSummaryCard({ summary: s, applyingCredit, onRegisterPayment, onNewInvoice, onApplyCredit }: Props) {
+export function BillingSummaryCard({
+  summary: s, applyingCredit, onRegisterPayment, onNewInvoice, onApplyCredit, isAdmin, onAddCredit, onPromise, onCancelPromise,
+}: Props) {
   const dateFormat = useDateFormat()
   const canApplyCredit = s.credit_balance > 0 && s.open_balance > 0
   const suspension = s.estimated_suspension
   const suspensionDue = suspension && new Date(suspension.date) <= new Date()
+  const promise = s.promise
+  const history = s.promises.filter((p) => p.status !== 'active')
+  const canPromise = !promise && s.open_balance > 0
 
   return (
     <Section
@@ -43,14 +53,43 @@ export function BillingSummaryCard({ summary: s, applyingCredit, onRegisterPayme
               <HandCoins className="w-3.5 h-3.5" /> Aplicar saldo a favor
             </button>
           )}
+          {canPromise && (
+            <button onClick={onPromise} className="btn-secondary text-xs py-1.5 px-3 h-auto flex items-center gap-1.5">
+              <CalendarClock className="w-3.5 h-3.5" /> Promesa de pago
+            </button>
+          )}
+          {isAdmin && (
+            <button onClick={onAddCredit} className="btn-secondary text-xs py-1.5 px-3 h-auto flex items-center gap-1.5">
+              <Gift className="w-3.5 h-3.5" /> Abono a favor
+            </button>
+          )}
         </div>
       }
     >
+      {promise && (
+        <div className="flex items-start gap-2 rounded-lg border border-sky-500/25 bg-sky-500/10 p-3 text-xs text-sky-200">
+          <CalendarClock className="mt-0.5 h-4 w-4 shrink-0" />
+          <span className="flex-1">
+            <b>Promesa de pago vigente</b> hasta el {formatDate(promise.promised_date, dateFormat)}
+            {promise.amount != null ? ` por ${money(promise.amount)}` : ' por la deuda vencida'}
+            {promise.note ? ` · ${promise.note}` : ''}
+            <span className="block text-sky-300/70">
+              Registrada {formatDate(promise.created_at, dateFormat)}{promise.user_name ? ` por ${promise.user_name}` : ''} · vencido entonces {money(promise.overdue_at_creation)}
+            </span>
+          </span>
+          <button onClick={() => onCancelPromise(promise.id)} className="flex items-center gap-1 rounded border border-sky-500/30 px-2 py-1 text-[10px] font-semibold hover:bg-sky-500/20">
+            <X className="h-3 w-3" /> Cancelar promesa
+          </button>
+        </div>
+      )}
+
       {suspension && (
         <div className="flex items-start gap-2 rounded-lg border border-rose-500/25 bg-rose-500/10 p-3 text-xs text-rose-300">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>
-            {suspensionDue ? 'Califica para suspensión automática' : `Suspensión automática estimada el ${formatDate(suspension.date, dateFormat)}`}
+            {suspension.postponed_by_promise
+              ? `Suspensión automática pospuesta por la promesa: se aplicaría el ${formatDate(suspension.date, dateFormat)}`
+              : suspensionDue ? 'Califica para suspensión automática' : `Suspensión automática estimada el ${formatDate(suspension.date, dateFormat)}`}
             {' '}por la factura {suspension.period} si no se paga.
           </span>
         </div>
@@ -113,6 +152,23 @@ export function BillingSummaryCard({ summary: s, applyingCredit, onRegisterPayme
           </div>
         ))}
       </dl>
+
+      {history.length > 0 && (
+        <div className="space-y-1.5 text-xs">
+          <h4 className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Promesas anteriores</h4>
+          <ul className="flex flex-wrap gap-2">
+            {history.map((p) => (
+              <li key={p.id} className="flex items-center gap-2 rounded-lg border border-border/60 px-2.5 py-1.5">
+                <span className="font-mono text-foreground">{formatDate(p.promised_date, dateFormat)}</span>
+                {p.amount != null && <span className="font-mono text-muted-foreground">{money(p.amount)}</span>}
+                <span className={`rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase ${PROMISE_STATUS[p.status].className}`}>
+                  {PROMISE_STATUS[p.status].label}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </Section>
   )
 }

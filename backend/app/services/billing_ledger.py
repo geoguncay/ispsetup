@@ -324,6 +324,9 @@ def void_invoice(db: Session, invoice: Invoice, reason: str | None = None, user_
             invoice=invoice, user_id=user_id,
         )
 
+    from app.services.billing_collections import close_credit_notes  # evita import circular
+
+    close_credit_notes(db, invoice, user_id=user_id)
     invoice.status = "cancelled"
     invoice.cancelled_at = datetime.now()
     invoice.cancel_reason = reason
@@ -339,6 +342,9 @@ def release_invoice_credit(db: Session, invoice: Invoice, user_id=None) -> float
             db, invoice.client, used, "unapplied", f"Saldo devuelto por eliminación de la factura {invoice.period}",
             user_id=user_id,
         )
+    from app.services.billing_collections import close_credit_notes  # evita import circular
+
+    close_credit_notes(db, invoice, user_id=user_id)
     return used
 
 

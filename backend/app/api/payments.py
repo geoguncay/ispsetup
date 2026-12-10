@@ -24,6 +24,7 @@ from app.services.router.address_list import unsuspend_ip_in_firewall
 from app.services.router.queue import toggle_client_queue
 from app.services.pdf_generator import generate_receipt_pdf
 from app.services.audit_service import AuditAction, audit_detail, log_event
+from app.services.billing_collections import resolve_promises
 from app.services.billing_ledger import LedgerError, allocate_payment, overdue_balance, void_payment
 
 logger = logging.getLogger(__name__)
@@ -144,6 +145,9 @@ def create_payment(
     )
     db.add(payment)
     allocations, credit = allocate_payment(db, payment, client, target=invoice)
+    db.flush()
+    # Un pago puede cumplir la promesa de pago vigente.
+    resolve_promises(db, client)
 
     client_was_reactivated = False
     if not client.active and overdue_balance(db, client.id) <= 0:

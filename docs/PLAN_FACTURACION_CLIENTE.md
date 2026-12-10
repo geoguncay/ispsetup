@@ -204,6 +204,18 @@ Carpeta `frontend/src/pages/clients/profile/billing/`:
 - **Promesa de pago**: fecha comprometida que pospone la suspensión, visible en el resumen.
 - Vincular `suspension_logs` con la factura que la causó y mostrarlo en el libro mayor.
 
+**Estado (2026-12-10): implementada.** Migración `0026_collections`, `services/billing_collections.py`,
+`models/payment_promise.py`; UI en `billing/CollectionDialogs.tsx` y Ajustes → Facturación → Cobranza.
+- Abono a favor manual (solo admin): movimiento `manual`; si el cliente usa crédito automático se aplica ya.
+- Nota de crédito (solo admin) sobre una factura con saldo: descuenta su saldo sin tocar el cargo original.
+  Ambos se pueden anular mientras no se hayan consumido; anular o borrar la factura revierte sus notas.
+- Recargo por mora (fijo o % del saldo, tras N días del vencimiento): una línea `late_fee` por factura,
+  aplicada por la verificación diaria de vencimientos. Desactivado por defecto.
+- Promesa de pago (fecha hasta `promise_max_days`, monto opcional): mientras está vigente la suspensión
+  automática no actúa; se resuelve como cumplida (sin deuda vencida o monto pagado) o incumplida al vencer.
+- `suspension_logs.invoice_id` (con backfill por el periodo del motivo); suspensiones y reactivaciones se
+  muestran como eventos en el estado de cuenta, sin mover el saldo.
+
 ## 5. Orden y tamaño estimado
 
 | Fase | Depende de | Tamaño |

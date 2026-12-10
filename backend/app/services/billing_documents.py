@@ -40,9 +40,10 @@ _ALT = colors.HexColor("#f3f4f6")
 STATUS_LABELS = {
     "pending": "Pendiente", "partial": "Abonada", "overdue": "Vencida", "paid": "Pagada",
     "cancelled": "Anulada", "completed": "Aplicado", "adjustment": "A favor",
+    "manual": "Abono", "credit_note": "Nota crédito", "suspended": "Suspendido", "reactivated": "Reactivado",
 }
 METHOD_LABELS = {"cash": "Efectivo", "transfer": "Transferencia", "card": "Tarjeta", "deposit": "Depósito"}
-TYPE_LABELS = {"invoice": "Factura", "payment": "Pago", "credit": "Ajuste"}
+TYPE_LABELS = {"invoice": "Factura", "payment": "Pago", "credit": "Ajuste", "event": "Evento"}
 AGING_LABELS = (
     ("current", "Al corriente"), ("1_30", "1–30 días"), ("31_60", "31–60 días"),
     ("61_90", "61–90 días"), ("90_plus", "Más de 90 días"),

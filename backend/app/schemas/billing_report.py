@@ -1,6 +1,6 @@
 """Schemas del reporte de facturación por cliente (`/clients/{id}/billing/*`)."""
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel
@@ -29,6 +29,20 @@ class EstimatedSuspension(BaseModel):
     date: datetime
     invoice_id: uuid.UUID
     period: str
+    # La fecha se corrió por una promesa de pago vigente.
+    postponed_by_promise: bool = False
+
+
+class PaymentPromiseOut(BaseModel):
+    id: uuid.UUID
+    promised_date: date
+    amount: float | None
+    note: str | None
+    status: Literal["active", "kept", "broken", "cancelled"]
+    overdue_at_creation: float
+    created_at: datetime
+    resolved_at: datetime | None
+    user_name: str | None
 
 
 class LastPayment(BaseModel):
@@ -63,6 +77,8 @@ class BillingSummary(BaseModel):
     # Suspendido con "Detener la facturación si está suspendido": no se le generan facturas.
     billing_stopped: bool = False
     estimated_suspension: EstimatedSuspension | None
+    promise: PaymentPromiseOut | None = None
+    promises: list[PaymentPromiseOut] = []
     window_months: int
     on_time_pct: float | None
     invoices_measured: int
@@ -80,7 +96,7 @@ class BillingSummary(BaseModel):
 
 class LedgerEntry(BaseModel):
     id: str
-    type: Literal["invoice", "payment", "credit"]
+    type: Literal["invoice", "payment", "credit", "event"]
     date: datetime
     document: str
     description: str

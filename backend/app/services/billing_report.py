@@ -7,6 +7,8 @@ y pagos anulados se listan pero no mueven el saldo. Los movimientos internos del
 (aplicar crédito a una factura, excedentes, devoluciones por anulación) no son dinero nuevo y no se
 listan: el excedente ya está dentro del pago que lo generó. Así el saldo final es siempre
 `deuda abierta - saldo a favor`.
+
+Las suspensiones y reactivaciones se listan como eventos (sin importe) para ver la cobranza en contexto.
 """
 from __future__ import annotations
 
@@ -21,6 +23,8 @@ from app.models.client import Client
 from app.models.client_plan import ClientPlan
 from app.models.invoice import Invoice
 from app.models.payment import ClientPayment
+from app.models.payment_promise import PaymentPromise
+from app.models.suspension_log import SuspensionLog
 from app.models.system_settings import SystemSettings
 from app.services.billing_cycle import (
     advance_period,
@@ -33,7 +37,8 @@ from app.services.billing_cycle import (
 from app.services.billing_ledger import UNPAID_STATUSES, credit_balance, money
 
 # Ajustes a favor que son dinero nuevo para el cliente (no transferencias internas del saldo).
-EXTERNAL_CREDIT_KINDS = ("adjustment",)
+EXTERNAL_CREDIT_KINDS = ("adjustment", "manual", "credit_note")
+CREDIT_DOCUMENTS = {"adjustment": "Saldo a favor", "manual": "Abono a favor", "credit_note": "Nota de crédito"}
 AGING_BUCKETS = (("current", None, 0), ("1_30", 1, 30), ("31_60", 31, 60), ("61_90", 61, 90), ("90_plus", 91, None))
 
 
@@ -78,6 +83,15 @@ def _payments(db: Session, client_id) -> list[ClientPayment]:
     )
 
 
+def _suspensions(db: Session, client_id) -> list[SuspensionLog]:
+    return (
+        db.query(SuspensionLog)
+        .options(selectinload(SuspensionLog.invoice), selectinload(SuspensionLog.user))
+        .filter(SuspensionLog.client_id == client_id)
+        .all()
+    )
+
+
 def _external_credits(db: Session, client_id) -> list[ClientCreditMovement]:
     return (
         db.query(ClientCreditMovement)
@@ -105,7 +119,7 @@ def _receipt_code(payment_id) -> str:
 @dataclass
 class LedgerRow:
     id: str
-    type: str  # "invoice" | "payment" | "credit"
+    type: str  # "invoice" | "payment" | "credit" | "event"
     date: datetime
     document: str
     description: str
@@ -151,6 +165,12 @@ def build_ledger(db: Session, client: Client, now: datetime | None = None) -> li
                 ],
                 "credit_applied": money(-sum(float(m.amount) for m in inv.credit_movements
                                              if m.kind in ("applied", "unapplied"))),
+                "credit_notes": [
+                    {"movement_id": str(m.id), "amount": money(m.amount), "description": m.description,
+                     "created_at": m.created_at, "voided": m.voided_at is not None}
+                    for m in inv.credit_movements if m.kind == "credit_note"
+                ],
+                "late_fee": money(sum(float(i.amount) for i in inv.items if i.kind == "late_fee")),
             },
         ))
 
@@ -174,16 +194,43 @@ def build_ledger(db: Session, client: Client, now: datetime | None = None) -> li
         ))
 
     for mov in _external_credits(db, client.id):
+        voided = mov.voided_at is not None
         rows.append(LedgerRow(
-            id=f"credit:{mov.id}", type="credit", date=naive(mov.created_at), document="Saldo a favor",
+            id=f"credit:{mov.id}", type="credit", date=naive(mov.created_at),
+            document=CREDIT_DOCUMENTS.get(mov.kind, "Saldo a favor"),
             description=mov.description or "Ajuste a favor",
             charge=money(-mov.amount) if mov.amount < 0 else 0.0,
             credit=money(mov.amount) if mov.amount > 0 else 0.0,
-            status=mov.kind, invoice_id=str(mov.invoice_id) if mov.invoice_id else None,
+            status="cancelled" if voided else mov.kind, affects_balance=not voided,
+            invoice_id=str(mov.invoice_id) if mov.invoice_id else None,
+            detail={
+                "movement_id": str(mov.id), "kind": mov.kind, "user_name": mov.user.name if mov.user else None,
+                "voided_at": mov.voided_at, "voidable": mov.kind in ("manual", "credit_note") and not voided,
+                "period": mov.invoice.period if mov.invoice is not None else None,
+            },
         ))
 
-    # A igual fecha, el cargo antes que el abono (un pago del mismo día no deja saldo negativo intermedio).
-    type_order = {"invoice": 0, "credit": 1, "payment": 2}
+    for log in _suspensions(db, client.id):
+        period = log.invoice.period if log.invoice is not None else None
+        common = {"invoice_id": str(log.invoice_id) if log.invoice_id else None, "affects_balance": False}
+        rows.append(LedgerRow(
+            id=f"suspension:{log.id}", type="event", date=naive(log.suspended_at), document="Suspensión",
+            description=log.reason + (f" · factura {period}" if period and period not in log.reason else ""),
+            status="suspended",
+            detail={"user_name": log.user.name if log.user else "Sistema (automática)", "period": period,
+                    "reactivated_at": log.reactivated_at},
+            **common,
+        ))
+        if log.reactivated_at is not None:
+            rows.append(LedgerRow(
+                id=f"reactivation:{log.id}", type="event", date=naive(log.reactivated_at), document="Reactivación",
+                description="Servicio reactivado", status="reactivated",
+                detail={"suspended_at": log.suspended_at, "period": period}, **common,
+            ))
+
+    # A igual fecha, el cargo antes que el abono (un pago del mismo día no deja saldo negativo intermedio);
+    # los eventos al final, con el saldo ya actualizado.
+    type_order = {"invoice": 0, "credit": 1, "payment": 2, "event": 3}
     rows.sort(key=lambda r: (r.date or datetime.min, type_order[r.type]))
     balance = 0.0
     for row in rows:
@@ -264,6 +311,15 @@ def next_invoice_projection(db: Session, client: Client, invoices: list[Invoice]
     }
 
 
+def _promise_dict(promise: PaymentPromise) -> dict:
+    return {
+        "id": str(promise.id), "promised_date": promise.promised_date,
+        "amount": money(promise.amount) if promise.amount is not None else None, "note": promise.note,
+        "status": promise.status, "overdue_at_creation": money(promise.overdue_at_creation),
+        "created_at": promise.created_at, "resolved_at": promise.resolved_at, "user_name": promise.user_name,
+    }
+
+
 def billing_summary(db: Session, client: Client, now: datetime | None = None, months: int = 12) -> dict:
     now = naive(now or datetime.now())
     window_start = now - timedelta(days=round(months * 30.44))
@@ -314,13 +370,24 @@ def billing_summary(db: Session, client: Client, now: datetime | None = None, mo
     since = naive(client.billing_start or client.created_at)
 
     cfg = db.query(SystemSettings).first() or SystemSettings()
+    promises = (
+        db.query(PaymentPromise).filter(PaymentPromise.client_id == client.id)
+        .order_by(PaymentPromise.created_at.desc()).limit(10).all()
+    )
+    active_promise = next((p for p in promises if p.status == "active"), None)
+
     suspension = None
     if client.active and cfg.suspension_automatic and open_invoices:
         oldest = min(open_invoices, key=lambda i: naive(i.due_date))
         suspension = {
             "date": naive(oldest.due_date) + timedelta(days=cfg.suspension_delay_days or 0),
-            "invoice_id": str(oldest.id), "period": oldest.period,
+            "invoice_id": str(oldest.id), "period": oldest.period, "postponed_by_promise": False,
         }
+        # La suspensión automática respeta la promesa vigente hasta el día siguiente a la fecha prometida.
+        if active_promise is not None:
+            after_promise = datetime.combine(active_promise.promised_date + timedelta(days=1), datetime.min.time())
+            if after_promise > suspension["date"]:
+                suspension.update(date=after_promise, postponed_by_promise=True)
 
     total_invoiced = money(sum(float(i.amount) for i in live_invoices))
     return {
@@ -337,6 +404,8 @@ def billing_summary(db: Session, client: Client, now: datetime | None = None, mo
         "next_invoice": next_invoice_projection(db, client, invoices, now),
         "billing_stopped": billing_stopped(client),
         "estimated_suspension": suspension,
+        "promise": _promise_dict(active_promise) if active_promise else None,
+        "promises": [_promise_dict(p) for p in promises],
         "window_months": months,
         "on_time_pct": round(on_time * 100 / measured, 1) if measured else None,
         "invoices_measured": measured,

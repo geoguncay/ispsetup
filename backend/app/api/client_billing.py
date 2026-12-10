@@ -9,26 +9,37 @@ from datetime import date, datetime, time
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.core import storage
 from app.core.config import settings
-from app.core.deps import AdminOrTechnician, DBSession
+from app.core.deps import AdminOnly, AdminOrTechnician, DBSession
 from app.models.audit_log import AuditLog
 from app.models.client import Client
 from app.models.client_document import ClientDocument
 from app.models.company import Company
 from app.models.invoice import Invoice
+from app.models.billing_ledger import ClientCreditMovement
 from app.models.payment import ClientPayment
+from app.models.payment_promise import PaymentPromise
+from app.models.system_settings import SystemSettings
 from app.schemas.billing_report import (
     ApplyCreditResult,
     BillingAuditEvent,
     BillingSummary,
     LedgerPage,
     MonthlyBillingPoint,
+    PaymentPromiseOut,
 )
 from app.services.audit_service import AuditAction, audit_detail, log_event
-from app.services.billing_ledger import apply_credit, credit_balance, money
+from app.services.billing_collections import (
+    add_credit_note,
+    add_manual_credit,
+    create_promise,
+    void_credit,
+)
+from app.services.billing_ledger import LedgerError, apply_credit, credit_balance, money
+from app.services.billing_report import _promise_dict
 from app.schemas.client_document import ClientDocumentResponse
 from app.services.billing_documents import (
     build_statement,
@@ -41,7 +52,7 @@ from app.services.billing_report import billing_monthly, billing_summary, build_
 
 router = APIRouter(prefix="/clients", tags=["client-billing"])
 
-LedgerType = Literal["invoice", "payment", "credit"]
+LedgerType = Literal["invoice", "payment", "credit", "event"]
 
 
 def _client_or_404(db, client_id: uuid.UUID) -> Client:
@@ -280,3 +291,140 @@ def save_billing_document(
         detail=audit_detail("Documento de facturación generado", filename=filename, size_bytes=size),
     )
     return doc
+
+
+# ── Cobranza (Fase 5) ────────────────────────────────────────────────────────
+
+class ManualCreditIn(BaseModel):
+    amount: float = Field(gt=0, le=100000)
+    description: str = Field(min_length=3, max_length=200)
+
+
+class CreditNoteIn(BaseModel):
+    amount: float = Field(gt=0, le=100000)
+    reason: str = Field(min_length=3, max_length=200)
+
+
+class CreditResult(BaseModel):
+    movement_id: uuid.UUID
+    amount: float
+    credit_balance: float
+    invoice_status: str | None = None
+    invoice_balance_due: float | None = None
+
+
+class PromiseIn(BaseModel):
+    promised_date: date
+    amount: float | None = Field(default=None, gt=0, le=100000)
+    note: str | None = Field(default=None, max_length=200)
+
+
+def _ledger_call(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except LedgerError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
+
+
+@router.post("/{client_id}/billing/credits", response_model=CreditResult, status_code=status.HTTP_201_CREATED)
+def add_client_credit(client_id: uuid.UUID, payload: ManualCreditIn, db: DBSession, current_user: AdminOnly):
+    """Abono a favor manual (bonificación, compensación). Si el cliente usa crédito automático, se aplica ya."""
+    client = _client_or_404(db, client_id)
+    movement = _ledger_call(add_manual_credit, db, client, payload.amount, payload.description, user_id=current_user.id)
+    db.commit()
+    balance = credit_balance(db, client.id)
+    log_event(
+        db, AuditAction.ADD_CLIENT_CREDIT,
+        entity_type="Client", entity_id=str(client.id), entity_name=client.full_name,
+        user_id=current_user.id, user_name=current_user.name,
+        detail=audit_detail("Abono a favor registrado", amount=money(payload.amount),
+                            description=payload.description, movement_id=movement.id),
+    )
+    return {"movement_id": movement.id, "amount": money(movement.amount), "credit_balance": balance}
+
+
+@router.post("/{client_id}/billing/invoices/{invoice_id}/credit-note", response_model=CreditResult,
+             status_code=status.HTTP_201_CREATED)
+def create_credit_note(
+    client_id: uuid.UUID, invoice_id: uuid.UUID, payload: CreditNoteIn, db: DBSession, current_user: AdminOnly,
+):
+    """Nota de crédito: descuento sobre una factura abierta, sin modificar su monto original."""
+    client = _client_or_404(db, client_id)
+    invoice = _client_invoice_or_404(db, client_id, invoice_id)
+    movement = _ledger_call(add_credit_note, db, invoice, payload.amount, payload.reason, user_id=current_user.id)
+    db.commit()
+    db.refresh(invoice)
+    log_event(
+        db, AuditAction.CREATE_CREDIT_NOTE,
+        entity_type="Invoice", entity_id=str(invoice.id), entity_name=f"Factura {invoice.period}",
+        user_id=current_user.id, user_name=current_user.name,
+        detail=audit_detail("Nota de crédito emitida", amount=money(payload.amount), reason=payload.reason,
+                            client=client.full_name),
+    )
+    return {"movement_id": movement.id, "amount": money(movement.amount),
+            "credit_balance": credit_balance(db, client.id),
+            "invoice_status": invoice.status, "invoice_balance_due": invoice.balance_due}
+
+
+@router.post("/{client_id}/billing/credits/{movement_id}/void", response_model=CreditResult)
+def void_client_credit(client_id: uuid.UUID, movement_id: uuid.UUID, db: DBSession, current_user: AdminOnly):
+    """Anula un abono manual o una nota de crédito (queda tachado; se registra el reverso)."""
+    client = _client_or_404(db, client_id)
+    movement = db.get(ClientCreditMovement, movement_id)
+    if movement is None or movement.client_id != client_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Movimiento no encontrado para este cliente")
+    _ledger_call(void_credit, db, movement, user_id=current_user.id)
+    db.commit()
+    log_event(
+        db, AuditAction.VOID_CLIENT_CREDIT,
+        entity_type="Client", entity_id=str(client.id), entity_name=client.full_name,
+        user_id=current_user.id, user_name=current_user.name,
+        detail=audit_detail("Abono o nota de crédito anulado", kind=movement.kind, amount=money(movement.amount),
+                            description=movement.description),
+    )
+    invoice = movement.invoice
+    return {"movement_id": movement.id, "amount": money(movement.amount),
+            "credit_balance": credit_balance(db, client.id),
+            "invoice_status": invoice.status if invoice else None,
+            "invoice_balance_due": invoice.balance_due if invoice else None}
+
+
+@router.post("/{client_id}/billing/promises", response_model=PaymentPromiseOut, status_code=status.HTTP_201_CREATED)
+def create_payment_promise(client_id: uuid.UUID, payload: PromiseIn, db: DBSession, current_user: AdminOrTechnician):
+    """Promesa de pago: mientras esté vigente, la suspensión automática por mora no suspende al cliente."""
+    client = _client_or_404(db, client_id)
+    cfg = db.query(SystemSettings).first() or SystemSettings()
+    promise = _ledger_call(create_promise, db, client, payload.promised_date, cfg, amount=payload.amount,
+                           note=payload.note, user_id=current_user.id)
+    db.commit()
+    db.refresh(promise)
+    log_event(
+        db, AuditAction.CREATE_PAYMENT_PROMISE,
+        entity_type="Client", entity_id=str(client.id), entity_name=client.full_name,
+        user_id=current_user.id, user_name=current_user.name,
+        detail=audit_detail("Promesa de pago registrada", promised_date=payload.promised_date.isoformat(),
+                            amount=payload.amount, note=payload.note),
+    )
+    return _promise_dict(promise)
+
+
+@router.post("/{client_id}/billing/promises/{promise_id}/cancel", response_model=PaymentPromiseOut)
+def cancel_payment_promise(client_id: uuid.UUID, promise_id: uuid.UUID, db: DBSession, current_user: AdminOrTechnician):
+    """Retira una promesa de pago vigente: la suspensión automática vuelve a aplicar."""
+    client = _client_or_404(db, client_id)
+    promise = db.get(PaymentPromise, promise_id)
+    if promise is None or promise.client_id != client_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Promesa no encontrada para este cliente")
+    if promise.status != "active":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="La promesa ya no está vigente.")
+    promise.status = "cancelled"
+    promise.resolved_at = datetime.now()
+    db.commit()
+    db.refresh(promise)
+    log_event(
+        db, AuditAction.CANCEL_PAYMENT_PROMISE,
+        entity_type="Client", entity_id=str(client.id), entity_name=client.full_name,
+        user_id=current_user.id, user_name=current_user.name,
+        detail=audit_detail("Promesa de pago cancelada", promised_date=promise.promised_date.isoformat()),
+    )
+    return _promise_dict(promise)

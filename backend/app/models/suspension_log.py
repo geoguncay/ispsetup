@@ -29,10 +29,15 @@ class SuspensionLog(Base):
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(native_uuid=False), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+    # Factura impaga que motivó la suspensión automática por mora (nula en las manuales).
+    invoice_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(native_uuid=False), ForeignKey("invoices.id", ondelete="SET NULL"), nullable=True, index=True
+    )
 
     # Relaciones
     client = relationship("Client")
     user = relationship("User")
+    invoice = relationship("Invoice")
 
     @property
     def user_name(self) -> str | None:

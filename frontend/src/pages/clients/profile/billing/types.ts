@@ -31,7 +31,9 @@ export interface BillingSummary {
     plan_name: string
     items: BillingLineItem[]
   } | null
-  estimated_suspension: { date: string; invoice_id: string; period: string } | null
+  estimated_suspension: { date: string; invoice_id: string; period: string; postponed_by_promise: boolean } | null
+  promise: PaymentPromise | null
+  promises: PaymentPromise[]
   window_months: number
   on_time_pct: number | null
   invoices_measured: number
@@ -47,7 +49,26 @@ export interface BillingSummary {
   months_as_client: number | null
 }
 
-export type LedgerType = 'invoice' | 'payment' | 'credit'
+export interface PaymentPromise {
+  id: string
+  promised_date: string
+  amount: number | null
+  note: string | null
+  status: 'active' | 'kept' | 'broken' | 'cancelled'
+  overdue_at_creation: number
+  created_at: string
+  resolved_at: string | null
+  user_name: string | null
+}
+
+export const PROMISE_STATUS: Record<PaymentPromise['status'], { label: string; className: string }> = {
+  active: { label: 'Vigente', className: 'bg-sky-500/10 text-sky-400 border-sky-500/25' },
+  kept: { label: 'Cumplida', className: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25' },
+  broken: { label: 'Incumplida', className: 'bg-rose-500/10 text-rose-400 border-rose-500/25' },
+  cancelled: { label: 'Cancelada', className: 'bg-slate-500/10 text-slate-400 border-slate-500/25' },
+}
+
+export type LedgerType = 'invoice' | 'payment' | 'credit' | 'event'
 
 export interface LedgerEntry {
   id: string
@@ -115,6 +136,10 @@ export const INVOICE_STATUS: Record<string, { label: string; className: string }
   cancelled: { label: 'Anulada', className: 'bg-slate-500/10 text-slate-400 border-slate-500/25' },
   completed: { label: 'Aplicado', className: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25' },
   adjustment: { label: 'A favor', className: 'bg-sky-500/10 text-sky-400 border-sky-500/25' },
+  manual: { label: 'Abono', className: 'bg-sky-500/10 text-sky-400 border-sky-500/25' },
+  credit_note: { label: 'Nota crédito', className: 'bg-violet-500/10 text-violet-300 border-violet-500/25' },
+  suspended: { label: 'Suspendido', className: 'bg-rose-500/10 text-rose-400 border-rose-500/25' },
+  reactivated: { label: 'Reactivado', className: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25' },
 }
 
 export const money = (v: number | null | undefined) => `$${Number(v ?? 0).toFixed(2)}`

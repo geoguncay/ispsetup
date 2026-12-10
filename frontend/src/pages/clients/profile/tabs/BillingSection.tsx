@@ -10,10 +10,13 @@ import { BillingMonthlyChart } from '../billing/BillingMonthlyChart'
 import { LedgerTable } from '../billing/LedgerTable'
 import type { LedgerActions } from '../billing/LedgerTable'
 import { BillingConfirmDialog } from '../billing/BillingConfirmDialog'
+import { CreditDialog, PromiseDialog } from '../billing/CollectionDialogs'
+import type { CreditTarget } from '../billing/CollectionDialogs'
+import { useAuthStore } from '@/stores/authStore'
 import type { BillingConfirmRequest } from '../billing/BillingConfirmDialog'
 import {
   downloadInvoicePdf, downloadReceipt, downloadStatement, useBillingActions, useBillingMonthly, useBillingSummary,
-  useSaveBillingDocument,
+  useCollectionSettings, useSaveBillingDocument,
 } from '../billing/useClientBilling'
 import { money } from '../billing/types'
 import type { LedgerEntry } from '../billing/types'
@@ -36,6 +39,10 @@ export function BillingSection({ clientId, client, addToast, onNewInvoice, onCli
   const monthly = useBillingMonthly(clientId)
   const actions = useBillingActions(clientId, onClientChanged)
   const saveDocument = useSaveBillingDocument(clientId)
+  const collection = useCollectionSettings()
+  const isAdmin = useAuthStore((s) => s.user?.role === 'admin')
+  const [creditTarget, setCreditTarget] = useState<CreditTarget | null>(null)
+  const [promiseOpen, setPromiseOpen] = useState(false)
 
   const [collectInvoice, setCollectInvoice] = useState<any>(null)
   const [accountPayment, setAccountPayment] = useState(false)
@@ -124,6 +131,19 @@ export function BillingSection({ clientId, client, addToast, onNewInvoice, onCli
       }
     },
     busy,
+    isAdmin,
+    onCreditNote: (e) => setCreditTarget({
+      mode: 'credit_note', invoiceId: e.invoice_id!, period: e.detail.period, balanceDue: e.detail.balance_due,
+    }),
+    onVoidCredit: (e) => setConfirm({
+      title: e.detail.kind === 'credit_note' ? `¿Anular la nota de crédito de ${money(e.credit)}?` : `¿Anular el abono de ${money(e.credit)}?`,
+      message: e.detail.kind === 'credit_note'
+        ? 'La factura vuelve a quedar con ese saldo. El movimiento queda tachado en el estado de cuenta.'
+        : 'Se descuenta del saldo a favor. Si el abono ya se aplicó a facturas no se podrá anular.',
+      confirmLabel: 'Anular',
+      run: () => actions.voidCredit.mutateAsync(e.detail.movement_id),
+      successMessage: e.detail.kind === 'credit_note' ? 'Nota de crédito anulada' : 'Abono anulado',
+    }),
   }
 
   const onPaymentRegistered = (payment: any) => {
@@ -159,6 +179,16 @@ export function BillingSection({ clientId, client, addToast, onNewInvoice, onCli
             onRegisterPayment={() => setAccountPayment(true)}
             onNewInvoice={onNewInvoice}
             onApplyCredit={applyCredit}
+            isAdmin={isAdmin}
+            onAddCredit={() => setCreditTarget({ mode: 'manual', autoApply: !!client?.use_auto_credit })}
+            onPromise={() => setPromiseOpen(true)}
+            onCancelPromise={(promiseId) => setConfirm({
+              title: '¿Cancelar la promesa de pago?',
+              message: 'La suspensión automática vuelve a aplicar con las reglas normales desde su próxima ejecución.',
+              confirmLabel: 'Cancelar promesa',
+              run: () => actions.cancelPromise.mutateAsync(promiseId),
+              successMessage: 'Promesa de pago cancelada',
+            })}
           />
           <div className="grid gap-6 lg:grid-cols-2">
             <DebtAgingCard aging={summary.data.aging} total={summary.data.open_balance} />
@@ -192,6 +222,37 @@ export function BillingSection({ clientId, client, addToast, onNewInvoice, onCli
         invoice={editingInvoice}
         onSuccess={() => onClientChanged()}
       />
+
+      {creditTarget && (
+        <CreditDialog
+          target={creditTarget}
+          onClose={() => setCreditTarget(null)}
+          onSubmit={async (amount, text) => {
+            if (creditTarget.mode === 'credit_note') {
+              const r = await actions.creditNote.mutateAsync({ invoiceId: creditTarget.invoiceId, amount, reason: text })
+              addToast(`Nota de crédito de ${money(amount)} emitida. Saldo de la factura: ${money(r.invoice_balance_due)}`, 'success')
+            } else {
+              const r = await actions.addCredit.mutateAsync({ amount, description: text })
+              addToast(r.credit_balance > 0
+                ? `Abono de ${money(amount)} registrado. Saldo a favor: ${money(r.credit_balance)}`
+                : `Abono de ${money(amount)} registrado y aplicado a facturas abiertas`, 'success')
+            }
+          }}
+        />
+      )}
+
+      {promiseOpen && summary.data && (
+        <PromiseDialog
+          maxDays={collection.data?.promise_max_days ?? 7}
+          overdue={summary.data.overdue_balance}
+          openBalance={summary.data.open_balance}
+          onClose={() => setPromiseOpen(false)}
+          onSubmit={async (body) => {
+            const p = await actions.createPromise.mutateAsync(body)
+            addToast(`Promesa de pago registrada hasta el ${p.promised_date.split('-').reverse().join('/')}`, 'success')
+          }}
+        />
+      )}
 
       <BillingConfirmDialog
         request={confirm}
