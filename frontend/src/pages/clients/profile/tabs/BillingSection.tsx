@@ -162,7 +162,7 @@ export function BillingSection({ clientId, client, addToast, onNewInvoice, onCli
           />
           <div className="grid gap-6 lg:grid-cols-2">
             <DebtAgingCard aging={summary.data.aging} total={summary.data.open_balance} />
-            <NextInvoiceCard next={summary.data.next_invoice} />
+            <NextInvoiceCard next={summary.data.next_invoice} stopped={summary.data.billing_stopped} />
           </div>
         </>
       )}

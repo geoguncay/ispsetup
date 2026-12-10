@@ -80,7 +80,7 @@ export function BillingSummaryCard({ summary: s, applyingCredit, onRegisterPayme
           value={s.next_invoice ? money(s.next_invoice.amount) : '—'}
           hint={s.next_invoice
             ? `${s.next_invoice.period} · emisión ${formatDate(s.next_invoice.issue_date, dateFormat)}`
-            : 'Sin plan activo'}
+            : s.billing_stopped ? 'Detenida por suspensión' : 'Sin plan activo'}
         />
         <StatTile
           label="Pagos a tiempo"

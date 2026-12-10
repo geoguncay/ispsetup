@@ -19,6 +19,7 @@ export interface BillingSummary {
   oldest_overdue_days: number
   credit_balance: number
   aging: { current: number; d1_30: number; d31_60: number; d61_90: number; d90_plus: number }
+  billing_stopped: boolean
   next_invoice: {
     period: string
     issue_date: string

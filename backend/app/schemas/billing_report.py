@@ -60,6 +60,8 @@ class BillingSummary(BaseModel):
     credit_balance: float
     aging: DebtAging
     next_invoice: NextInvoiceProjection | None
+    # Suspendido con "Detener la facturación si está suspendido": no se le generan facturas.
+    billing_stopped: bool = False
     estimated_suspension: EstimatedSuspension | None
     window_months: int
     on_time_pct: float | None

@@ -9,7 +9,7 @@ const KIND_LABELS: Record<string, string> = {
 }
 
 /** Próxima factura con el mismo desglose que usará la generación real (plan, servicios, cargos únicos, impuesto). */
-export function NextInvoiceCard({ next }: { next: BillingSummary['next_invoice'] }) {
+export function NextInvoiceCard({ next, stopped }: { next: BillingSummary['next_invoice']; stopped: boolean }) {
   const dateFormat = useDateFormat()
   return (
     <Section
@@ -19,7 +19,11 @@ export function NextInvoiceCard({ next }: { next: BillingSummary['next_invoice']
         : undefined}
     >
       {!next ? (
-        <Empty>El cliente no tiene un plan activo: no se le generará factura.</Empty>
+        <Empty>
+          {stopped
+            ? 'Facturación detenida: el cliente está suspendido y tiene activado «Detener la facturación si está suspendido». Se reanuda al reactivarlo.'
+            : 'El cliente no tiene un plan activo: no se le generará factura.'}
+        </Empty>
       ) : (
         <div className="space-y-3 text-xs">
           <ul className="divide-y divide-border/30">

@@ -88,6 +88,24 @@ def test_summary_next_invoice_projection(db):
     assert nxt["items"][0]["kind"] == "plan"
 
 
+def test_projection_respects_stop_billing_when_suspended(db):
+    c = _client(db)
+    plan = db.query(Plan).first()
+    cp = ClientPlan(cliente_id=c.id, plan_id=plan.id, fecha_inicio=datetime(2020, 1, 1), estado="suspendido")
+    db.add(cp)
+    c.active = False
+    c.stop_billing_when_suspended = True
+    db.commit()
+    summary = billing_summary(db, c)
+    assert summary["billing_stopped"] is True and summary["next_invoice"] is None
+
+    # Si sigue facturando suspendido, la proyección usa el plan suspendido, como la generación mensual.
+    c.stop_billing_when_suspended = False
+    db.commit()
+    summary = billing_summary(db, c)
+    assert summary["billing_stopped"] is False and summary["next_invoice"]["amount"] == 25.0
+
+
 def test_monthly_series(db):
     c = _client(db, auto_apply=False)
     inv = _invoice(db, c)

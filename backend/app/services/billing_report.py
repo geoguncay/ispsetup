@@ -229,8 +229,18 @@ def _active_plan(db: Session, client: Client):
     return cp.plan if cp else None
 
 
+def billing_stopped(client: Client) -> bool:
+    """La generación mensual no factura a este cliente mientras siga suspendido."""
+    return not client.active and bool(client.stop_billing_when_suspended)
+
+
 def next_invoice_projection(db: Session, client: Client, invoices: list[Invoice], now: datetime) -> dict | None:
-    """Próxima factura a emitir: primer periodo sin factura desde el mes en curso, con su desglose real."""
+    """Próxima factura a emitir: primer periodo sin factura desde el mes en curso, con su desglose real.
+
+    Sin proyección si no tiene plan, o si está suspendido con "Detener la facturación si está suspendido"
+    (la generación mensual lo salta mientras dure la suspensión)."""
+    if billing_stopped(client):
+        return None
     plan = _active_plan(db, client)
     if plan is None:
         return None
@@ -325,6 +335,7 @@ def billing_summary(db: Session, client: Client, now: datetime | None = None, mo
         "credit_balance": credit,
         "aging": aging,
         "next_invoice": next_invoice_projection(db, client, invoices, now),
+        "billing_stopped": billing_stopped(client),
         "estimated_suspension": suspension,
         "window_months": months,
         "on_time_pct": round(on_time * 100 / measured, 1) if measured else None,
