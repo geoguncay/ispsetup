@@ -1,6 +1,6 @@
 """system_settings: eliminar ajustes de mensajería, avisos y facturación movidos a planes/clientes
 
-Revision ID: 0018_drop_billing_notification_columns
+Revision ID: 0018_drop_billing_notif
 Revises: 0017_client_billing_policies
 Create Date: 2026-12-12
 
@@ -15,7 +15,7 @@ Idempotente. El downgrade recrea las columnas con sus valores por defecto origin
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0018_drop_billing_notification_columns"
+revision = "0018_drop_billing_notif"
 down_revision = "0017_client_billing_policies"
 branch_labels = None
 depends_on = None

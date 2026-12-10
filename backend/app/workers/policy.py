@@ -43,6 +43,10 @@ TASK_POLICY: dict[str, TaskPolicy] = {
     "app.workers.lb_health.check_all_load_balancers": TaskPolicy(QUEUE_POLL, 50, 60, expires=30),
     # Recursos de los routers (CPU, memoria, temperatura) cada minuto.
     "app.workers.router_resources.sample_router_resources": TaskPolicy(QUEUE_POLL, 50, 60, expires=60),
+    # Presencia de clientes (PPP activo, ARP, ping desde el router) cada minuto.
+    "app.workers.client_presence.check_client_presence": TaskPolicy(QUEUE_POLL, 50, 60, expires=60),
+    # SNMP de las antenas/CPE: tick cada minuto; la ronda corre según el intervalo de Ajustes.
+    "app.workers.cpe_snmp.poll_cpe_snmp": TaskPolicy(QUEUE_POLL, 100, 120, expires=60),
     # Resúmenes y reactivaciones/aplazos (cada 1–5 min).
     "app.workers.lb_traffic.rollup_lb_samples": TaskPolicy(QUEUE_DEFAULT, 240, 270, expires=300),
     "app.workers.suspension.process_scheduled_reactivations": TaskPolicy(QUEUE_DEFAULT, 50, 60, expires=60),

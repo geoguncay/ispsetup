@@ -65,6 +65,14 @@ class SystemSettings(Base):
     # ISPSETUP (IP alcanzable desde los routers para Traffic Flow)
     ispsetup_server_ip: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
+    # ── SNMP de los equipos de clientes (worker cpe_snmp) ──
+    snmp_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    snmp_community_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)  # Fernet
+    snmp_port: Mapped[int] = mapped_column(Integer, nullable=False, default=161, server_default="161")
+    snmp_timeout_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=2, server_default="2")
+    # Cada cuántos minutos se sondean los equipos (Beat dispara cada minuto; la tarea decide).
+    snmp_interval_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=5, server_default="5")
+
     # Facturación 
     billing_generation_time: Mapped[str] = mapped_column(String(5), nullable=False, default="08:00")
     billing_default_payment_day: Mapped[int] = mapped_column(Integer, nullable=False, default=5)

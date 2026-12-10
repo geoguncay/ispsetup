@@ -54,6 +54,46 @@ export interface NmsSettingsRead {
   ispsetup_server_ip: string | null
 }
 
+export interface SnmpSettingsRead {
+  snmp_enabled: boolean
+  snmp_community_set: boolean
+  snmp_port: number
+  snmp_timeout_seconds: number
+  snmp_interval_minutes: number
+}
+
+export interface SnmpSettingsWrite {
+  snmp_enabled?: boolean
+  /** Ausente: se conserva la guardada; '' la borra. */
+  snmp_community?: string
+  snmp_port?: number
+  snmp_timeout_seconds?: number
+  snmp_interval_minutes?: number
+}
+
+/** Lectura SNMP de un equipo (misma forma que la del worker cpe_snmp). */
+export interface SnmpReading {
+  ip?: string
+  reachable: boolean
+  error: string | null
+  vendor: 'ubiquiti' | 'mikrotik' | 'generic' | null
+  sys_descr: string | null
+  sys_name: string | null
+  uptime_seconds: number | null
+  signal_dbm: number | null
+  noise_dbm: number | null
+  ccq: number | null
+  tx_rate_mbps: number | null
+  rx_rate_mbps: number | null
+  quality: number | null
+  capacity: number | null
+  frequency_mhz: number | null
+  ssid: string | null
+  ap_mac: string | null
+  /** Con qué versión respondió (solo en la prueba). */
+  snmp_version?: 'v2c' | 'v1' | null
+}
+
 export interface BillingSettings {
   billing_generation_time: string
   billing_default_payment_day: number
@@ -90,6 +130,7 @@ export interface SystemSettingsRead {
   maintenance: MaintenanceSettings
   integrations: IntegrationSettingsRead
   ispsetup: NmsSettingsRead
+  snmp: SnmpSettingsRead
   billing: BillingSettings
   suspension: SuspensionSettings
   catalogs: CatalogSettings
@@ -185,6 +226,16 @@ export async function updateIntegrations(payload: IntegrationSettingsWrite) {
 export async function updateNms(payload: Partial<NmsSettingsRead>) {
   const { data } = await api.put('/settings/system/ispsetup', payload)
   return data as NmsSettingsRead
+}
+
+export async function updateSnmp(payload: SnmpSettingsWrite) {
+  const { data } = await api.put('/settings/system/snmp', payload)
+  return data as SnmpSettingsRead
+}
+
+export async function testSnmpDevice(payload: { ip: string; community?: string }) {
+  const { data } = await api.post('/settings/system/snmp/test', payload)
+  return data as SnmpReading
 }
 
 export async function updateBilling(payload: Partial<BillingSettings>) {

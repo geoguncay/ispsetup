@@ -21,6 +21,7 @@ class ClientInventoryItemCreate(BaseModel):
     # IP propia del equipo; ignorada si `uses_client_ip` es True (usa la de la conexión del cliente).
     ip_address: str | None = Field(default=None, max_length=45)
     uses_client_ip: bool = False
+    snmp_enabled: bool = False
     notes: str | None = None
 
     @field_validator("ip_address")
@@ -45,6 +46,7 @@ class ClientInventoryItemResponse(BaseModel):
     # Con `uses_client_ip` True es la IP actual de la conexión del cliente.
     ip_address: str | None = None
     uses_client_ip: bool = False
+    snmp_enabled: bool = False
     notes: str | None = None
     assigned_at: datetime
     # Campos del item de inventario
@@ -239,6 +241,26 @@ class SuspensionLogResponse(BaseModel):
     user_name: str | None = None
 
 
+class ClientConnectionStatus(BaseModel):
+    """Estado de conexión visto desde el router (worker client_presence)."""
+    model_config = {"from_attributes": True}
+
+    online: bool
+    # Sin datos recientes (el router no responde o el worker no corre): no fiarse de `online`.
+    stale: bool = False
+    source: str | None = None          # "ppp" | "arp" | "ping"
+    ip_detected: str | None = None
+    mac_detected: str | None = None
+    mac_mismatch: bool = False
+    latency_ms: float | None = None
+    packet_loss: int | None = None
+    jitter_ms: float | None = None
+    last_seen_at: datetime | None = None
+    last_ping_at: datetime | None = None
+    offline_since: datetime | None = None
+    checked_at: datetime
+
+
 # Schema de respuesta de Cliente
 class ClientResponse(ClientBase):
     model_config = {"from_attributes": True}
@@ -263,6 +285,7 @@ class ClientResponse(ClientBase):
     pending_plan_id: uuid.UUID | None = None
     pending_plan_requested_at: datetime | None = None
     pending_plan: PlanResponse | None = None
+    connection_status: ClientConnectionStatus | None = None
 
 
 # Schema de respuesta de listado de clientes con paginación

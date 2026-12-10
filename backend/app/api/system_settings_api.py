@@ -7,9 +7,12 @@ from fastapi import APIRouter, HTTPException, status
 
 from app.core.database import _is_sqlite
 from app.core.deps import AdminOnly, CurrentUser, DBSession
-from app.core.security import encrypt_secret
+from app.core.security import decrypt_secret, encrypt_secret
 from app.models.system_settings import SystemSettings
 from app.schemas.system_settings import (
+    SnmpSettings,
+    SnmpSettingsRead,
+    SnmpTestRequest,
     BackupResult,
     BillingDueDateSettingsRead,
     BillingSettings,
@@ -84,6 +87,16 @@ def _to_ispsetup_read(cfg: SystemSettings) -> NmsSettingsRead:
     return NmsSettingsRead(ispsetup_server_ip=cfg.ispsetup_server_ip)
 
 
+def _to_snmp_read(cfg: SystemSettings) -> SnmpSettingsRead:
+    return SnmpSettingsRead(
+        snmp_enabled=bool(cfg.snmp_enabled),
+        snmp_community_set=bool(cfg.snmp_community_encrypted),
+        snmp_port=cfg.snmp_port or 161,
+        snmp_timeout_seconds=cfg.snmp_timeout_seconds or 2,
+        snmp_interval_minutes=cfg.snmp_interval_minutes or 5,
+    )
+
+
 def _to_suspension_read(cfg: SystemSettings) -> SuspensionSettingsRead:
     return SuspensionSettingsRead(
         suspension_automatic=cfg.suspension_automatic,
@@ -140,6 +153,7 @@ def get_system_settings(db: DBSession, _: AdminOnly) -> SystemSettingsRead:
         maintenance=MaintenanceSettingsRead.model_validate(cfg),
         integrations=_to_integrations_read(cfg),
         ispsetup=_to_ispsetup_read(cfg),
+        snmp=_to_snmp_read(cfg),
         billing=BillingSettingsRead.model_validate(cfg),
         suspension=_to_suspension_read(cfg),
         catalogs=_to_catalogs_read(cfg),
@@ -282,6 +296,56 @@ def update_ispsetup_settings(
         detail=audit_detail("Ajustes de ISPSETUP actualizados", fields_changed=sorted(payload.model_fields_set)),
     )
     return _to_ispsetup_read(cfg)
+
+
+@router.put("/system/snmp", response_model=SnmpSettingsRead)
+def update_snmp_settings(payload: SnmpSettings, db: DBSession, current_user: AdminOnly) -> SnmpSettingsRead:
+    cfg = _get_or_create(db)
+    data = payload.model_dump(exclude_unset=True)
+    if "snmp_community" in data:
+        community = (data.pop("snmp_community") or "").strip()
+        cfg.snmp_community_encrypted = encrypt_secret(community) if community else None
+    for field, value in data.items():
+        if value is not None:
+            setattr(cfg, field, value)
+    if cfg.snmp_enabled and not cfg.snmp_community_encrypted:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Para activar el monitoreo SNMP hay que indicar la community.")
+    db.commit()
+    db.refresh(cfg)
+    log_event(
+        db, AuditAction.UPDATE_SNMP_SETTINGS,
+        entity_type="SystemSettings",
+        user_id=current_user.id, user_name=current_user.name,
+        # La community no se registra: solo que cambió.
+        detail=audit_detail("Ajustes de SNMP actualizados", fields_changed=sorted(payload.model_fields_set)),
+    )
+    return _to_snmp_read(cfg)
+
+
+@router.post("/system/snmp/test")
+async def test_snmp_device(payload: SnmpTestRequest, db: DBSession, _: AdminOnly) -> dict:
+    """Lee un equipo por SNMP con la community guardada (o la indicada) para comprobar la activación."""
+    import ipaddress
+
+    from app.services.snmp.cpe import SnmpClient
+
+    try:
+        ip = str(ipaddress.ip_address(payload.ip.strip()))
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="La IP no es válida") from None
+    cfg = _get_or_create(db)
+    community = (payload.community or "").strip() or (
+        decrypt_secret(cfg.snmp_community_encrypted) if cfg.snmp_community_encrypted else ""
+    )
+    if not community:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Indica una community para probar.")
+    client = SnmpClient(community, port=cfg.snmp_port or 161, timeout=cfg.snmp_timeout_seconds or 2)
+    try:
+        reading = (await client.read_many([ip]))[ip]
+    finally:
+        client.close()
+    return {"ip": ip, **reading.as_dict()}
 
 
 @router.put("/system/billing", response_model=BillingSettingsRead)

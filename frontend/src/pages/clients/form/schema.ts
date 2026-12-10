@@ -49,6 +49,8 @@ export interface SelectedInventoryItem {
   mac: string
   ip_address: string
   uses_client_ip: boolean
+  /** Sondear el equipo por SNMP (señal, CCQ, tasas). Requiere SNMP activo en el equipo. */
+  snmp_enabled: boolean
   notes: string
 }
 

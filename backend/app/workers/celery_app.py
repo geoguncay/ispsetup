@@ -24,6 +24,8 @@ celery_app = Celery(
         "app.workers.backup",
         "app.workers.client_import",
         "app.workers.router_resources",
+        "app.workers.client_presence",
+        "app.workers.cpe_snmp",
     ],
 )
 
@@ -70,6 +72,17 @@ celery_app.conf.update(
         # Recursos de los routers (CPU, memoria, disco, temperatura, sesiones) cada minuto
         "sample-router-resources": {
             "task": "app.workers.router_resources.sample_router_resources",
+            "schedule": 60.0,  # segundos
+        },
+        # Estado de conexión de los clientes (PPP activo, ARP, leases, ping) cada minuto
+        "check-client-presence": {
+            "task": "app.workers.client_presence.check_client_presence",
+            "schedule": 60.0,  # segundos
+        },
+        # Señal, CCQ y tasas de las antenas/CPE por SNMP. Beat la dispara cada minuto y la tarea
+        # solo corre cuando toca según el intervalo de Ajustes (snmp_interval_minutes).
+        "poll-cpe-snmp": {
+            "task": "app.workers.cpe_snmp.poll_cpe_snmp",
             "schedule": 60.0,  # segundos
         },
         # Verificación diaria de suspensiones a la 1:00 AM

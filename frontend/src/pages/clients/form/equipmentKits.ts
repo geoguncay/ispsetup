@@ -53,6 +53,7 @@ export function newKitItem(slotLabel: string): SelectedInventoryItem {
     mac: '',
     ip_address: '',
     uses_client_ip: false,
+    snmp_enabled: false,
     notes: '',
   }
 }

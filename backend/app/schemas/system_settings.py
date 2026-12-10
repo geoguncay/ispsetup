@@ -129,6 +129,30 @@ class NmsSettingsRead(BaseModel):
     ispsetup_server_ip: str | None
 
 
+# ── SNMP de los equipos de clientes ─────────────────────────────────────────
+class SnmpSettings(BaseModel):
+    snmp_enabled: bool | None = None
+    # None/ausente: se conserva; "" la borra.
+    snmp_community: str | None = Field(default=None, max_length=64)
+    snmp_port: int | None = Field(default=None, ge=1, le=65535)
+    snmp_timeout_seconds: int | None = Field(default=None, ge=1, le=10)
+    snmp_interval_minutes: int | None = Field(default=None, ge=1, le=60)
+
+
+class SnmpSettingsRead(BaseModel):
+    snmp_enabled: bool
+    snmp_community_set: bool
+    snmp_port: int
+    snmp_timeout_seconds: int
+    snmp_interval_minutes: int
+
+
+class SnmpTestRequest(BaseModel):
+    ip: str = Field(max_length=45)
+    # Opcional: probar una community antes de guardarla.
+    community: str | None = Field(default=None, max_length=64)
+
+
 # ── Facturación (migrado desde localStorage isp_billing_*) ────────────────
 class BillingSettings(BaseModel):
     billing_generation_time: str | None = Field(default=None, max_length=5)
@@ -195,6 +219,7 @@ class SystemSettingsRead(BaseModel):
     maintenance: MaintenanceSettingsRead
     integrations: IntegrationSettingsRead
     ispsetup: NmsSettingsRead
+    snmp: SnmpSettingsRead
     billing: BillingSettingsRead
     suspension: SuspensionSettingsRead
     catalogs: CatalogSettingsRead

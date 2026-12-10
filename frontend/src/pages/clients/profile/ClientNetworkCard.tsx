@@ -1,6 +1,81 @@
 import { useState } from 'react'
-import { Wifi, Eye, EyeOff } from 'lucide-react'
+import { Wifi, Eye, EyeOff, AlertTriangle } from 'lucide-react'
 import { InfoRow } from './InfoRow'
+import { ConnectionDot } from '../ConnectionDot'
+import {
+  connectionState, CONNECTION_LABELS, SOURCE_LABELS, formatJitter, formatLatency, jitterTone, timeAgo,
+  type ClientConnectionStatus,
+} from '../connectionStatus'
+
+const JITTER_TONES = { good: 'text-emerald-400', warn: 'text-amber-400', bad: 'text-rose-400', none: 'text-muted-foreground' }
+
+/** Filas del estado de conexión medido desde el router. */
+function ConnectionRows({ status, expectedMac, registeredIp }: { status: ClientConnectionStatus | null; expectedMac?: string | null; registeredIp?: string | null }) {
+  if (!status) {
+    return <InfoRow label="Estado" value={<span className="text-muted-foreground font-normal">Aún sin datos del router</span>} />
+  }
+  const state = connectionState(status)
+  return (
+    <>
+      <InfoRow
+        label="Estado"
+        value={
+          <span className="inline-flex items-center gap-2">
+            {state === 'online' && status.source && (
+              <span className="font-normal text-muted-foreground">({SOURCE_LABELS[status.source]})</span>
+            )}
+            <ConnectionDot status={status} />            
+            {CONNECTION_LABELS[state]}
+
+          </span>
+        }
+      />
+      {state !== 'online' && (
+        <InfoRow
+          label="Visto por última vez"
+          value={status.last_seen_at ? timeAgo(status.last_seen_at) : 'Nunca'}
+        />
+      )}
+      <InfoRow
+        label="Latencia (ping)"
+        value={
+          <span title={status.last_ping_at ? `Medido ${timeAgo(status.last_ping_at)}` : undefined}>{formatLatency(status)}</span>
+        }
+        mono
+      />
+      <InfoRow
+        label="Jitter"
+        mono
+        value={
+          <span
+            className={JITTER_TONES[jitterTone(status.jitter_ms)]}
+            title="Variación de la latencia entre pings. Menos de 10 ms es bueno; más de 30 ms afecta llamadas y juegos."
+          >
+            {formatJitter(status.jitter_ms)}
+          </span>
+        }
+      />
+      {status.ip_detected && status.ip_detected !== registeredIp && <InfoRow label="IP detectada" value={status.ip_detected} mono />}
+      {status.mac_detected && (
+        <InfoRow
+          label="MAC detectada"
+          mono
+          value={
+            status.mac_mismatch ? (
+              <span
+                className="inline-flex items-center gap-1.5 text-amber-400"
+                title={`No coincide con la MAC registrada${expectedMac ? ` (${expectedMac})` : ''}: posible cambio de equipo o clonación`}
+              >
+                <AlertTriangle className="w-3.5 h-3.5" />
+                {status.mac_detected}
+              </span>
+            ) : status.mac_detected
+          }
+        />
+      )}
+    </>
+  )
+}
 
 /** Conectividad y red: medio, router, sitio y credenciales (la contraseña PPPoE se oculta por defecto). */
 export function ClientNetworkCard({ client }: { client: any }) {
@@ -19,6 +94,7 @@ export function ClientNetworkCard({ client }: { client: any }) {
         />
         <InfoRow label="Asignación de IP" value={client.access_method === 'static' ? 'IP Estática' : 'PPPoE'} />
         <InfoRow label="Router" value={client.router_name ?? '—'} />
+        <ConnectionRows status={client.connection_status ?? null} expectedMac={client.static_ip?.mac} registeredIp={client.static_ip?.ip} />
         <InfoRow
           label="Sitio / Ubicación"
           value={

@@ -29,6 +29,8 @@ class ClientInventoryItem(Base):
     # usa la IP de la conexión del cliente y la API devuelve esa IP en lugar de ésta.
     ip_address: Mapped[str | None] = mapped_column(String(45), nullable=True)
     uses_client_ip: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
+    # Sondear el equipo por SNMP (worker cpe_snmp). Requiere SNMP activo en el equipo.
+    snmp_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     assigned_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

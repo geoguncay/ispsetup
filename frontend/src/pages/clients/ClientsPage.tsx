@@ -15,6 +15,8 @@ import { ClientFormDialog } from '@/pages/clients/ClientFormDialog'
 import { BulkManagementDialog } from '@/pages/clients/BulkManagementDialog'
 import { useDateFormat, useTimeFormat } from '@/hooks/useDateFormat'
 import { formatDate, formatDateTime } from '@/lib/utils'
+import { ConnectionDot } from '@/pages/clients/ConnectionDot'
+import type { ClientConnectionStatus } from '@/pages/clients/connectionStatus'
 
 interface Client {
   id: string
@@ -39,6 +41,7 @@ interface Client {
   created_at: string
   site_id?: string | null
   site_name?: string | null
+  connection_status?: ClientConnectionStatus | null
 }
 
 interface RouterOption {
@@ -440,8 +443,12 @@ export function ClientsPage() {
                       >
                         <td>
                           <div className="flex items-center gap-3">
-                            <div className="w-8 h-8 bg-brand-900/30 rounded-lg flex items-center justify-center border border-brand-800/50 shrink-0">
+                            <div className="relative w-8 h-8 bg-brand-900/30 rounded-lg flex items-center justify-center border border-brand-800/50 shrink-0">
                               <Users className="w-4 h-4 text-brand-400" />
+                              <ConnectionDot
+                                status={client.connection_status}
+                                className="absolute -top-1 -right-1 ring-2 ring-background"
+                              />
                             </div>
                             <span className="font-semibold text-foreground text-sm">
                               {client.last_name || client.full_name}
@@ -468,6 +475,8 @@ export function ClientsPage() {
                         <td className="hidden sm:table-cell font-mono text-xs text-foreground font-semibold">
                           {client.static_ip?.ip ? (
                             client.static_ip.ip
+                          ) : client.connection_status?.ip_detected ? (
+                            <span title="IP de la sesión PPPoE detectada en el router">{client.connection_status.ip_detected}</span>
                           ) : (
                             <span className="text-muted-foreground font-normal italic">—</span>
                           )}

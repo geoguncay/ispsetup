@@ -10,6 +10,7 @@ import { saveButtonClass } from '@/lib/utils'
 import { useFormDirty } from '@/hooks/useFormDirty'
 import { ZeroTierSettingsSection } from '@/pages/settings/ZeroTierSettingsSection'
 import { IspsetupSettingsSection } from '@/pages/settings/IspsetupSettingsSection'
+import { SnmpSettingsSection } from '@/pages/settings/SnmpSettingsSection'
 
 type StatusSetter = (msg: { type: 'success' | 'error'; text: string } | null) => void
 
@@ -100,6 +101,7 @@ export function IntegrationsTab({ isAdmin, setStatusMessage }: { isAdmin: boolea
   return (
     <div className="space-y-6 animate-fade-in">
       <IspsetupSettingsSection setStatusMessage={setStatusMessage} />
+      <SnmpSettingsSection setStatusMessage={setStatusMessage} />
       <ZeroTierSettingsSection setStatusMessage={setStatusMessage} />
 
       {isLoading || !data ? (

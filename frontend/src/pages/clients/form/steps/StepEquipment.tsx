@@ -161,6 +161,18 @@ export function StepEquipment({ ctx }: { ctx: ClientFormCtx }) {
                 </p>
               )}
 
+              <label
+                className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none"
+                title="Lee señal, ruido, CCQ y tasas del equipo periódicamente (intervalo en Ajustes → Integraciones). El equipo debe tener SNMP activo con la community configurada en Ajustes → Integraciones."
+              >
+                <input
+                  type="checkbox"
+                  checked={item.snmp_enabled}
+                  onChange={(e) => update(index, { snmp_enabled: e.target.checked })}
+                />
+                Monitorear por SNMP (señal, CCQ, tasas)
+              </label>
+
               <input
                 type="text"
                 placeholder="Notas"

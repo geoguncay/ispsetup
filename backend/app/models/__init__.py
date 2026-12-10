@@ -25,6 +25,8 @@ from app.models.inventory import InventoryItem
 from app.models.system_settings import SystemSettings
 from app.models.audit_log import AuditLog
 from app.models.client_inventory import ClientInventoryItem
+from app.models.client_status import ClientStatus
+from app.models.equipment_snmp import EquipmentSnmpSample, EquipmentSnmpStatus
 from app.models.router_sync_queue import RouterSyncQueue
 from app.models.router_resource_sample import RouterResourceSample
 from app.models.client_import_job import ClientImportJob

@@ -522,6 +522,7 @@ export function useClientForm({ open, client, onSuccess }: UseClientFormArgs) {
             mac: a.mac ?? '',
             ip_address: a.ip_address ?? '',
             uses_client_ip: !!a.uses_client_ip,
+            snmp_enabled: !!a.snmp_enabled,
             notes: a.notes ?? '',
           })) ?? []
           setSelectedInventoryItems(initialItems)
@@ -593,6 +594,7 @@ export function useClientForm({ open, client, onSuccess }: UseClientFormArgs) {
         mac: item.mac || null,
         ip_address: item.uses_client_ip ? null : (item.ip_address.trim() || null),
         uses_client_ip: item.uses_client_ip,
+        snmp_enabled: item.snmp_enabled,
         notes: item.notes || null,
       }))
       delete payload.document_type

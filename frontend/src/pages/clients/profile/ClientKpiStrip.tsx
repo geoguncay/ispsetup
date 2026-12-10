@@ -6,6 +6,7 @@ import { useDateFormat } from '@/hooks/useDateFormat'
 import { formatDate } from '@/lib/utils'
 import { formatVolume } from '@/lib/traffic'
 import type { ClientProfileTab } from './types'
+import { connectionState, CONNECTION_LABELS, formatJitter, formatLatency, timeAgo } from '../connectionStatus'
 
 interface KpiProps {
   icon: ComponentType<{ className?: string }>
@@ -74,6 +75,31 @@ export function ClientKpiStrip({ clientId: id, client, activeSession, onSelectTa
 
   const isPppoe = client.access_method === 'pppoe'
 
+  // Estado medido desde el router (PPP activo, ARP, ping). Sin él, se cae a la sesión PPPoE.
+  const status = client.connection_status
+  const state = status ? connectionState(status) : null
+  const ip = status?.ip_detected ?? activeSession?.ip_address ?? client.static_ip?.ip ?? client.pppoe_secret?.ppp_username
+  const connection = state
+    ? {
+        value: CONNECTION_LABELS[state],
+        hint:
+          state === 'online'
+            ? [
+                ip,
+                status.packet_loss != null ? formatLatency(status) : null,
+                status.jitter_ms != null ? `jitter ${formatJitter(status.jitter_ms)}` : null,
+              ].filter(Boolean).join(' · ')
+            : state === 'offline'
+              ? status.last_seen_at ? `Visto ${timeAgo(status.last_seen_at)}` : 'Nunca visto desde el router'
+              : 'Sin datos recientes del router',
+        tone: (state === 'online' ? (status.packet_loss ? 'warn' : 'good') : state === 'offline' ? 'bad' : 'default') as KpiProps['tone'],
+      }
+    : {
+        value: isPppoe ? (activeSession ? 'Conectado' : 'Desconectado') : 'IP estática',
+        hint: isPppoe ? (activeSession?.ip_address ?? client.pppoe_secret?.ppp_username) : client.static_ip?.ip,
+        tone: (isPppoe && activeSession ? 'good' : 'default') as KpiProps['tone'],
+      }
+
   return (
     <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
       <Kpi
@@ -106,9 +132,9 @@ export function ClientKpiStrip({ clientId: id, client, activeSession, onSelectTa
       <Kpi
         icon={Wifi}
         label="Conexión"
-        value={isPppoe ? (activeSession ? 'Conectado' : 'Desconectado') : 'IP estática'}
-        hint={isPppoe ? (activeSession?.ip_address ?? client.pppoe_secret?.ppp_username) : client.static_ip?.ip}
-        tone={isPppoe ? (activeSession ? 'good' : 'default') : 'default'}
+        value={connection.value}
+        hint={connection.hint}
+        tone={connection.tone}
         onClick={() => onSelectTab('service')}
       />
     </div>

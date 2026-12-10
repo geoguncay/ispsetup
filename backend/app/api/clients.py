@@ -5,11 +5,11 @@ import ipaddress
 import re
 import uuid
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, File, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.services.router.plan_params import plan_burst_kwargs
 from app.core.deps import AdminOnly, AdminOrTechnician, CurrentUser, DBSession
@@ -63,6 +63,7 @@ from app.services.router.queue import (
     get_clean_parent_name,
 )
 from app.schemas.client import (
+    ClientConnectionStatus,
     ClientCreate,
     ClientListResponse,
     ClientPlanResponse,
@@ -168,6 +169,7 @@ def _enrich_client(client: Client, db: Session) -> dict:
                 else assignment.ip_address
             ),
             "uses_client_ip": assignment.uses_client_ip,
+            "snmp_enabled": assignment.snmp_enabled,
             "notes": assignment.notes,
             "assigned_at": assignment.assigned_at,
             "item_name": item.name if item else None,
@@ -176,7 +178,22 @@ def _enrich_client(client: Client, db: Session) -> dict:
             "item_category": item.category if item else None,
         })
     data["inventory_items"] = inventory_items
+    data["connection_status"] = _connection_status(client)
 
+    return data
+
+
+# Más de esto sin una ronda del worker de presencia (cada 60 s) = datos viejos.
+CONNECTION_STATUS_STALE_AFTER = timedelta(minutes=5)
+
+
+def _connection_status(client: Client) -> dict | None:
+    status = client.connection_status
+    if status is None:
+        return None
+    data = ClientConnectionStatus.model_validate(status).model_dump()
+    checked_at = status.checked_at if status.checked_at.tzinfo else status.checked_at.replace(tzinfo=timezone.utc)
+    data["stale"] = datetime.now(timezone.utc) - checked_at > CONNECTION_STATUS_STALE_AFTER
     return data
 
 
@@ -261,7 +278,7 @@ def list_clients(
         query = query.order_by(sort_column.desc())
 
     total = query.count()
-    items = query.offset(skip).limit(limit).all()
+    items = query.options(selectinload(Client.connection_status)).offset(skip).limit(limit).all()
 
     enriched_items = [_enrich_client(item, db) for item in items]
     return ClientListResponse(items=enriched_items, total=total)
@@ -423,6 +440,7 @@ def create_client(payload: ClientCreate, db: DBSession, current_user: AdminOrTec
                 mac=item_data.mac,
                 ip_address=None if item_data.uses_client_ip else item_data.ip_address,
                 uses_client_ip=item_data.uses_client_ip,
+                snmp_enabled=item_data.snmp_enabled,
                 notes=item_data.notes,
             )
             db.add(assignment)
@@ -933,6 +951,7 @@ def update_client(
                 mac=item_data.get("mac"),
                 ip_address=None if item_data.get("uses_client_ip") else item_data.get("ip_address"),
                 uses_client_ip=bool(item_data.get("uses_client_ip")),
+                snmp_enabled=bool(item_data.get("snmp_enabled")),
                 notes=item_data.get("notes"),
             )
             db.add(assignment)
@@ -1899,6 +1918,59 @@ def delete_client_document(
         user_id=current_user.id, user_name=current_user.name,
         detail=audit_detail("Documento eliminado", filename=filename),
     )
+
+
+SNMP_RANGES = {"24h": timedelta(hours=24), "7d": timedelta(days=7)}
+
+
+@router.get("/{client_id}/equipment-snmp")
+def get_client_equipment_snmp(
+    client_id: uuid.UUID, db: DBSession, _: AdminOrTechnician, range: str = "24h"
+) -> dict:
+    """Última lectura SNMP y serie de señal/CCQ/tasas de los equipos del cliente."""
+    from app.models.equipment_snmp import EquipmentSnmpSample, EquipmentSnmpStatus
+    from app.services.snmp.store import SAMPLE_FIELDS, equipment_ip
+
+    client = db.get(Client, client_id)
+    if not client:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cliente no encontrado")
+    if range not in SNMP_RANGES:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Rango no válido (24h o 7d)")
+    cfg = db.query(SystemSettings).first()
+    since = datetime.now(timezone.utc) - SNMP_RANGES[range]
+    statuses = {s.ip: s for s in db.query(EquipmentSnmpStatus).filter(EquipmentSnmpStatus.client_id == client_id)}
+
+    devices = []
+    for item in client.inventory_items:
+        if not item.snmp_enabled:
+            continue
+        ip = equipment_ip(item, client)
+        st = statuses.get(ip) if ip else None
+        samples = []
+        if ip:
+            rows = (
+                db.query(EquipmentSnmpSample)
+                .filter(EquipmentSnmpSample.client_id == client_id, EquipmentSnmpSample.ip == ip,
+                        EquipmentSnmpSample.timestamp >= since)
+                .order_by(EquipmentSnmpSample.timestamp)
+                .all()
+            )
+            samples = [{"timestamp": r.timestamp, **{f: getattr(r, f) for f in SAMPLE_FIELDS}} for r in rows]
+        devices.append({
+            "inventory_assignment_id": item.id,
+            "item_name": item.inventory_item.name if item.inventory_item else None,
+            "ip": ip,
+            "status": None if st is None else {
+                c.name: getattr(st, c.name) for c in EquipmentSnmpStatus.__table__.columns if c.name != "client_id"
+            },
+            "samples": samples,
+        })
+    return {
+        "enabled": bool(cfg and cfg.snmp_enabled and cfg.snmp_community_encrypted),
+        "interval_minutes": (cfg.snmp_interval_minutes if cfg else None) or 5,
+        "range": range,
+        "devices": devices,
+    }
 
 
 @router.get("/{client_id}/traffic", response_model=TrafficResponse)

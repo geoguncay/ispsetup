@@ -92,6 +92,8 @@ class Client(Base):
     documents = relationship("ClientDocument", back_populates="client", cascade="all, delete-orphan")
     custom_services = relationship("CustomService", secondary=client_custom_services_association)
     inventory_items = relationship("ClientInventoryItem", back_populates="client", cascade="all, delete-orphan")
+    # Estado de conexión visto desde el router (worker client_presence).
+    connection_status = relationship("ClientStatus", back_populates="client", uselist=False, cascade="all, delete-orphan")
 
     @property
     def site_id(self) -> uuid.UUID | None:
