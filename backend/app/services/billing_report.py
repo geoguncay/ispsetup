@@ -136,7 +136,8 @@ def build_ledger(db: Session, client: Client, now: datetime | None = None) -> li
             description=description, charge=money(inv.amount), status=status,
             affects_balance=inv.status != "cancelled", invoice_id=str(inv.id),
             detail={
-                "period": inv.period, "due_date": inv.due_date, "amount_paid": money(inv.amount_paid),
+                "period": inv.period, "concept": inv.concept, "issue_date": inv.issue_date,
+                "due_date": inv.due_date, "amount_paid": money(inv.amount_paid),
                 "balance_due": inv.balance_due, "paid_at": inv.paid_at, "cancel_reason": inv.cancel_reason,
                 "items": [
                     {"description": i.description, "kind": i.kind, "amount": money(i.amount),
@@ -162,7 +163,7 @@ def build_ledger(db: Session, client: Client, now: datetime | None = None) -> li
         rows.append(LedgerRow(
             id=f"payment:{pay.id}", type="payment", date=naive(pay.payment_date),
             document=f"Recibo {_receipt_code(pay.id)}",
-            description=f"Pago · {pay.method}" + (f" · facturas {periods}" if periods else " · abono a cuenta"),
+            description=f"Aplicado a facturas {periods}" if periods else "Abono a cuenta (saldo a favor)",
             credit=money(pay.amount), status=pay.status, affects_balance=pay.status != "cancelled",
             payment_id=str(pay.id),
             detail={

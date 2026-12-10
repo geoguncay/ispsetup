@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 
 interface InfoRowProps {
-  label: string
+  label: ReactNode
   value: ReactNode
   mono?: boolean
   breakAll?: boolean

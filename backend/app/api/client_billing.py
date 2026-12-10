@@ -10,9 +10,13 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query, status
 
 from app.core.deps import AdminOrTechnician, DBSession
+from app.models.audit_log import AuditLog
 from app.models.client import Client
+from app.models.invoice import Invoice
+from app.models.payment import ClientPayment
 from app.schemas.billing_report import (
     ApplyCreditResult,
+    BillingAuditEvent,
     BillingSummary,
     LedgerPage,
     MonthlyBillingPoint,
@@ -124,3 +128,40 @@ def apply_client_credit(client_id: uuid.UUID, db: DBSession, current_user: Admin
         detail=audit_detail("Saldo a favor aplicado", applied=applied, remaining=remaining),
     )
     return {"applied": applied, "credit_balance": remaining}
+
+
+@router.get("/{client_id}/billing/audit", response_model=list[BillingAuditEvent])
+def get_billing_audit(
+    client_id: uuid.UUID, db: DBSession, _: AdminOrTechnician,
+    invoice_id: uuid.UUID | None = None,
+    payment_id: uuid.UUID | None = None,
+):
+    """
+    Historial de auditoría de una factura o un pago del cliente (quién la creó, editó, cobró o anuló).
+    Para técnicos y admins: el registro de auditoría completo sigue siendo solo de admins.
+    """
+    if (invoice_id is None) == (payment_id is None):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Indica invoice_id o payment_id.")
+    entity = db.get(Invoice, invoice_id) if invoice_id else db.get(ClientPayment, payment_id)
+    if entity is None or entity.client_id != client_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Documento no encontrado para este cliente")
+
+    entity_ids = {str(entity.id)}
+    if invoice_id:
+        # Los cobros se registran sobre el pago: se suman los de los pagos aplicados a la factura.
+        entity_ids |= {str(a.payment_id) for a in entity.allocations}
+    logs = (
+        db.query(AuditLog)
+        .filter(AuditLog.entity_id.in_(entity_ids))
+        .order_by(AuditLog.created_at.asc())
+        .limit(200)
+        .all()
+    )
+    return [
+        {
+            "action": log.action, "created_at": log.created_at, "user_name": log.user_name,
+            "summary": (log.detail or {}).get("summary") if isinstance(log.detail, dict) else None,
+            "entity_type": log.entity_type, "entity_id": log.entity_id,
+        }
+        for log in logs
+    ]

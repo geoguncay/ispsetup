@@ -132,3 +132,20 @@ def test_api_billing_endpoints(api, db):
     assert api.get(f"/api/invoices/{new_id}").json()["status"] == "partial"
     assert api.post(f"/api/clients/{client_id}/billing/apply-credit").status_code == 400
     assert api.get("/api/clients/00000000-0000-0000-0000-000000000000/billing/summary").status_code == 404
+
+
+def test_api_billing_audit(api, db):
+    c = _client(db)
+    other = _client(db, cedula="0102030405")
+    inv = _invoice(db, c)
+    foreign = _invoice(db, other)
+    client_id, invoice_id, foreign_id = c.id, inv.id, foreign.id
+    db.close()
+    api.put(f"/api/invoices/{invoice_id}", json={"concept": "Mensualidad"})
+    api.post("/api/payments", json={"invoice_id": str(invoice_id), "amount": 25, "method": "cash"})
+
+    events = api.get(f"/api/clients/{client_id}/billing/audit", params={"invoice_id": str(invoice_id)}).json()
+    assert [e["action"] for e in events] == ["UPDATE_INVOICE", "CREATE_PAYMENT"]
+    assert events[0]["summary"] == "Factura editada" and events[0]["user_name"] == "Admin"
+    assert api.get(f"/api/clients/{client_id}/billing/audit", params={"invoice_id": str(foreign_id)}).status_code == 404
+    assert api.get(f"/api/clients/{client_id}/billing/audit").status_code == 400

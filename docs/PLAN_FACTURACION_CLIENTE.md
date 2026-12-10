@@ -159,6 +159,21 @@ Carpeta `frontend/src/pages/clients/profile/billing/`:
 - Estados vacíos y de carga coherentes; vista móvil en tarjetas.
 - `BillingTab.tsx` y `PlansTab.tsx` se retiran cuando la nueva versión esté completa.
 
+**Estado (2026-12-10): implementada.** Carpeta `frontend/src/pages/clients/profile/billing/`
+(`BillingSummaryCard`, `DebtAgingCard`, `NextInvoiceCard`, `BillingMonthlyChart`, `LedgerTable`,
+`LedgerRowDetail`, `BillingConfirmDialog`, `useClientBilling`), montada en `tabs/BillingSection.tsx`.
+`BillingTab.tsx` y `PlansTab.tsx` se retiraron. Notas:
+
+- Reutiliza `stats/chartKit` y `stats/chartTheme` (colores ya validados con la skill dataviz). La gráfica
+  mensual es de barras agrupadas en un solo eje, con leyenda, tooltip y vista de tabla; el saldo al
+  cierre va como texto, no como segundo eje.
+- Nuevo `GET /clients/{id}/billing/audit` (técnicos y admins) para el historial por factura/pago.
+- `PaymentRegisterDialog` admite abono a cuenta (`account`) y avisa cómo se aplicó el pago.
+- Exportación CSV del estado de cuenta (todas las filas del filtro). El PDF/Excel es la Fase 4.
+- Los filtros no van en la URL todavía (la pestaña sí).
+- Sin botón "Editar" en Parámetros: el cambio se hace desde Editar cliente → Facturación (el perfil lo
+  mantiene otra rama de trabajo).
+
 ### Fase 4 — Documentos para el cliente
 
 - **PDF de factura** con líneas e impuestos (`GET /invoices/{id}/pdf`), datos fiscales de la empresa.

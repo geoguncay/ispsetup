@@ -1,5 +1,7 @@
 /**
- * PaymentRegisterDialog — Modal para registrar cobros manuales de facturas.
+ * PaymentRegisterDialog — Modal para registrar cobros manuales: de una factura (total o parcial)
+ * o como abono a cuenta del cliente (`account`), que el backend reparte entre sus facturas abiertas
+ * o deja como saldo a favor.
  */
 import { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
@@ -21,13 +23,22 @@ interface PaymentRegisterDialogProps {
     amount_paid?: number
     balance_due?: number
   } | null
-  onSuccess?: () => void
+  /** Abono a cuenta: se usa cuando `invoice` es null. */
+  account?: {
+    clientId: string
+    clientName: string
+    clientCedula: string
+    openBalance: number
+  } | null
+  /** Recibe el pago creado (con `allocations` y `credit_amount`). */
+  onSuccess?: (payment?: any) => void
 }
 
 export function PaymentRegisterDialog({
   isOpen,
   onClose,
   invoice,
+  account = null,
   onSuccess,
 }: PaymentRegisterDialogProps) {
   const queryClient = useQueryClient()
@@ -41,8 +52,10 @@ export function PaymentRegisterDialog({
 
   // Sincronizar monto por defecto cuando se abre con una factura
   useEffect(() => {
-    if (invoice) {
-      setAmount(String(invoice.balance_due ?? invoice.amount))
+    if (isOpen && (invoice || account)) {
+      setAmount(invoice
+        ? String(invoice.balance_due ?? invoice.amount)
+        : account && account.openBalance > 0 ? account.openBalance.toFixed(2) : '')
       setPaymentDate(new Date().toISOString().split('T')[0])
 
       const saved = localStorage.getItem('isp_payment_methods')
@@ -71,14 +84,14 @@ export function PaymentRegisterDialog({
       setNotes('')
       setErrorMsg(null)
     }
-  }, [invoice, isOpen])
+  }, [invoice, account, isOpen])
 
   const registerMutation = useMutation({
     mutationFn: async () => {
-      if (!invoice) return
+      if (!invoice && !account) return
 
       const payload = {
-        invoice_id: invoice.id,
+        ...(invoice ? { invoice_id: invoice.id } : { client_id: account!.clientId }),
         amount: parseFloat(amount),
         method: method,
         notes: notes.trim() || null,
@@ -88,7 +101,7 @@ export function PaymentRegisterDialog({
       const { data } = await api.post('/payments', payload)
       return data
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
       // Invalidar cache de queries afectadas para recargar datos reales
       queryClient.invalidateQueries({ queryKey: ['invoices'] })
       queryClient.invalidateQueries({ queryKey: ['client-invoices'] })
@@ -96,7 +109,7 @@ export function PaymentRegisterDialog({
       queryClient.invalidateQueries({ queryKey: ['payments'] })
       queryClient.invalidateQueries({ queryKey: ['client'] }) // Para actualizar estado activo del cliente
 
-      if (onSuccess) onSuccess()
+      if (onSuccess) onSuccess(data)
       onClose()
     },
     onError: (err: any) => {
@@ -105,7 +118,7 @@ export function PaymentRegisterDialog({
     }
   })
 
-  if (!isOpen || !invoice) return null
+  if (!isOpen || (!invoice && !account)) return null
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
@@ -150,7 +163,23 @@ export function PaymentRegisterDialog({
             </div>
           )}
 
+          {/* Resumen: abono a cuenta */}
+          {!invoice && account && (
+            <div className="p-4 bg-secondary/30 border border-border/60 rounded-xl space-y-2 text-sm">
+              <h4 className="text-xs font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-2">
+                <FileText className="w-3.5 h-3.5" /> Abono a cuenta
+              </h4>
+              <p className="font-semibold text-foreground">{account.clientName} <span className="font-mono text-xs text-muted-foreground">{account.clientCedula}</span></p>
+              <p className="text-xs text-muted-foreground">
+                Saldo pendiente: <span className="font-mono text-foreground">${account.openBalance.toFixed(2)}</span>. El pago se
+                aplica a las facturas abiertas de la más antigua a la más nueva (si el cliente tiene «Aplicar pagos
+                automáticamente»); lo que sobre queda como saldo a favor.
+              </p>
+            </div>
+          )}
+
           {/* Resumen Factura */}
+          {invoice && (
           <div className="p-4 bg-secondary/30 border border-border/60 rounded-xl space-y-3">
             <h4 className="text-xs font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-2">
               <FileText className="w-3.5 h-3.5" /> Detalle de la Obligación
@@ -179,6 +208,7 @@ export function PaymentRegisterDialog({
               </div>
             </div>
           </div>
+          )}
 
           {/* Input Monto Cobrado */}
           <div className="space-y-2">

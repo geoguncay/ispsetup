@@ -120,3 +120,12 @@ class MonthlyBillingPoint(BaseModel):
 class ApplyCreditResult(BaseModel):
     applied: float
     credit_balance: float
+
+
+class BillingAuditEvent(BaseModel):
+    action: str
+    created_at: datetime
+    user_name: str | None
+    summary: str | None
+    entity_type: str
+    entity_id: str
