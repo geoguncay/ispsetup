@@ -116,7 +116,7 @@ def insert_samples(db: Session, rows: list[dict]) -> None:
 # ── resumen por hora / día ────────────────────────────────────────────────────
 
 @dataclass
-class _Acc:
+class StatusAcc:
     online: int = 0
     offline: int = 0
     suspended: int = 0
@@ -161,12 +161,12 @@ def aggregate_window(db: Session, resolution: int, a: datetime, b: datetime) -> 
                    sample.packet_loss, sample.jitter_ms)
             .where(sample.timestamp >= a, sample.timestamp < b)
             .execution_options(yield_per=10_000))
-    accs: dict[tuple[datetime, uuid.UUID], _Acc] = {}
+    accs: dict[tuple[datetime, uuid.UUID], StatusAcc] = {}
     for client_id, ts, state, latency, loss, jitter in db.execute(stmt):
         key = (floor_to(ts, resolution), client_id)
         acc = accs.get(key)
         if acc is None:
-            acc = accs[key] = _Acc()
+            acc = accs[key] = StatusAcc()
         acc.add(state, latency, loss, jitter)
 
     rollup = ClientStatusRollup

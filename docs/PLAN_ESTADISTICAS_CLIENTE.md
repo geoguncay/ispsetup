@@ -68,7 +68,19 @@ Una pestaña **Estadísticas** en el perfil que responda, para cualquier periodo
 - `health_score` (0–100) con el desglose de cada componente.
 
 Servicio nuevo `services/client_stats.py` con una función por bloque (testeables por separado).
-Caché Redis de 5 min por `(cliente, rango)`.
+
+**Implementado (2026-12-10):**
+- Rangos móviles 7d / 30d / 90d / 12m o `custom` (máx. 366 días); serie por hora hasta 8 días, por día después.
+- Disponibilidad y calidad: resumen hasta la marca de agua + crudo desde ella; p95 global ponderado por
+  pings de cada bucket; comparación con el periodo anterior desde el resumen diario.
+- Uso: descarga = `rx`; mapa de calor con la zona horaria de Ajustes; saturación y picos solo en horas
+  ya resumidas (el crudo no guarda máximos).
+- Facturación: lee solo columnas base de facturas y pagos, para no depender del libro de pagos en
+  curso (docs/PLAN_FACTURACION_CLIENTE.md). Cuando exista `paid_at` / `amount_paid`, usar esos campos
+  para la puntualidad y la deuda real.
+- Soporte: el tiempo de resolución es aproximado (`updated_at - created_at`; no hay `resolved_at`).
+- Puntaje de salud incluido con pesos fijos (fase 4 los lleva a Ajustes).
+- Sin caché de Redis: responde en < 0,1 s y el cliente Redis es asíncrono; añadirla si crece.
 
 ### Fase 3 — Pestaña "Estadísticas" en el perfil (frontend)
 

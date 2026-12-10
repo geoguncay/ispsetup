@@ -1973,6 +1973,29 @@ def get_client_equipment_snmp(
     }
 
 
+@router.get("/{client_id}/stats")
+def get_client_stats(
+    client_id: uuid.UUID,
+    db: DBSession,
+    _: AdminOrTechnician,
+    range: str = "30d",
+    start: datetime | None = None,
+    end: datetime | None = None,
+) -> dict:
+    """Estadísticas del cliente en el periodo: disponibilidad, calidad, radio, uso, pagos, soporte y salud."""
+    from app.services import client_stats
+
+    client = db.get(Client, client_id)
+    if not client:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cliente no encontrado")
+    now = datetime.now(timezone.utc)
+    try:
+        period = client_stats.resolve_period(range, start, end, now)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+    return client_stats.client_stats(db, client, period, now)
+
+
 @router.get("/{client_id}/traffic", response_model=TrafficResponse)
 def get_client_traffic(client_id: uuid.UUID, db: DBSession, _: AdminOrTechnician) -> dict:
     """Obtiene el historial de consumo de tráfico mensual del cliente."""
