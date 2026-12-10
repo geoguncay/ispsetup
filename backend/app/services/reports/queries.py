@@ -1491,6 +1491,10 @@ def get_network_health_report(
     plan_id: uuid.UUID | None = None,
     health_level: str | None = None,
     limit: int = 25,
+    affected_page: int = 1,
+    affected_page_size: int | None = None,
+    outages_page: int = 1,
+    outages_page_size: int | None = None,
     tz_offset_minutes: int | None = None,
 ) -> NetworkHealthReport:
     now = datetime.now(timezone.utc)
@@ -1746,7 +1750,16 @@ def get_network_health_report(
             )
 
     outage_events.sort(key=lambda e: (not e.ongoing, -(_aware(e.started_at).timestamp() if e.started_at else 0)))
-    recent_outages = outage_events[:30]
+    recent_outages_total = len(outage_events)
+    if outages_page_size is not None:
+        o_page = max(1, outages_page)
+        o_size = max(1, outages_page_size)
+        o_offset = (o_page - 1) * o_size
+        recent_outages = outage_events[o_offset : o_offset + o_size]
+    else:
+        o_page = 1
+        o_size = 30
+        recent_outages = outage_events[:30]
 
     # 7. Último puntaje de salud diario por cliente (`ClientHealthDaily`)
     latest_health: dict[uuid.UUID, ClientHealthDaily] = {}
@@ -1931,6 +1944,17 @@ def get_network_health_report(
         db, site_id=site_id, router_id=router_id, plan_id=plan_id, health_level=health_level
     )
 
+    affected_total = len(affected)
+    if affected_page_size is not None:
+        page = max(1, affected_page)
+        page_size = max(1, affected_page_size)
+        offset_idx = (page - 1) * page_size
+        paged_affected = affected[offset_idx : offset_idx + page_size]
+    else:
+        page = 1
+        page_size = limit
+        paged_affected = affected[:limit]
+
     return NetworkHealthReport(
         date_from=date_from,
         date_to=date_to,
@@ -1952,7 +1976,13 @@ def get_network_health_report(
         health_distribution=health_distribution,
         daily_trend=daily_trend,
         by_router=by_router,
-        affected_clients=affected[:limit],
+        affected_clients=paged_affected,
+        affected_clients_total=affected_total,
+        affected_page=page,
+        affected_page_size=page_size,
         recent_outages=recent_outages,
+        recent_outages_total=recent_outages_total,
+        outages_page=o_page,
+        outages_page_size=o_size,
         filters_applied=filters_applied,
     )

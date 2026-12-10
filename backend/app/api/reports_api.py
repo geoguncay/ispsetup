@@ -389,6 +389,10 @@ def network_health_report(
     plan_id: uuid.UUID | None = None,
     health_level: str | None = Query(default=None, pattern=_HEALTH_LEVEL_PATTERN),
     limit: int = Query(default=25, ge=5, le=100),
+    affected_page: int = Query(default=1, ge=1),
+    affected_page_size: int | None = Query(default=None, ge=5, le=100),
+    outages_page: int = Query(default=1, ge=1),
+    outages_page_size: int | None = Query(default=None, ge=5, le=100),
     tz_offset_minutes: int | None = Query(default=None, ge=-720, le=840),
 ) -> NetworkHealthReport:
     start, end = _to_range(date_from, date_to, default_days=30)
@@ -401,6 +405,10 @@ def network_health_report(
         plan_id=plan_id,
         health_level=health_level,
         limit=limit,
+        affected_page=affected_page,
+        affected_page_size=affected_page_size,
+        outages_page=outages_page,
+        outages_page_size=outages_page_size,
         tz_offset_minutes=tz_offset_minutes,
     )
 

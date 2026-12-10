@@ -350,7 +350,13 @@ export interface NetworkHealthReport {
   daily_trend: NetworkHealthDailyPoint[]
   by_router: RouterHealthPoint[]
   affected_clients: AffectedClientPoint[]
+  affected_clients_total: number
+  affected_page: number
+  affected_page_size: number
   recent_outages: OutageEventPoint[]
+  recent_outages_total: number
+  outages_page: number
+  outages_page_size: number
   filters_applied: Record<string, string>
 }
 

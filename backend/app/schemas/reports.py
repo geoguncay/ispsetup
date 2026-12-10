@@ -379,5 +379,11 @@ class NetworkHealthReport(BaseModel):
     daily_trend: list[NetworkHealthDailyPoint] = Field(default_factory=list)
     by_router: list[RouterHealthPoint] = Field(default_factory=list)
     affected_clients: list[AffectedClientPoint] = Field(default_factory=list)
+    affected_clients_total: int = 0
+    affected_page: int = 1
+    affected_page_size: int = 10
     recent_outages: list[OutageEventPoint] = Field(default_factory=list)
+    recent_outages_total: int = 0
+    outages_page: int = 1
+    outages_page_size: int = 10
     filters_applied: dict[str, str] = Field(default_factory=dict)

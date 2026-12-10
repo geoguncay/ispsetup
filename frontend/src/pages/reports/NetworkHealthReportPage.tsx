@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import {
   HeartPulse, Loader2, Server, Wifi, WifiOff, AlertTriangle, Activity, ShieldAlert,
-  RotateCcw, ExternalLink, Clock, Cpu,
+  RotateCcw, ExternalLink, Clock, Cpu, ChevronLeft, ChevronRight,
 } from 'lucide-react'
 import {
   LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
@@ -69,7 +69,10 @@ export function NetworkHealthReportPage() {
   const [routerId, setRouterId] = useState('')
   const [planId, setPlanId] = useState('')
   const [healthLevel, setHealthLevel] = useState('')
-  const [limit, setLimit] = useState('25')
+  const [affectedPage, setAffectedPage] = useState(1)
+  const [affectedPageSize, setAffectedPageSize] = useState(10)
+  const [outagesPage, setOutagesPage] = useState(1)
+  const [outagesPageSize, setOutagesPageSize] = useState(10)
   const [rightChart, setRightChart] = useState<'quality' | 'outages'>('quality')
 
   const { sites, routers, plans } = useReportCatalogs()
@@ -81,9 +84,8 @@ export function NetworkHealthReportPage() {
   const tzOffsetMinutes = useMemo(() => -new Date().getTimezoneOffset(), [])
   const invalidRange = Boolean(dateFrom && dateTo && dateFrom > dateTo)
 
-  const params = useMemo(() => {
+  const baseParams = useMemo(() => {
     const p: Record<string, string> = {
-      limit,
       tz_offset_minutes: String(tzOffsetMinutes),
     }
     if (dateFrom) p.date_from = dateFrom
@@ -93,15 +95,47 @@ export function NetworkHealthReportPage() {
     if (planId) p.plan_id = planId
     if (healthLevel) p.health_level = healthLevel
     return p
-  }, [dateFrom, dateTo, siteId, routerId, planId, healthLevel, limit, tzOffsetMinutes])
+  }, [dateFrom, dateTo, siteId, routerId, planId, healthLevel, tzOffsetMinutes])
+
+  const queryParams = useMemo(() => ({
+    ...baseParams,
+    affected_page: String(affectedPage),
+    affected_page_size: String(affectedPageSize),
+    outages_page: String(outagesPage),
+    outages_page_size: String(outagesPageSize),
+  }), [baseParams, affectedPage, affectedPageSize, outagesPage, outagesPageSize])
+
+  const exportParams = useMemo(() => ({
+    ...baseParams,
+    limit: '100',
+  }), [baseParams])
 
   const hasExtraFilters = Boolean(siteId || routerId || planId || healthLevel)
 
-  const { data, isLoading } = useQuery<NetworkHealthReport>({
-    queryKey: ['reports-network-health', params],
-    queryFn: async () => (await api.get('/reports/network-health', { params })).data,
+  const { data, isLoading, isPlaceholderData } = useQuery<NetworkHealthReport>({
+    queryKey: ['reports-network-health', queryParams],
+    queryFn: async () => (await api.get('/reports/network-health', { params: queryParams })).data,
     enabled: !invalidRange,
+    placeholderData: keepPreviousData,
   })
+
+  const totalAffected = data?.affected_clients_total ?? 0
+  const totalPages = Math.max(1, Math.ceil(totalAffected / affectedPageSize))
+  const rangeStart = totalAffected === 0 ? 0 : (affectedPage - 1) * affectedPageSize + 1
+  const rangeEnd = Math.min(affectedPage * affectedPageSize, totalAffected)
+
+  const totalOutages = data?.recent_outages_total ?? 0
+  const outagesTotalPages = Math.max(1, Math.ceil(totalOutages / outagesPageSize))
+  const outagesRangeStart = totalOutages === 0 ? 0 : (outagesPage - 1) * outagesPageSize + 1
+  const outagesRangeEnd = Math.min(outagesPage * outagesPageSize, totalOutages)
+
+  const resetPages = () => { setAffectedPage(1); setOutagesPage(1) }
+  const updateDateFrom = (v: string) => { setDateFrom(v); resetPages() }
+  const updateDateTo = (v: string) => { setDateTo(v); resetPages() }
+  const updateSiteId = (v: string) => { setSiteId(v); setRouterId(''); resetPages() }
+  const updateRouterId = (v: string) => { setRouterId(v); resetPages() }
+  const updatePlanId = (v: string) => { setPlanId(v); resetPages() }
+  const updateHealthLevel = (v: string) => { setHealthLevel(v); resetPages() }
 
   const periodLabel = data
     ? `${formatShortDate(data.date_from)} — ${formatShortDate(data.date_to)}`
@@ -114,7 +148,7 @@ export function NetworkHealthReportPage() {
         description="Disponibilidad de routers y clientes, calidad de enlace (latencia/pérdida), cortes, recursos de CPU/RAM y alertas activas."
         icon={HeartPulse}
         periodLabel={periodLabel}
-        actions={<ExportButtons reportType="network-health" params={params} disabled={invalidRange} />}
+        actions={<ExportButtons reportType="network-health" params={exportParams} disabled={invalidRange} />}
       />
 
       {/* Filtros */}
@@ -123,8 +157,8 @@ export function NetworkHealthReportPage() {
           <DateRangeFilters
             dateFrom={dateFrom}
             dateTo={dateTo}
-            onFrom={setDateFrom}
-            onTo={setDateTo}
+            onFrom={updateDateFrom}
+            onTo={updateDateTo}
             presets={['today', '7d', '30d', 'this_month', 'last_month', '3m']}
           />
 
@@ -133,7 +167,7 @@ export function NetworkHealthReportPage() {
               <label className="text-[10px] uppercase tracking-wider text-muted-foreground">Sitio</label>
               <select
                 value={siteId}
-                onChange={(e) => { setSiteId(e.target.value); setRouterId('') }}
+                onChange={(e) => updateSiteId(e.target.value)}
                 className="input-field !py-1.5 text-xs max-w-[155px]"
               >
                 <option value="">Todos</option>
@@ -145,7 +179,7 @@ export function NetworkHealthReportPage() {
               <label className="text-[10px] uppercase tracking-wider text-muted-foreground">Router</label>
               <select
                 value={routerId}
-                onChange={(e) => setRouterId(e.target.value)}
+                onChange={(e) => updateRouterId(e.target.value)}
                 className="input-field !py-1.5 text-xs max-w-[155px]"
               >
                 <option value="">Todos</option>
@@ -157,7 +191,7 @@ export function NetworkHealthReportPage() {
               <label className="text-[10px] uppercase tracking-wider text-muted-foreground">Plan</label>
               <select
                 value={planId}
-                onChange={(e) => setPlanId(e.target.value)}
+                onChange={(e) => updatePlanId(e.target.value)}
                 className="input-field !py-1.5 text-xs max-w-[155px]"
               >
                 <option value="">Todos</option>
@@ -169,7 +203,7 @@ export function NetworkHealthReportPage() {
               <label className="text-[10px] uppercase tracking-wider text-muted-foreground">Salud</label>
               <select
                 value={healthLevel}
-                onChange={(e) => setHealthLevel(e.target.value)}
+                onChange={(e) => updateHealthLevel(e.target.value)}
                 className="input-field !py-1.5 text-xs"
               >
                 <option value="">Todos</option>
@@ -180,23 +214,10 @@ export function NetworkHealthReportPage() {
               </select>
             </div>
 
-            <div className="flex flex-col gap-1">
-              <label className="text-[10px] uppercase tracking-wider text-muted-foreground">Mostrar</label>
-              <select
-                value={limit}
-                onChange={(e) => setLimit(e.target.value)}
-                className="input-field !py-1.5 text-xs"
-              >
-                <option value="25">Top 25</option>
-                <option value="50">Top 50</option>
-                <option value="100">Top 100</option>
-              </select>
-            </div>
-
             {hasExtraFilters && (
               <button
                 type="button"
-                onClick={() => { setSiteId(''); setRouterId(''); setPlanId(''); setHealthLevel('') }}
+                onClick={() => { setSiteId(''); setRouterId(''); setPlanId(''); setHealthLevel(''); resetPages() }}
                 className="btn-secondary !py-1.5 !px-2.5 text-xs"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
@@ -273,7 +294,7 @@ export function NetworkHealthReportPage() {
               {healthLevel && (
                 <button
                   type="button"
-                  onClick={() => setHealthLevel('')}
+                  onClick={() => updateHealthLevel('')}
                   className="text-xs text-brand-400 hover:underline"
                 >
                   Mostrar todos los niveles
@@ -290,12 +311,11 @@ export function NetworkHealthReportPage() {
                     key={h.level}
                     type="button"
                     disabled={!clickable}
-                    onClick={() => clickable && setHealthLevel(selected ? '' : h.level)}
-                    className={`text-left p-3 rounded-xl border transition-all ${
-                      selected
+                    onClick={() => clickable && updateHealthLevel(selected ? '' : h.level)}
+                    className={`text-left p-3 rounded-xl border transition-all ${selected
                         ? `${st.border} bg-secondary/50 ring-1 ring-brand-400/50`
                         : 'border-border/50 bg-secondary/15 hover:bg-secondary/30'
-                    } ${!clickable ? 'cursor-default opacity-80' : ''}`}
+                      } ${!clickable ? 'cursor-default opacity-80' : ''}`}
                   >
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-semibold text-foreground">{h.label}</span>
@@ -379,9 +399,8 @@ export function NetworkHealthReportPage() {
                       key={t.id}
                       type="button"
                       onClick={() => setRightChart(t.id)}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors ${
-                        rightChart === t.id ? 'bg-brand-500/20 text-brand-300' : 'text-muted-foreground hover:text-foreground'
-                      }`}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors ${rightChart === t.id ? 'bg-brand-500/20 text-brand-300' : 'text-muted-foreground hover:text-foreground'
+                        }`}
                     >
                       {t.label}
                     </button>
@@ -497,17 +516,15 @@ export function NetworkHealthReportPage() {
                       <td className="px-4 py-2 text-right font-mono text-xs text-muted-foreground hidden sm:table-cell">
                         {r.avg_latency_ms !== null ? `${r.avg_latency_ms.toFixed(1)} ms` : '—'}
                       </td>
-                      <td className={`px-4 py-2 text-right font-mono text-xs hidden lg:table-cell ${
-                        r.max_cpu_pct !== null && r.max_cpu_pct >= 85 ? 'text-red-400 font-semibold' : 'text-muted-foreground'
-                      }`}>
+                      <td className={`px-4 py-2 text-right font-mono text-xs hidden lg:table-cell ${r.max_cpu_pct !== null && r.max_cpu_pct >= 85 ? 'text-red-400 font-semibold' : 'text-muted-foreground'
+                        }`}>
                         {r.avg_cpu_pct !== null ? `${r.avg_cpu_pct.toFixed(0)}% / ${r.max_cpu_pct ?? '—'}%` : '—'}
                       </td>
                       <td className="px-4 py-2 text-right font-mono text-xs text-muted-foreground hidden lg:table-cell">
                         {r.avg_mem_pct !== null ? `${r.avg_mem_pct.toFixed(0)}%` : '—'}
                       </td>
-                      <td className={`px-4 py-2 text-right font-mono text-xs hidden xl:table-cell ${
-                        r.max_temp_c !== null && r.max_temp_c >= 65 ? 'text-amber-400 font-semibold' : 'text-muted-foreground'
-                      }`}>
+                      <td className={`px-4 py-2 text-right font-mono text-xs hidden xl:table-cell ${r.max_temp_c !== null && r.max_temp_c >= 65 ? 'text-amber-400 font-semibold' : 'text-muted-foreground'
+                        }`}>
                         {r.max_temp_c !== null ? `${r.max_temp_c.toFixed(0)}°C` : '—'}
                       </td>
                     </tr>
@@ -523,16 +540,147 @@ export function NetworkHealthReportPage() {
               </table>
             </div>
           </div>
+          {/* Cortes recientes y en curso */}
+          <div className="glass-card overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 p-4 pb-0">
+              <h3 className="text-sm font-semibold text-foreground flex items-center gap-2">
+                <Clock className="w-4 h-4 text-red-400" /> Cortes en curso y recientes
+              </h3>
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                {isPlaceholderData && <Loader2 className="w-3.5 h-3.5 animate-spin text-brand-400" />}
+                <span>
+                  {totalOutages <= 10
+                    ? `${totalOutages} ${totalOutages === 1 ? 'evento' : 'eventos'}`
+                    : `Mostrando ${outagesRangeStart}–${outagesRangeEnd} de ${totalOutages}`}
+                </span>
+              </div>
+            </div>
+            <div className={`overflow-x-auto transition-opacity ${isPlaceholderData ? 'opacity-60' : ''}`}>
+              <table className="w-full text-sm mt-2">
+                <thead>
+                  <tr className="text-left text-[11px] uppercase text-muted-foreground border-b border-border/50">
+                    <th className="px-4 py-2">Cliente</th>
+                    <th className="px-4 py-2">Router</th>
+                    <th className="px-4 py-2">Inicio</th>
+                    <th className="px-4 py-2">Fin</th>
+                    <th className="px-4 py-2 text-right">Duración</th>
+                    <th className="px-4 py-2">Estado</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.recent_outages.map((o) => (
+                    <tr key={o.outage_id} className="border-b border-border/30 last:border-0 hover:bg-secondary/20 transition-colors">
+                      <td className="px-4 py-2">
+                        <Link
+                          to={`/clients/${o.client_id}`}
+                          className="font-medium text-foreground hover:text-brand-400 inline-flex items-center gap-1 group"
+                        >
+                          <span>{o.client_name}</span>
+                          <ExternalLink className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
+                        </Link>
+                      </td>
+                      <td className="px-4 py-2 text-muted-foreground text-xs">{o.router_name ?? '—'}</td>
+                      <td className="px-4 py-2 font-mono text-xs">
+                        {new Date(o.started_at).toLocaleString('es-EC', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                      </td>
+                      <td className="px-4 py-2 font-mono text-xs text-muted-foreground">
+                        {o.ended_at
+                          ? new Date(o.ended_at).toLocaleString('es-EC', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
+                          : '—'}
+                      </td>
+                      <td className="px-4 py-2 text-right font-mono text-xs font-semibold">
+                        {formatDuration(o.duration_seconds)}
+                      </td>
+                      <td className="px-4 py-2">
+                        {o.ongoing ? (
+                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-red-500/15 text-red-400 border border-red-500/30">
+                            <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse" />
+                            En curso
+                          </span>
+                        ) : o.end_reason === 'suspended' ? (
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-400">
+                            Suspendido
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-400">
+                            Restablecido
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {data.recent_outages.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-8 text-center text-xs text-muted-foreground">
+                        Sin cortes registrados en el período seleccionado.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {totalOutages > 10 && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 border-t border-border/50 text-xs">
+                <div className="flex items-center gap-2 text-muted-foreground">
+                  <span>Por página:</span>
+                  <select
+                    value={outagesPageSize}
+                    onChange={(e) => { setOutagesPageSize(Number(e.target.value)); setOutagesPage(1) }}
+                    className="input-field !py-1 text-xs"
+                  >
+                    <option value={10}>10</option>
+                    <option value={25}>25</option>
+                    <option value={50}>50</option>
+                  </select>
+                </div>
+
+                {outagesTotalPages > 1 && (
+                  <div className="flex items-center gap-2 self-end sm:self-auto">
+                    <button
+                      type="button"
+                      disabled={outagesPage <= 1}
+                      onClick={() => setOutagesPage((p) => Math.max(1, p - 1))}
+                      className="btn-secondary !py-1 !px-2.5 text-xs disabled:opacity-40"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                      <span>Anterior</span>
+                    </button>
+                    <span className="font-mono text-muted-foreground px-1">
+                      Página {outagesPage} de {outagesTotalPages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={outagesPage >= outagesTotalPages}
+                      onClick={() => setOutagesPage((p) => Math.min(outagesTotalPages, p + 1))}
+                      className="btn-secondary !py-1 !px-2.5 text-xs disabled:opacity-40"
+                    >
+                      <span>Siguiente</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
 
           {/* Clientes con mayor afectación */}
           <div className="glass-card overflow-hidden">
-            <div className="flex items-center justify-between p-4 pb-0">
+            <div className="flex flex-wrap items-center justify-between gap-2 p-4 pb-0">
               <h3 className="text-sm font-semibold text-foreground flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 text-amber-400" /> Clientes con mayor afectación y alertas
               </h3>
-              <span className="text-xs text-muted-foreground">{data.affected_clients.length} mostrados</span>
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                {isPlaceholderData && <Loader2 className="w-3.5 h-3.5 animate-spin text-brand-400" />}
+                <span>
+                  {totalAffected <= 10
+                    ? `${totalAffected} ${totalAffected === 1 ? 'cliente' : 'clientes'}`
+                    : `Mostrando ${rangeStart}–${rangeEnd} de ${totalAffected}`}
+                </span>
+              </div>
             </div>
-            <div className="overflow-x-auto">
+            <div className={`overflow-x-auto transition-opacity ${isPlaceholderData ? 'opacity-60' : ''}`}>
               <table className="w-full text-sm mt-2">
                 <thead>
                   <tr className="text-left text-[11px] uppercase text-muted-foreground border-b border-border/50">
@@ -625,81 +773,52 @@ export function NetworkHealthReportPage() {
                 </tbody>
               </table>
             </div>
+
+            {totalAffected > 10 && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 border-t border-border/50 text-xs">
+                <div className="flex items-center gap-2 text-muted-foreground">
+                  <span>Por página:</span>
+                  <select
+                    value={affectedPageSize}
+                    onChange={(e) => { setAffectedPageSize(Number(e.target.value)); setAffectedPage(1) }}
+                    className="input-field !py-1 text-xs"
+                  >
+                    <option value={10}>10</option>
+                    <option value={25}>25</option>
+                    <option value={50}>50</option>
+                  </select>
+                </div>
+
+                {totalPages > 1 && (
+                  <div className="flex items-center gap-2 self-end sm:self-auto">
+                    <button
+                      type="button"
+                      disabled={affectedPage <= 1}
+                      onClick={() => setAffectedPage((p) => Math.max(1, p - 1))}
+                      className="btn-secondary !py-1 !px-2.5 text-xs disabled:opacity-40"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                      <span>Anterior</span>
+                    </button>
+                    <span className="font-mono text-muted-foreground px-1">
+                      Página {affectedPage} de {totalPages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={affectedPage >= totalPages}
+                      onClick={() => setAffectedPage((p) => Math.min(totalPages, p + 1))}
+                      className="btn-secondary !py-1 !px-2.5 text-xs disabled:opacity-40"
+                    >
+                      <span>Siguiente</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
-          {/* Cortes recientes y en curso */}
-          <div className="glass-card overflow-hidden">
-            <div className="flex items-center justify-between p-4 pb-0">
-              <h3 className="text-sm font-semibold text-foreground flex items-center gap-2">
-                <Clock className="w-4 h-4 text-red-400" /> Cortes en curso y recientes
-              </h3>
-              <span className="text-xs text-muted-foreground">Últimos {data.recent_outages.length} eventos</span>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm mt-2">
-                <thead>
-                  <tr className="text-left text-[11px] uppercase text-muted-foreground border-b border-border/50">
-                    <th className="px-4 py-2">Cliente</th>
-                    <th className="px-4 py-2">Router</th>
-                    <th className="px-4 py-2">Inicio</th>
-                    <th className="px-4 py-2">Fin</th>
-                    <th className="px-4 py-2 text-right">Duración</th>
-                    <th className="px-4 py-2">Estado</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.recent_outages.map((o) => (
-                    <tr key={o.outage_id} className="border-b border-border/30 last:border-0 hover:bg-secondary/20 transition-colors">
-                      <td className="px-4 py-2">
-                        <Link
-                          to={`/clients/${o.client_id}`}
-                          className="font-medium text-foreground hover:text-brand-400 inline-flex items-center gap-1 group"
-                        >
-                          <span>{o.client_name}</span>
-                          <ExternalLink className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                        </Link>
-                      </td>
-                      <td className="px-4 py-2 text-muted-foreground text-xs">{o.router_name ?? '—'}</td>
-                      <td className="px-4 py-2 font-mono text-xs">
-                        {new Date(o.started_at).toLocaleString('es-EC', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
-                      </td>
-                      <td className="px-4 py-2 font-mono text-xs text-muted-foreground">
-                        {o.ended_at
-                          ? new Date(o.ended_at).toLocaleString('es-EC', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
-                          : '—'}
-                      </td>
-                      <td className="px-4 py-2 text-right font-mono text-xs font-semibold">
-                        {formatDuration(o.duration_seconds)}
-                      </td>
-                      <td className="px-4 py-2">
-                        {o.ongoing ? (
-                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-red-500/15 text-red-400 border border-red-500/30">
-                            <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse" />
-                            En curso
-                          </span>
-                        ) : o.end_reason === 'suspended' ? (
-                          <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-400">
-                            Suspendido
-                          </span>
-                        ) : (
-                          <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-400">
-                            Restablecido
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                  {data.recent_outages.length === 0 && (
-                    <tr>
-                      <td colSpan={6} className="px-4 py-8 text-center text-xs text-muted-foreground">
-                        Sin cortes registrados en el período seleccionado.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
+
         </>
       )}
     </div>

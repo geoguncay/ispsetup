@@ -707,4 +707,33 @@ def test_network_health_report_aggregates_uptime_quality_resources_and_outages()
     only_poor = get_network_health_report(db, now - timedelta(days=1), now + timedelta(minutes=5), health_level="poor")
     assert len(only_poor.affected_clients) == 1
     assert only_poor.affected_clients[0].client_id == c2.id
+    assert only_poor.affected_clients_total == 1
+
+    # Paginación de clientes afectados y cortes
+    p1 = get_network_health_report(
+        db,
+        now - timedelta(days=1),
+        now + timedelta(minutes=5),
+        affected_page=1,
+        affected_page_size=1,
+        outages_page=1,
+        outages_page_size=1,
+    )
+    p2 = get_network_health_report(
+        db,
+        now - timedelta(days=1),
+        now + timedelta(minutes=5),
+        affected_page=2,
+        affected_page_size=1,
+        outages_page=2,
+        outages_page_size=1,
+    )
+    assert p1.affected_clients_total == 2
+    assert p1.affected_page == 1 and p1.affected_page_size == 1
+    assert [c.client_id for c in p1.affected_clients] == [c2.id]
+    assert [c.client_id for c in p2.affected_clients] == [c1.id]
+    assert p1.recent_outages_total == 2
+    assert p1.outages_page == 1 and p1.outages_page_size == 1
+    assert p1.recent_outages[0].ongoing is True
+    assert p2.recent_outages[0].ongoing is False
     db.close()
