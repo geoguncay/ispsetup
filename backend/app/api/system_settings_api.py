@@ -59,7 +59,6 @@ def _to_smtp_read(cfg: SystemSettings) -> SmtpSettingsRead:
         smtp_from_email=cfg.smtp_from_email,
         smtp_from_name=cfg.smtp_from_name,
         smtp_use_tls=cfg.smtp_use_tls,
-        sms_notifications_enabled=cfg.sms_notifications_enabled,
     )
 
 
@@ -91,8 +90,6 @@ def _to_suspension_read(cfg: SystemSettings) -> SuspensionSettingsRead:
         suspension_hour=cfg.suspension_hour,
         suspension_delay_days=cfg.suspension_delay_days,
         suspension_allow_deferral=cfg.suspension_allow_deferral,
-        suspension_notify_suspended=cfg.suspension_notify_suspended,
-        suspension_notify_deferred=cfg.suspension_notify_deferred,
         suspension_reasons=cfg.suspension_reasons or [],
     )
 

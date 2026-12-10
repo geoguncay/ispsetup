@@ -1,6 +1,6 @@
 /**
  * Ajustes de Facturación y Cobros — contenedor de la categoría "Facturación y Cobros" en SettingsPage.
- * Agrupa Fiscal, Facturación, Suspensión y Método de Pago como sub-pestañas internas.
+ * Agrupa Facturación (impuesto y numeración + generación y vencimiento), Suspensión y Método de Pago.
  */
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -15,10 +15,9 @@ import { SettingsSubTabs } from '@/pages/settings/SettingsSubTabs'
 
 type StatusSetter = (msg: { type: 'success' | 'error'; text: string } | null) => void
 
-type SubTab = 'fiscal' | 'facturacion' | 'suspension' | 'metodo_pago'
+type SubTab = 'facturacion' | 'suspension' | 'metodo_pago'
 
 const SUB_TABS: { id: SubTab; label: string }[] = [
-  { id: 'fiscal', label: 'Fiscal' },
   { id: 'facturacion', label: 'Facturación' },
   { id: 'suspension', label: 'Suspensión' },
   { id: 'metodo_pago', label: 'Método de Pago' },
@@ -49,7 +48,7 @@ function FiscalSettingsForm({
       <div>
         <h3 className="text-lg font-semibold text-foreground flex items-center gap-2">
           <Hash className="w-5 h-5 text-brand-400" />
-          Fiscal
+          Impuesto y numeración
         </h3>
         <p className="text-muted-foreground text-xs mt-1">
           Impuesto aplicado a las facturas y numeración correlativa.
@@ -103,13 +102,13 @@ function FiscalSettingsForm({
 
 // ── Contenedor ────────────────────────────────────────────────────────────
 export function BillingAndCollectionsTab({ isAdmin, setStatusMessage }: { isAdmin: boolean; setStatusMessage: StatusSetter }) {
-  const [subTab, setSubTab] = useState<SubTab>('fiscal')
+  const [subTab, setSubTab] = useState<SubTab>('facturacion')
   const queryClient = useQueryClient()
 
   const { data, isLoading } = useQuery({
     queryKey: ['system-settings'],
     queryFn: getSystemSettings,
-    enabled: isAdmin && subTab === 'fiscal',
+    enabled: isAdmin && subTab === 'facturacion',
   })
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['system-settings'] })
@@ -122,17 +121,17 @@ export function BillingAndCollectionsTab({ isAdmin, setStatusMessage }: { isAdmi
         onChange={(id) => { setSubTab(id); setStatusMessage(null) }}
       />
 
-      {subTab === 'fiscal' && (
-        isLoading || !data ? (
-          <div className="glass-card p-12 flex items-center justify-center">
-            <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
-          </div>
-        ) : (
-          <FiscalSettingsForm data={data.fiscal} onSaved={invalidate} setStatusMessage={setStatusMessage} />
-        )
-      )}
       {subTab === 'facturacion' && (
-        <BillingSettingsTab isAdmin={isAdmin} setStatusMessage={setStatusMessage} />
+        <div className="space-y-6">
+          {isLoading || !data ? (
+            <div className="glass-card p-12 flex items-center justify-center">
+              <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
+            </div>
+          ) : (
+            <FiscalSettingsForm data={data.fiscal} onSaved={invalidate} setStatusMessage={setStatusMessage} />
+          )}
+          <BillingSettingsTab isAdmin={isAdmin} setStatusMessage={setStatusMessage} />
+        </div>
       )}
       {subTab === 'suspension' && (
         <SuspensionSettingsTab isAdmin={isAdmin} setStatusMessage={setStatusMessage} />

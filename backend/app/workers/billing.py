@@ -5,6 +5,8 @@ import calendar
 import logging
 from datetime import datetime, timezone
 
+from sqlalchemy import or_
+
 from app.core import database
 from app.models.client import Client
 from app.models.client_plan import ClientPlan
@@ -76,9 +78,13 @@ def generate_monthly_invoices(
         current_period = now.strftime("%m/%Y")
         cfg = _get_settings(db)
 
-        # Obtener todos los clientes activos
-        active_clients = db.query(Client).filter(Client.active == True).all()
-        logger.info(f"Se encontraron {len(active_clients)} clientes activos para facturar.")
+        # Clientes activos, más los suspendidos cuya política es seguir facturando.
+        active_clients = (
+            db.query(Client)
+            .filter(or_(Client.active == True, Client.stop_billing_when_suspended == False))  # noqa: E712
+            .all()
+        )
+        logger.info(f"Se encontraron {len(active_clients)} clientes para facturar.")
 
         invoices_created = 0
 
@@ -121,10 +127,11 @@ def generate_monthly_invoices(
                     client.pending_plan_requested_at = None
                     db.commit()
 
-            # Buscar el plan activo del cliente
+            # Buscar el plan del cliente (un cliente suspendido tiene su plan en "suspendido")
+            plan_states = ("activo",) if client.active else ("suspendido",)
             active_client_plan = (
                 db.query(ClientPlan)
-                .filter(ClientPlan.cliente_id == client.id, ClientPlan.estado == "activo")
+                .filter(ClientPlan.cliente_id == client.id, ClientPlan.estado.in_(plan_states))
                 .first()
             )
 

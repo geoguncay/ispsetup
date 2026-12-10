@@ -190,7 +190,7 @@ isp-platform/
 - [x] Cron job diario (Celery Beat): suspensión masiva por vencimiento de pago
 - [x] Endpoint `POST /clients/{id}/suspend` y `POST /clients/{id}/reactivate`
 - [x] Modelo `SuspensionLog`: cliente_id, motivo, fecha_suspensión, fecha_reactivación, usuario_id
-- [x] Notificación WhatsApp/SMS (Twilio) al cliente al suspender y reactivar
+- [x] ~~Notificación WhatsApp/SMS (Twilio) al cliente al suspender y reactivar~~ — **retirada (2026-12):** se eliminó el envío por Twilio; las alertas críticas de suspensión irán por WhatsApp como integración nueva
 - [x] UI: botón suspender/reactivar con modal de confirmación + historial de suspensiones
 
 ---
@@ -431,7 +431,7 @@ agregar vendors 2..N (~3–5 días cada uno sobre la ABC estable).
 #### 4.4.7 Alertas OLT/ONU (1 sem — depende de Fase 3.2)
 
 - [ ] Si 3.2 está hecha: nuevos tipos de `AlertRule` (onu_los, onu_dying_gasp, onu_low_rx, olt_down, pon_port_down, olt_temp_high, onu_count_high)
-- [ ] Si no: log de eventos mínimo en este módulo + notificación por los canales existentes (Twilio/email)
+- [ ] Si no: log de eventos mínimo en este módulo + notificación por los canales existentes (email; WhatsApp como integración futura)
 
 #### 4.4.8 Docs, infra y CI (transversal)
 
@@ -493,7 +493,7 @@ agregar vendors 2..N (~3–5 días cada uno sobre la ABC estable).
 | Excel         | openpyxl              | 3.1+    | Exportación de reportes                        |
 | Firma XML     | signxml               | 3.2+    | Facturas electrónicas SRI                      |
 | SOAP SRI      | zeep                  | 4.2+    | Comunicación SRI                               |
-| Notif. SMS/WA | Twilio SDK            | —       | Alertas a clientes                             |
+| Notif. WhatsApp | (por definir)       | —       | Alertas críticas de suspensión (integración futura) |
 | Email         | FastAPI-Mail          | —       | Notificaciones SMTP                            |
 | Tests         | pytest + httpx        | —       | Unit + integration tests                       |
 | Linting       | Ruff + Black          | —       | Calidad de código                              |

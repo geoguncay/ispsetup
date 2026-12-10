@@ -35,7 +35,7 @@ from app.services.billing_cycle import (
     compute_invoice_amount,
     compute_plan_change_proration,
     current_period_bounds,
-    effective_price,
+    item_price,
     generate_invoice_for_client,
     oldest_pending_period,
     oldest_unpaid_period,
@@ -62,7 +62,6 @@ from app.services.router.queue import (
     toggle_client_queue,
     get_clean_parent_name,
 )
-from app.services.notifications.twilio_service import send_suspension_notification
 from app.schemas.client import (
     ClientCreate,
     ClientListResponse,
@@ -162,6 +161,13 @@ def _enrich_client(client: Client, db: Session) -> dict:
             "quantity": assignment.quantity,
             "serial_number": assignment.serial_number,
             "mac": assignment.mac,
+            # Con "usa la IP del cliente" se muestra siempre la IP vigente de la conexión.
+            "ip_address": (
+                client.static_ip.ip
+                if assignment.uses_client_ip and client.static_ip
+                else assignment.ip_address
+            ),
+            "uses_client_ip": assignment.uses_client_ip,
             "notes": assignment.notes,
             "assigned_at": assignment.assigned_at,
             "item_name": item.name if item else None,
@@ -386,6 +392,8 @@ def create_client(payload: ClientCreate, db: DBSession, current_user: AdminOrTec
         billing_period_start_day=payload.billing_period_start_day,
         invoice_advance_days=payload.invoice_advance_days,
         billing_type=payload.billing_type,
+        auto_approve_send=payload.auto_approve_send,
+        stop_billing_when_suspended=payload.stop_billing_when_suspended,
         auto_apply_payment=payload.auto_apply_payment,
         use_auto_credit=payload.use_auto_credit,
         separate_proration=payload.separate_proration,
@@ -413,6 +421,8 @@ def create_client(payload: ClientCreate, db: DBSession, current_user: AdminOrTec
                 quantity=item_data.quantity,
                 serial_number=item_data.serial_number,
                 mac=item_data.mac,
+                ip_address=None if item_data.uses_client_ip else item_data.ip_address,
+                uses_client_ip=item_data.uses_client_ip,
                 notes=item_data.notes,
             )
             db.add(assignment)
@@ -921,6 +931,8 @@ def update_client(
                 quantity=item_data.get("quantity", 1),
                 serial_number=item_data.get("serial_number"),
                 mac=item_data.get("mac"),
+                ip_address=None if item_data.get("uses_client_ip") else item_data.get("ip_address"),
+                uses_client_ip=bool(item_data.get("uses_client_ip")),
                 notes=item_data.get("notes"),
             )
             db.add(assignment)
@@ -1033,10 +1045,10 @@ def preview_plan_change(
     now = datetime.now()
     period_start, period_end = current_period_bounds(client, cfg, now)
 
-    new_plan_effective_price = effective_price(new_plan.price, cfg.fiscal_tax_rate, cfg.billing_price_mode)
+    new_plan_effective_price = item_price(new_plan, cfg.fiscal_tax_rate)
 
     if old_plan:
-        old_plan_effective_price = effective_price(old_plan.price, cfg.fiscal_tax_rate, cfg.billing_price_mode)
+        old_plan_effective_price = item_price(old_plan, cfg.fiscal_tax_rate)
         immediate_adjustment_amount, days_remaining, days_in_period = compute_plan_change_proration(
             old_plan_effective_price, new_plan_effective_price, client, cfg, now
         )
@@ -1245,7 +1257,6 @@ def suspend_client(
     - Agrega IP a address-list 'suspendidos' en MikroTik (si es static).
     - Deshabilita la cola simple en MikroTik (si es static).
     - Crea un registro en SuspensionLog.
-    - Envía una notificación Twilio.
     - Si se indica reactivate_at, programa la reactivación automática a esa fecha.
     """
     client = db.get(Client, client_id)
@@ -1310,12 +1321,6 @@ def suspend_client(
     db.commit()
     db.refresh(log)
 
-    # 4. Enviar notificación (no bloqueante en caso de error de red/config de Twilio)
-    try:
-        send_suspension_notification(client.full_name, client.phone, is_suspension=True)
-    except Exception as e:
-        logger.warning(f"Error al disparar notificación de suspensión: {e}")
-
     log_event(
         db, AuditAction.SUSPEND_CLIENT,
         entity_type="Client", entity_id=str(client.id), entity_name=client.full_name,
@@ -1339,7 +1344,6 @@ def reactivate_client(
     - Remueve IP de address-list 'suspendidos' en MikroTik.
     - Habilita la cola simple en MikroTik.
     - Cierra el registro en SuspensionLog.
-    - Envía una notificación Twilio.
     """
     client = db.get(Client, client_id)
     if not client:
@@ -1409,12 +1413,6 @@ def reactivate_client(
     log.user_id = current_user.id  # Usuario que reactiva
     db.commit()
     db.refresh(log)
-
-    # 4. Enviar notificación
-    try:
-        send_suspension_notification(client.full_name, client.phone, is_suspension=False)
-    except Exception as e:
-        logger.warning(f"Error al disparar notificación de reactivación: {e}")
 
     log_event(
         db, AuditAction.ACTIVATE_CLIENT,

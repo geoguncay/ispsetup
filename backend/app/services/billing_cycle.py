@@ -18,8 +18,7 @@ from app.models.system_settings import SystemSettings
 
 def effective_price(price: float, tax_rate: float, price_mode: str) -> float:
     """
-    Monto que corresponde cobrar por un ítem (plan o servicio personalizado)
-    según Ajustes > Facturación > Configuración de Facturación:
+    Monto que corresponde cobrar por un precio según su modo (ver `item_price`):
     - "included" (default): `price` ya incluye el impuesto, se cobra tal cual.
     - "excluded": `price` es la base sin impuesto; se le suma la tasa fiscal
       global (Ajustes > Fiscal) para obtener el monto final a cobrar.
@@ -27,6 +26,16 @@ def effective_price(price: float, tax_rate: float, price_mode: str) -> float:
     if price_mode == "excluded":
         return round(float(price) * (1 + float(tax_rate) / 100), 2)
     return float(price)
+
+
+def item_price(item, tax_rate: float) -> float:
+    """
+    Monto a cobrar por un plan o servicio personalizado según su propio modo de precio
+    (`price_includes_tax`): True, el precio ya incluye el impuesto; False, es la base y se
+    le suma la tasa fiscal global (Ajustes > Fiscal).
+    """
+    mode = "included" if getattr(item, "price_includes_tax", True) else "excluded"
+    return effective_price(item.price, tax_rate, mode)
 
 
 def billing_day_for(client: Client, cfg: SystemSettings) -> int:
@@ -198,11 +207,11 @@ def compute_invoice_amount(client: Client, plan: Plan, cfg: SystemSettings, peri
     recurring_services = [cs for cs in client.custom_services if cs.recurring]
     one_time_services = [cs for cs in client.custom_services if not cs.recurring]
 
-    recurring_amount = effective_price(plan.price, cfg.fiscal_tax_rate, cfg.billing_price_mode) + sum(
-        effective_price(cs.price, cfg.fiscal_tax_rate, cfg.billing_price_mode) for cs in recurring_services
+    recurring_amount = item_price(plan, cfg.fiscal_tax_rate) + sum(
+        item_price(cs, cfg.fiscal_tax_rate) for cs in recurring_services
     )
     one_time_amount = sum(
-        effective_price(cs.price, cfg.fiscal_tax_rate, cfg.billing_price_mode) for cs in one_time_services
+        item_price(cs, cfg.fiscal_tax_rate) for cs in one_time_services
     )
 
     prorated_recurring_amount = prorated_first_invoice_amount(recurring_amount, client, cfg, period)

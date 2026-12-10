@@ -1,6 +1,7 @@
 """
 Schemas Pydantic v2 para Clientes y asignación de Planes.
 """
+import ipaddress
 import uuid
 from datetime import datetime
 from pydantic import BaseModel, Field, field_validator
@@ -17,7 +18,20 @@ class ClientInventoryItemCreate(BaseModel):
     quantity: int = Field(default=1, ge=1)
     serial_number: str | None = Field(default=None, max_length=100)
     mac: str | None = Field(default=None, min_length=17, max_length=17)
+    # IP propia del equipo; ignorada si `uses_client_ip` es True (usa la de la conexión del cliente).
+    ip_address: str | None = Field(default=None, max_length=45)
+    uses_client_ip: bool = False
     notes: str | None = None
+
+    @field_validator("ip_address")
+    @classmethod
+    def validate_ip_address(cls, v: str | None) -> str | None:
+        if v is None or not v.strip():
+            return None
+        try:
+            return str(ipaddress.ip_address(v.strip()))
+        except ValueError:
+            raise ValueError("La IP del equipo no es válida") from None
 
 
 class ClientInventoryItemResponse(BaseModel):
@@ -28,6 +42,9 @@ class ClientInventoryItemResponse(BaseModel):
     quantity: int
     serial_number: str | None = None
     mac: str | None = None
+    # Con `uses_client_ip` True es la IP actual de la conexión del cliente.
+    ip_address: str | None = None
+    uses_client_ip: bool = False
     notes: str | None = None
     assigned_at: datetime
     # Campos del item de inventario
@@ -56,6 +73,8 @@ class ClientBase(BaseModel):
     billing_period_start_day: int = Field(default=1, ge=1, le=31)
     invoice_advance_days: int = Field(default=0, ge=0)
     billing_type: str = Field(default="forward")
+    auto_approve_send: bool = Field(default=True)
+    stop_billing_when_suspended: bool = Field(default=True)
     auto_apply_payment: bool = Field(default=True)
     use_auto_credit: bool = Field(default=True)
     separate_proration: bool = Field(default=True)
@@ -115,6 +134,8 @@ class ClientUpdate(BaseModel):
     billing_period_start_day: int | None = Field(default=None, ge=1, le=31)
     invoice_advance_days: int | None = Field(default=None, ge=0)
     billing_type: str | None = None
+    auto_approve_send: bool | None = None
+    stop_billing_when_suspended: bool | None = None
     auto_apply_payment: bool | None = None
     use_auto_credit: bool | None = None
     separate_proration: bool | None = None

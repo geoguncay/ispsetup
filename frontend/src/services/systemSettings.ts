@@ -18,7 +18,6 @@ export interface FiscalSettings {
   fiscal_invoice_prefix: string
   fiscal_invoice_next_number: number
   /** "included": el precio ya trae el IVA. "excluded": el precio es la base, hay que sumarlo. */
-  billing_price_mode: string
 }
 
 export interface SmtpSettingsRead {
@@ -29,7 +28,6 @@ export interface SmtpSettingsRead {
   smtp_from_email: string | null
   smtp_from_name: string | null
   smtp_use_tls: boolean
-  sms_notifications_enabled: boolean
 }
 
 export interface SecuritySettings {
@@ -58,21 +56,11 @@ export interface NmsSettingsRead {
 
 export interface BillingSettings {
   billing_generation_time: string
-  billing_cycle: string
-  billing_price_mode: string
-  billing_auto_approve_send: boolean
-  billing_stop_suspended: boolean
-  billing_notify_new_invoice: boolean
-  billing_attach_pdf_receipt: boolean
   billing_default_payment_day: number
   billing_default_grace_days: number
   billing_generation_mode: 'fixed_day' | 'cutoff_date' | 'billing_start'
   billing_due_mode: 'fixed_term' | 'cutoff_date'
   billing_due_time: 'start_of_day' | 'end_of_day'
-  billing_advance_notice_enabled: boolean
-  billing_advance_notice_days: number
-  billing_payment_reminders: boolean
-  billing_reminder_frequency_days: number
 }
 
 export interface SuspensionSettings {
@@ -80,8 +68,6 @@ export interface SuspensionSettings {
   suspension_hour: number
   suspension_delay_days: number
   suspension_allow_deferral: boolean
-  suspension_notify_suspended: boolean
-  suspension_notify_deferred: boolean
   suspension_reasons: string[]
 }
 
@@ -169,7 +155,6 @@ export interface SmtpSettingsWrite {
   smtp_from_email?: string | null
   smtp_from_name?: string | null
   smtp_use_tls?: boolean
-  sms_notifications_enabled?: boolean
 }
 
 export async function updateNotifications(payload: SmtpSettingsWrite) {

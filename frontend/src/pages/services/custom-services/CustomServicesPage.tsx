@@ -17,6 +17,7 @@ interface CustomService {
   id: string
   name: string
   price: number
+  price_includes_tax?: boolean
   description?: string | null
   recurring: boolean
   active: boolean
@@ -28,6 +29,7 @@ const serviceSchema = z.object({
   name: z.string().min(2, 'Mínimo 2 caracteres').max(120),
   description: z.string().max(255).optional().or(z.literal('')),
   price: z.coerce.number().min(0.01, 'Mínimo $0.01'),
+  price_includes_tax: z.boolean().default(true),
   recurring: z.boolean().default(true),
   active: z.boolean().default(true),
 })
@@ -61,13 +63,14 @@ export function CustomServicesPage() {
   })
   const taxRate = fiscalSettings?.fiscal_tax_rate ?? 0
   const taxName = fiscalSettings?.fiscal_tax_name || 'IVA'
-  const priceMode = fiscalSettings?.billing_price_mode
 
   const { register, handleSubmit, reset, watch, formState: { errors } } = useForm<ServiceFormData>({
     resolver: zodResolver(serviceSchema) as any,
   })
 
   const watchPrice = watch('price')
+  // El modo de precio (con o sin impuesto) lo define cada servicio.
+  const priceMode = watch('price_includes_tax') === false ? 'excluded' : 'included'
   const priceBreakdown = computePriceBreakdown(Number(watchPrice) || 0, taxRate, priceMode)
   const priceTotal = priceBreakdown.total
 
@@ -113,6 +116,7 @@ export function CustomServicesPage() {
       name: '',
       description: '',
       price: 10.0,
+      price_includes_tax: true,
       recurring: true,
       active: true,
     })
@@ -126,6 +130,7 @@ export function CustomServicesPage() {
       name: service.name,
       description: service.description || '',
       price: service.price,
+      price_includes_tax: service.price_includes_tax !== false,
       recurring: service.recurring,
       active: service.active,
     })
@@ -214,12 +219,13 @@ export function CustomServicesPage() {
                   </div>
                   <div className="text-right shrink-0 pl-2">
                     {(() => {
-                      const b = computePriceBreakdown(service.price, taxRate, priceMode)
+                      const serviceMode = service.price_includes_tax === false ? 'excluded' : 'included'
+                      const b = computePriceBreakdown(service.price, taxRate, serviceMode)
                       return (
                         <>
                           <div className="text-xl font-bold text-purple-400 font-mono leading-none">${b.total.toFixed(2)}</div>
                           <div className="text-[10px] text-muted-foreground font-mono mt-1">
-                            {priceMode === 'excluded' ? `$${b.subtotal.toFixed(2)} + ${taxRate}% ${taxName}` : `${taxName} incluido: $${b.taxAmount.toFixed(2)}`}
+                            {serviceMode === 'excluded' ? `$${b.subtotal.toFixed(2)} + ${taxRate}% ${taxName}` : `${taxName} incluido: $${b.taxAmount.toFixed(2)}`}
                           </div>
                         </>
                       )
@@ -324,6 +330,14 @@ export function CustomServicesPage() {
                     />
                   </div>
                   {errors.price && <p className="text-xs text-destructive mt-1">{errors.price.message}</p>}
+                  <label className="flex items-center gap-2 mt-2 text-xs text-foreground cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      {...register('price_includes_tax')}
+                      className="w-4 h-4 rounded bg-secondary/50 border-border text-brand-600 focus:ring-brand-500/50 cursor-pointer"
+                    />
+                    El precio ya incluye el impuesto
+                  </label>
                 </div>
 
                 {/* Precio Total (calculado con el IVA global) */}

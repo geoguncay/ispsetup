@@ -4,7 +4,7 @@ Modelo SQLAlchemy: Plan
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Integer, Numeric, String, Uuid, func
+from sqlalchemy import Boolean, DateTime, Integer, Numeric, String, Uuid, func, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -20,6 +20,8 @@ class Plan(Base):
     speed_down_mbps: Mapped[int] = mapped_column(Integer, nullable=False)
     speed_up_mbps: Mapped[int] = mapped_column(Integer, nullable=False)
     price: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False)
+    # True: `price` ya incluye el impuesto; False: es la base y se suma la tasa fiscal global.
+    price_includes_tax: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
     description: Mapped[str | None] = mapped_column(String(255), nullable=True)
     speed_down_kbps: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     speed_up_kbps: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

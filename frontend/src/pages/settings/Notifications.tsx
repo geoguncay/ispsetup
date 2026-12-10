@@ -60,7 +60,6 @@ function NotificationSettingsForm({
             smtp_from_email: target.smtpFromEmail.value || null,
             smtp_from_name: target.smtpFromName.value || null,
             smtp_use_tls: target.smtpUseTls.checked,
-            sms_notifications_enabled: target.smsNotificationsEnabled.checked,
           })
         }}
         onChange={checkDirty}
@@ -107,17 +106,6 @@ function NotificationSettingsForm({
             <div>
               <span className="text-sm font-medium text-foreground block">Usar TLS</span>
               <span className="text-xs text-muted-foreground">Habilita conexión segura al servidor SMTP.</span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-4">
-            <label className="relative inline-flex items-center cursor-pointer select-none flex-shrink-0">
-              <input name="smsNotificationsEnabled" type="checkbox" defaultChecked={data.sms_notifications_enabled} className="sr-only peer" />
-              <div className="w-11 h-6 bg-secondary peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-muted-foreground after:border-border after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500 peer-checked:after:bg-white peer-checked:after:border-brand-500"></div>
-            </label>
-            <div>
-              <span className="text-sm font-medium text-foreground block">Notificaciones por SMS</span>
-              <span className="text-xs text-muted-foreground">Habilita el envío de SMS vía Twilio (configurado por el servidor).</span>
             </div>
           </div>
         </div>

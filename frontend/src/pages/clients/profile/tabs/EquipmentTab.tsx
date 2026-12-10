@@ -29,6 +29,7 @@ export function EquipmentTab({ client }: { client: any }) {
             <th>Cant.</th>
             <th>Serie</th>
             <th>MAC</th>
+            <th>IP</th>
             <th>Asignado</th>
             <th>Notas</th>
           </tr>
@@ -43,6 +44,10 @@ export function EquipmentTab({ client }: { client: any }) {
               <td className="font-mono">{it.quantity}</td>
               <td className="font-mono">{it.serial_number ?? '—'}</td>
               <td className="font-mono">{it.mac ?? '—'}</td>
+              <td className="font-mono">
+                {it.ip_address ?? '—'}
+                {it.uses_client_ip && <span className="ml-1.5 text-[10px] font-sans text-muted-foreground">(conexión)</span>}
+              </td>
               <td className="font-mono text-muted-foreground">{formatDate(it.assigned_at, dateFormat)}</td>
               <td className="text-muted-foreground max-w-xs truncate" title={it.notes ?? ''}>{it.notes ?? '—'}</td>
             </tr>

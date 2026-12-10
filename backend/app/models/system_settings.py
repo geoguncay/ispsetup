@@ -39,7 +39,6 @@ class SystemSettings(Base):
     smtp_from_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     smtp_from_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     smtp_use_tls: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    sms_notifications_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     # Seguridad
     sec_password_min_length: Mapped[int] = mapped_column(Integer, nullable=False, default=8)
@@ -68,12 +67,6 @@ class SystemSettings(Base):
 
     # Facturación 
     billing_generation_time: Mapped[str] = mapped_column(String(5), nullable=False, default="08:00")
-    billing_cycle: Mapped[str] = mapped_column(String(20), nullable=False, default="monthly")
-    billing_price_mode: Mapped[str] = mapped_column(String(20), nullable=False, default="included")
-    billing_auto_approve_send: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    billing_stop_suspended: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    billing_notify_new_invoice: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    billing_attach_pdf_receipt: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     billing_default_payment_day: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
     billing_default_grace_days: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
     
@@ -87,18 +80,12 @@ class SystemSettings(Base):
     
     # Hora del día en que vence la factura: "start_of_day" (00:00:00) o "end_of_day" (23:59:59).
     billing_due_time: Mapped[str] = mapped_column(String(20), nullable=False, default="end_of_day")
-    billing_advance_notice_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    billing_advance_notice_days: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
-    billing_payment_reminders: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    billing_reminder_frequency_days: Mapped[int] = mapped_column(Integer, nullable=False, default=3)
 
     # Suspensión automática de clientes morosos
     suspension_automatic: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     suspension_hour: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     suspension_delay_days: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     suspension_allow_deferral: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    suspension_notify_suspended: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    suspension_notify_deferred: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     suspension_reasons: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
     # Catálogos

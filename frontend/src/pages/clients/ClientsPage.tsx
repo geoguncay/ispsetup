@@ -119,7 +119,7 @@ export function ClientsPage() {
   })
 
   // Consultar Clientes
-  const { data: clientsData = { items: [], total: 0 }, isLoading, isFetching, refetch } = useQuery({
+  const { data: clientsData = { items: [], total: 0 }, isLoading} = useQuery({
     queryKey: ['clients', page, search, routerId, planId, siteId, active, accessMethod, medium, sortField, sortDir],
     queryFn: async () => {
       const params: any = {
@@ -179,7 +179,6 @@ export function ClientsPage() {
           <button
             onClick={() => setImportOpen(true)}
             className="bg-secondary hidden sm:flex items-center hover:bg-secondary-hover text-secondary-foreground font-semibold px-4 py-2.5 rounded-lg justify-center gap-1 transition-all shadow-lg shadow-secondary/20 cursor-pointer"
-
           >
             <Layers className="w-4 h-4" />
             Gestión masiva
@@ -461,7 +460,7 @@ export function ClientsPage() {
                         <td className="hidden sm:table-cell text-xs text-muted-foreground font-medium">
                           {formatDate(client.created_at, dateFormat)}
                         </td>
-                                                <td className="hidden sm:table-cell">
+                        <td className="hidden sm:table-cell">
                           <span className="text-xs text-muted-foreground font-medium">
                             {client.router_name ?? '—'}
                           </span>

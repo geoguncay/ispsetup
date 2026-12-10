@@ -14,7 +14,6 @@ from app.models.system_settings import SystemSettings
 from app.services.router.address_list import suspend_ip_in_firewall, unsuspend_ip_in_firewall
 from app.services.router.queue import toggle_client_queue
 from app.services.router.pppoe import sync_pppoe_secret_in_router, disconnect_pppoe_session
-from app.services.notifications.twilio_service import send_suspension_notification
 from app.services.audit_service import AuditAction, audit_detail, log_event
 from app.workers.celery_app import celery_app
 from app.workers.locks import single_instance
@@ -137,13 +136,6 @@ def daily_suspension_check():
                 suspended_count += 1
                 logger.info(f"Cliente {client.full_name} suspendido exitosamente por el sistema.")
 
-                # 5. Enviar notificación por Twilio (no bloqueante, respeta el ajuste de notificaciones)
-                if cfg.suspension_notify_suspended:
-                    try:
-                        send_suspension_notification(client.full_name, client.phone, is_suspension=True)
-                    except Exception as e:
-                        logger.warning(f"Error al enviar notificación de suspensión automática a {client.full_name}: {e}")
-
             except Exception as e:
                 db.rollback()
                 logger.error(f"Error al intentar suspender automáticamente al cliente {client.full_name}: {e}", exc_info=True)
@@ -228,11 +220,6 @@ def process_scheduled_suspensions():
                 suspended_count += 1
                 logger.info(f"Cliente {client.full_name} suspendido automáticamente por aplazamiento vencido.")
 
-                try:
-                    send_suspension_notification(client.full_name, client.phone, is_suspension=True)
-                except Exception as e:
-                    logger.warning(f"Error al enviar notificación de suspensión aplazada a {client.full_name}: {e}")
-
             except Exception as e:
                 db.rollback()
                 logger.error(f"Error al intentar suspender automáticamente al cliente {client.full_name} (aplazamiento): {e}", exc_info=True)
@@ -314,11 +301,6 @@ def process_scheduled_reactivations():
                 )
                 reactivated_count += 1
                 logger.info(f"Cliente {client.full_name} reactivado automáticamente por reactivación programada.")
-
-                try:
-                    send_suspension_notification(client.full_name, client.phone, is_suspension=False)
-                except Exception as e:
-                    logger.warning(f"Error al enviar notificación de reactivación automática a {client.full_name}: {e}")
 
             except Exception as e:
                 db.rollback()

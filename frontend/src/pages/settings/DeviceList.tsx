@@ -1,4 +1,4 @@
-/** Routers y balanceadores, activos y desactivados, con su eliminación definitiva. */
+/** Dispositivos, activos y desactivados, con su eliminación definitiva. */
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2, RotateCcw, Server, Trash2 } from 'lucide-react'
@@ -82,7 +82,7 @@ export function DeviceList() {
       <div>
         <h3 className="text-lg font-semibold text-foreground flex items-center gap-2">
           <Server className="w-5 h-5 text-brand-400" />
-          Routers y balanceadores
+          Dispositivos
         </h3>
         <p className="text-muted-foreground text-xs mt-1">Activos y desactivados. Desde aquí se reactivan o se eliminan definitivamente.</p>
       </div>
@@ -91,12 +91,12 @@ export function DeviceList() {
 
       {isLoading ? (
         <div className="flex items-center justify-center py-6 text-muted-foreground text-sm gap-2">
-          <Loader2 className="w-4 h-4 animate-spin" /> Cargando equipos...
+          <Loader2 className="w-4 h-4 animate-spin" /> Cargando Dispositivos...
         </div>
       ) : isError ? (
-        <p className="text-sm text-destructive">No se pudo cargar el listado de equipos.</p>
+        <p className="text-sm text-destructive">No se pudo cargar el listado de Dispositivos.</p>
       ) : devices.length === 0 ? (
-        <p className="text-center py-8 text-muted-foreground text-sm border border-dashed border-border/40 rounded-xl">No hay equipos registrados</p>
+        <p className="text-center py-8 text-muted-foreground text-sm border border-dashed border-border/40 rounded-xl">No hay Dispositivos registrados</p>
       ) : (
         <div className="border border-border/60 rounded-xl overflow-x-auto bg-background/20">
           <table className="data-table">

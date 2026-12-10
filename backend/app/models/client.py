@@ -4,7 +4,7 @@ Modelo SQLAlchemy: Client
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, String, Uuid, func, Table, Column
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, String, Uuid, func, Table, Column, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -51,6 +51,13 @@ class Client(Base):
     invoice_advance_days: Mapped[int] = mapped_column(default=0)
     billing_type: Mapped[str] = mapped_column(String(20), default="forward")
     auto_apply_payment: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Políticas de automatización de la facturación del cliente.
+    # auto_approve_send: aprobar y enviar las facturas sin revisión (el envío llegará con WhatsApp).
+    # stop_billing_when_suspended: no generar facturas mientras el cliente esté suspendido.
+    auto_approve_send: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true(), nullable=False)
+    stop_billing_when_suspended: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=true(), nullable=False
+    )
     use_auto_credit: Mapped[bool] = mapped_column(Boolean, default=True)
     separate_proration: Mapped[bool] = mapped_column(Boolean, default=True)
     scheduled_suspension: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

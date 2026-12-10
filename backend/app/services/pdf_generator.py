@@ -11,7 +11,7 @@ from app.models.payment import ClientPayment
 from app.models.company import Company
 from app.models.client import Client
 from app.models.invoice import Invoice
-from app.services.billing_cycle import effective_price
+from app.services.billing_cycle import item_price
 
 
 def resolve_invoice_line_items(
@@ -19,14 +19,13 @@ def resolve_invoice_line_items(
     client: Client | None,
     payment_amount: float,
     fiscal_tax_rate: float,
-    billing_price_mode: str,
 ) -> tuple[list[tuple[str, float]], float, float, float, str]:
     """
     Decide qué líneas mostrar en el recibo y su desglose de IVA. Devuelve
     (items, subtotal, total_tax, total_items_amount, period).
 
     Reconstruye plan + servicios con el precio ACTUAL del catálogo (vía
-    `effective_price`) y los usa como desglose por ítem SOLO si su suma coincide
+    `item_price`) y los usa como desglose por ítem SOLO si su suma coincide
     con `invoice.amount` — el caso normal de una factura mensual recién generada.
     Si no coincide (factura de ajuste por cambio de plan, factura manual con
     monto propio, o el precio del plan/servicio cambió después de facturar), el
@@ -51,7 +50,7 @@ def resolve_invoice_line_items(
     candidate_total = 0.0
 
     if invoice.plan:
-        plan_total = effective_price(invoice.plan.price, tax_rate, billing_price_mode)
+        plan_total = item_price(invoice.plan, tax_rate)
         plan_subtotal, plan_tax = _split(plan_total)
         candidate_items.append((f"Plan de Internet: {invoice.plan.name}", plan_total))
         candidate_subtotal += plan_subtotal
@@ -65,7 +64,7 @@ def resolve_invoice_line_items(
         custom_services_to_bill = client.custom_services
 
     for cs in custom_services_to_bill:
-        cs_total = effective_price(cs.price, tax_rate, billing_price_mode)
+        cs_total = item_price(cs, tax_rate)
         cs_subtotal, cs_tax = _split(cs_total)
         candidate_items.append((f"Valor Agregado: {cs.name}", cs_total))
         candidate_subtotal += cs_subtotal
@@ -89,7 +88,6 @@ def resolve_invoice_line_items(
 
 def generate_receipt_pdf(
     payment: ClientPayment, company: Company | None = None, fiscal_tax_rate: float = 0.0,
-    billing_price_mode: str = "included",
 ) -> BytesIO:
     """
     Genera un comprobante de pago en formato PDF y lo retorna en un buffer de bytes.
@@ -99,9 +97,7 @@ def generate_receipt_pdf(
     desglosar subtotal/impuesto tanto del plan como de los servicios personalizados
     (ninguno de los dos tiene ya una tasa propia).
 
-    `billing_price_mode` (Ajustes > Facturación > Configuración de Facturación) define cómo
-    se interpreta el precio guardado: "included" — el precio ya trae el impuesto, el subtotal
-    se obtiene dividiendo — o "excluded" — el precio es la base sin impuesto, que se suma aparte.
+    El modo de precio (con o sin impuesto) lo define cada plan y servicio (`price_includes_tax`).
     """
     buffer = BytesIO()
     
@@ -247,7 +243,7 @@ def generate_receipt_pdf(
     payment_amount = float(payment.amount)
 
     items, subtotal, total_tax, total_items_amount, period = resolve_invoice_line_items(
-        payment.invoice, payment.client, payment_amount, fiscal_tax_rate, billing_price_mode
+        payment.invoice, payment.client, payment_amount, fiscal_tax_rate
     )
     for description, item_amount in items:
         detail_data.append([

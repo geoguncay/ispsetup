@@ -108,8 +108,7 @@ def client():
 
 @patch("app.api.clients.suspend_ip_in_firewall")
 @patch("app.api.clients.toggle_client_queue")
-@patch("app.api.clients.send_suspension_notification")
-def test_suspend_client_flow(mock_send_notif, mock_toggle_queue, mock_suspend_fw, client: TestClient):
+def test_suspend_client_flow(mock_toggle_queue, mock_suspend_fw, client: TestClient):
     login = client.post(
         "/api/auth/login",
         json={"email": "admin@test.com", "password": "adminpass123"},
@@ -167,13 +166,11 @@ def test_suspend_client_flow(mock_send_notif, mock_toggle_queue, mock_suspend_fw
     # Verificar llamadas a MikroTik y notificaciones
     mock_suspend_fw.assert_called_once()
     mock_toggle_queue.assert_called_once_with(ANY, "192.168.10.15", disabled=True)
-    mock_send_notif.assert_called_once_with("Juan Suspendido", "0999999999", is_suspension=True)
 
 
 @patch("app.api.clients.unsuspend_ip_in_firewall")
 @patch("app.api.clients.toggle_client_queue")
-@patch("app.api.clients.send_suspension_notification")
-def test_reactivate_client_flow(mock_send_notif, mock_toggle_queue, mock_unsuspend_fw, client: TestClient):
+def test_reactivate_client_flow(mock_toggle_queue, mock_unsuspend_fw, client: TestClient):
     login = client.post(
         "/api/auth/login",
         json={"email": "admin@test.com", "password": "adminpass123"},
@@ -237,13 +234,11 @@ def test_reactivate_client_flow(mock_send_notif, mock_toggle_queue, mock_unsuspe
     # Verificar llamadas a MikroTik y notificaciones
     mock_unsuspend_fw.assert_called_once()
     mock_toggle_queue.assert_called_once_with(ANY, "192.168.10.16", disabled=False)
-    mock_send_notif.assert_called_once_with("Pedro Reactivado", "0999999999", is_suspension=False)
 
 
 @patch("app.workers.suspension.suspend_ip_in_firewall")
 @patch("app.workers.suspension.toggle_client_queue")
-@patch("app.workers.suspension.send_suspension_notification")
-def test_daily_suspension_check_task(mock_send_notif, mock_toggle_queue, mock_suspend_fw):
+def test_daily_suspension_check_task(mock_toggle_queue, mock_suspend_fw):
     db = TestingSessionLocal()
     router = db.query(Router).first()
     plan = db.query(Plan).first()
@@ -327,4 +322,3 @@ def test_daily_suspension_check_task(mock_send_notif, mock_toggle_queue, mock_su
     # Verificar que se llamaron a las notificaciones y a MikroTik 2 veces (para c2 y c4)
     assert mock_suspend_fw.call_count == 2
     assert mock_toggle_queue.call_count == 2
-    assert mock_send_notif.call_count == 2

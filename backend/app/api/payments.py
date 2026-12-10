@@ -22,7 +22,6 @@ from app.core.security import decrypt_secret
 from app.services.router.pppoe import sync_pppoe_secret_in_router
 from app.services.router.address_list import unsuspend_ip_in_firewall
 from app.services.router.queue import toggle_client_queue
-from app.services.notifications.twilio_service import send_suspension_notification
 from app.services.pdf_generator import generate_receipt_pdf
 from app.services.audit_service import AuditAction, audit_detail, log_event
 
@@ -147,12 +146,6 @@ def create_payment(
         if log:
             log.reactivated_at = datetime.now()
             log.user_id = current_user.id
-            
-        # Disparar SMS de notificación (no bloqueante)
-        try:
-            send_suspension_notification(client.full_name, client.phone, is_suspension=False)
-        except Exception as notification_error:
-            logger.warning(f"Error al enviar notificación de reactivación por pago: {notification_error}")
             
     db.commit()
     db.refresh(payment)
@@ -342,10 +335,9 @@ def get_payment_receipt(
     company = db.query(Company).first()
     system_settings = db.query(SystemSettings).first()
     fiscal_tax_rate = float(system_settings.fiscal_tax_rate) if system_settings else 0.0
-    billing_price_mode = system_settings.billing_price_mode if system_settings else "included"
 
     try:
-        pdf_buffer = generate_receipt_pdf(payment, company, fiscal_tax_rate, billing_price_mode)
+        pdf_buffer = generate_receipt_pdf(payment, company, fiscal_tax_rate)
         filename = f"recibo_{str(payment.id)[:8].upper()}.pdf"
         return Response(
             content=pdf_buffer.getvalue(),

@@ -4,7 +4,7 @@ Modelo SQLAlchemy: ClientInventoryItem — Equipos asignados a un cliente.
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, Uuid, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, Uuid, false, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -25,6 +25,10 @@ class ClientInventoryItem(Base):
     quantity: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     serial_number: Mapped[str | None] = mapped_column(String(100), nullable=True)
     mac: Mapped[str | None] = mapped_column(String(17), nullable=True)
+    # IP propia del equipo (gestión: ONU, router, antena...). Si `uses_client_ip` es True, el equipo
+    # usa la IP de la conexión del cliente y la API devuelve esa IP en lugar de ésta.
+    ip_address: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    uses_client_ip: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     assigned_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

@@ -4,7 +4,7 @@
  */
 import { useEffect } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plug, MessageSquare, Save, Loader2 } from 'lucide-react'
+import { Plug, Save, Loader2 } from 'lucide-react'
 import { getSystemSettings, updateIntegrations, type IntegrationSettingsRead } from '@/services/systemSettings'
 import { saveButtonClass } from '@/lib/utils'
 import { useFormDirty } from '@/hooks/useFormDirty'
@@ -80,17 +80,6 @@ function IntegrationSettingsForm({
             </button>
           </div>
         </form>
-      </div>
-
-      <div className="glass-card p-6 space-y-2">
-        <h3 className="text-base font-semibold text-foreground flex items-center gap-2">
-          <MessageSquare className="w-5 h-5 text-brand-400" />
-          SMS (Twilio)
-        </h3>
-        <p className="text-muted-foreground text-xs">
-          Las credenciales de Twilio se configuran por variables de entorno del servidor. El envío de
-          SMS puede habilitarse o deshabilitarse desde la pestaña de Notificaciones.
-        </p>
       </div>
     </div>
   )

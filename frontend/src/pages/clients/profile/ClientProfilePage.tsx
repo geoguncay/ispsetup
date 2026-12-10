@@ -127,35 +127,6 @@ export function ClientProfilePage() {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      {/* Botón Volver y Acciones */}
-      <div className="flex items-center justify-between">
-        <button
-          onClick={goBack}
-          className="btn-secondary text-xs py-1.5"
-        >
-          <ArrowLeft className="w-4 h-4" />
-        </button>
-        <div className="flex items-center gap-2">
-          {/* Botón Editar Cliente */}
-          <button
-            onClick={() => setEditOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-secondary hover:bg-secondary/80 border border-border/80 text-foreground transition-all duration-200"
-          >
-            <Edit2 className="w-3.5 h-3.5 text-brand-400" />
-            <span>Editar Cliente</span>
-          </button>
-
-          {/* Botón Eliminar Cliente */}
-          <button
-            onClick={() => setConfirmDeleteOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-400 transition-all duration-200"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>Eliminar Cliente</span>
-          </button>
-        </div>
-      </div>
-
       {/* Encabezado: identidad, acciones de estado y avisos */}
       <div className="glass-card p-6 space-y-4">
         <ClientTitleBar
@@ -167,6 +138,8 @@ export function ClientProfilePage() {
           onSuspend={() => suspension.setSuspendOpen(true)}
           onDeferReactivation={() => suspension.setDeferReactivationOpen(true)}
           onReactivate={() => suspension.reactivateClientMutation.mutate()}
+          onBack={goBack}
+          onEdit={() => setEditOpen(true)}
         />
         <p className="text-xs text-muted-foreground">
           {[

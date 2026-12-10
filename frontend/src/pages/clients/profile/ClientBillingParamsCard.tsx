@@ -24,7 +24,9 @@ export function ClientBillingParamsCard({ client }: { client: any }) {
         <div>
           <InfoRow label="Aplicar pagos automáticamente" value={yesNo(client.auto_apply_payment)} />
           <InfoRow label="Usar saldo a favor automáticamente" value={yesNo(client.use_auto_credit)} />
-          <InfoRow label="Prorrateo en factura separada" value={yesNo(client.separate_proration)} last />
+          <InfoRow label="Prorrateo en factura separada" value={yesNo(client.separate_proration)} />
+          <InfoRow label="Aprobar y enviar facturas automáticamente" value={yesNo(client.auto_approve_send)} />
+          <InfoRow label="Detener facturación si está suspendido" value={yesNo(client.stop_billing_when_suspended)} last />
         </div>
       </div>
     </div>
