@@ -98,3 +98,21 @@ def test_uplink_through_vlan_uses_the_physical_port_state():
     )
 
     assert build_alerts(topology, None, [], 1) == []
+
+
+def test_vpn_uplink_running_does_not_trigger_false_uplinks_down():
+    topology = _topology(
+        [_port("ether1", "transit", running=True)],
+        [{"interface": "wg-wan", "state_port": None, "running": True, "disabled": False, "is_vpn": True}],
+    )
+
+    assert build_alerts(topology, None, [], 20) == []
+
+
+def test_transit_port_with_link_does_not_trigger_free_port_linked():
+    topology = _topology(
+        [_port("ether1", "wan", running=True), _port("ether4", "transit", running=True)],
+        [_up("ether1")],
+    )
+
+    assert build_alerts(topology, None, [], 5) == []

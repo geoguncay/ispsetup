@@ -37,6 +37,11 @@ export function LoadBalancerProfilePage() {
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [selectedRun, setSelectedRun] = useState<ScriptRun | null>(null)
   const [wizardOpen, setWizardOpen] = useState(false)
+  const [wizardTab, setWizardTab] = useState<'balancing' | 'topology'>('balancing')
+  const openWizardModal = (tab: 'balancing' | 'topology' = 'balancing') => {
+    setWizardTab(tab)
+    setWizardOpen(true)
+  }
 
   const anyModalOpen = editOpen || confirmDeleteOpen || !!selectedRun || wizardOpen
 
@@ -132,7 +137,7 @@ export function LoadBalancerProfilePage() {
 
         {isAdmin && (
           <div className="flex items-center gap-2">
-            <button onClick={() => setWizardOpen(true)} className="btn-primary">
+            <button onClick={() => openWizardModal('balancing')} className="btn-primary">
               <Settings2 className="w-4 h-4" />
               Ajustes
             </button>
@@ -169,7 +174,7 @@ export function LoadBalancerProfilePage() {
         })}
       </div>
 
-      {visibleTab === 'info' && <InfoTab lb={lb} interfaces={interfaces} pollingPaused={anyModalOpen} isAdmin={isAdmin} onEditLocation={() => setEditOpen(true)} onSelectTab={setActiveTab} />}
+      {visibleTab === 'info' && <InfoTab lb={lb} interfaces={interfaces} pollingPaused={anyModalOpen} isAdmin={isAdmin} onEditLocation={() => setEditOpen(true)} onSelectTab={setActiveTab} onOpenSettings={openWizardModal} />}
 
       {visibleTab === 'balanceo' && (
         <div className="space-y-5">
@@ -223,7 +228,14 @@ export function LoadBalancerProfilePage() {
         onDelete={() => { setEditOpen(false); setConfirmDeleteOpen(true) }}
       />
 
-      {wizardOpen && <BalanceWizard lb={lb} onClose={() => setWizardOpen(false)} />}
+      {wizardOpen && (
+        <BalanceWizard
+          lb={lb}
+          interfaces={interfaces}
+          initialTab={wizardTab}
+          onClose={() => setWizardOpen(false)}
+        />
+      )}
 
       <DeactivateDeviceDialog
         open={confirmDeleteOpen}

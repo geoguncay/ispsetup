@@ -26,6 +26,7 @@ from app.services.router.pppoe import (
 from app.services.router.address_list import fetch_clients_from_address_list
 from app.services.router.queue import fetch_queues, get_parent_queue_limit, update_parent_queue_limit
 from app.schemas.router import (
+    DeviceNetworkIdentityUpdate,
     RouterUplinkUpdate,
     RouterCreate,
     RouterRead,
@@ -37,6 +38,12 @@ from app.schemas.router import (
     RouterTestPayload,
     RouterTestResult,
     RouterUpdate,
+)
+from app.services.router.network_fingerprint import (
+    devices_share_physical_identity,
+    lan_candidates_from_fingerprint,
+    read_network_fingerprint,
+    save_device_fingerprint,
 )
 from app.services.router.health import check_router_health, get_cached_router_status
 from app.services.audit_service import AuditAction, audit_detail, log_event
@@ -125,6 +132,8 @@ def create_router(payload: RouterCreate, db: DBSession, current_user: AdminOnly)
         bandwidth_down=0,
         site_id=site_id,
         zerotier_node_id=payload.zerotier_node_id,
+        access_type=payload.access_type or ("zerotier" if payload.zerotier_node_id else None),
+        lan_ip=payload.lan_ip,
     )
     db.add(r)
     db.commit()
@@ -181,16 +190,25 @@ def test_unsaved_router_connection(
     )
 
     try:
+        fp = None
         with router_pool.connect_to(temp_router, bypass_breaker=True) as api_conn:
             sys_res = list(api_conn("/system/resource/print"))
             ros_version = sys_res[0].get("version") if sys_res else None
             uptime = sys_res[0].get("uptime") if sys_res else None
+            try:
+                fp = read_network_fingerprint(temp_router, api=api_conn)
+            except Exception:
+                fp = None
 
         result = RouterTestResult(
             success=True,
             message=f"Conexión exitosa a {payload.ip}:{payload.api_port}",
             ros_version=ros_version,
             uptime=uptime,
+            ros_identity=fp.get("ros_identity") if fp else None,
+            management_interface=fp.get("management_interface") if fp else None,
+            detected_access_type=fp.get("detected_access_type") if fp else None,
+            lan_candidates=lan_candidates_from_fingerprint(fp),
         )
         log_event(
             db, AuditAction.TEST_GATEWAY_CONNECTION,
@@ -448,7 +466,12 @@ async def _device_status(kind: str, device_id: str) -> str | None:
 async def _topology_context(db, target: Router) -> dict:
     """Relaciones de la topología guardadas en la base (no vienen del router, no se cachean)."""
     from app.models.load_balancer import LoadBalancer
-    from app.services.router.uplinks import client_counts, get_downstream, get_upstream
+    from app.services.router.uplinks import (
+        client_counts,
+        get_downstream,
+        get_upstream,
+        resolve_downstream_link_info,
+    )
 
     upstream = get_upstream(db, target)
     upstream_data = None
@@ -456,6 +479,9 @@ async def _topology_context(db, target: Router) -> dict:
         kind = "load_balancer" if isinstance(upstream, LoadBalancer) else "router"
         upstream_data = {
             "type": kind, "id": str(upstream.id), "name": upstream.name, "ip": upstream.ip,
+            "lan_ip": upstream.effective_lan_ip,
+            "access_type": upstream.effective_access_type,
+            "link_info": resolve_downstream_link_info(upstream, target),
             "status": await _device_status("router" if kind == "router" else "lb", str(upstream.id)),
         }
     downstream = []
@@ -463,6 +489,9 @@ async def _topology_context(db, target: Router) -> dict:
         counts = client_counts(db, child)
         downstream.append({
             "type": "router", "id": str(child.id), "name": child.name, "ip": child.ip,
+            "lan_ip": child.effective_lan_ip,
+            "access_type": child.effective_access_type,
+            "link_info": resolve_downstream_link_info(target, child),
             "status": await _device_status("router", str(child.id)),
             "clients": sum(counts.values()),
         })
@@ -483,23 +512,110 @@ async def get_router_topology(router_id: uuid.UUID, db: DBSession, _: CurrentUse
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
     cache_key = f"router:topology:{router_id}"
     cached = await redis_client.get(cache_key)
+    fresh_read = False
     if cached:
         topology = json.loads(cached)
     else:
         try:
             topology = await asyncio.to_thread(read_router_topology, target)
+            fresh_read = True
         except RouterConnectionError as exc:
             raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=f"No se pudo leer el router: {exc}") from exc
         except Exception as exc:
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"No se pudo leer la topología: {exc}") from exc
         await redis_client.setex(cache_key, TOPOLOGY_CACHE_TTL, json.dumps(topology))
+
+    if fresh_read and isinstance(topology.get("fingerprint"), dict):
+        try:
+            save_device_fingerprint(db, target, topology["fingerprint"])
+        except Exception:
+            db.rollback()
+
     from app.services.router.topology_alerts import build_alerts
-    from app.services.router.uplinks import match_neighbors
+    from app.services.router.uplinks import infer_upstream_from_gateways, match_neighbors
 
     context = await _topology_context(db, target)
-    topology = {**topology, "neighbors": match_neighbors(db, target, topology)}
+    management = {
+        **(topology.get("management") or {}),
+        "host": target.ip,
+        "access_type": target.effective_access_type,
+        "lan_ip": target.lan_ip,
+        "effective_lan_ip": target.effective_lan_ip,
+    }
+    topology = {
+        **topology,
+        "management": management,
+        "neighbors": match_neighbors(db, target, topology),
+        "inferred_upstream": infer_upstream_from_gateways(db, target, topology),
+    }
     alerts = build_alerts(topology, context["upstream"], context["downstream"], sum(context["clients"].values()))
     return {**topology, **context, "alerts": alerts}
+
+
+@router.put("/{router_id}/network-identity", response_model=RouterRead)
+async def update_router_network_identity(
+    router_id: uuid.UUID,
+    payload: DeviceNetworkIdentityUpdate,
+    db: DBSession,
+    current_user: AdminOnly,
+) -> dict:
+    """Actualiza IP LAN principal y tipo de acceso sin tocar la configuración de RouterOS."""
+    from app.core.redis import redis_client
+
+    target = db.get(Router, router_id)
+    if not target or not target.active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
+
+    before = {"lan_ip": target.lan_ip, "access_type": target.access_type}
+    fields_set = payload.model_fields_set
+    if "lan_ip" in fields_set:
+        target.lan_ip = payload.lan_ip
+    if "access_type" in fields_set:
+        target.access_type = payload.access_type
+    db.commit()
+    db.refresh(target)
+    await redis_client.delete(f"router:topology:{router_id}")
+    log_event(
+        db, AuditAction.UPDATE_GATEWAY,
+        entity_type="Router", entity_id=str(target.id), entity_name=target.name,
+        user_id=current_user.id, user_name=current_user.name,
+        detail=audit_detail(
+            "Identidad de red actualizada",
+            changes={"network_identity": {"before": before, "after": {"lan_ip": target.lan_ip, "access_type": target.access_type}}},
+        ),
+    )
+    cached = await get_cached_router_status(str(target.id))
+    return _enrich_with_status(target, cached)
+
+
+@router.post("/{router_id}/refresh-network", response_model=RouterRead)
+async def refresh_router_network(
+    router_id: uuid.UUID,
+    db: DBSession,
+    _: AdminOnly,
+) -> dict:
+    """Relee la huella de red desde RouterOS (identidad, MACs, IPs locales, interfaz de gestión)."""
+    import asyncio
+    from app.core.redis import redis_client
+
+    target = db.get(Router, router_id)
+    if not target or not target.active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
+    try:
+        fp = await asyncio.to_thread(read_network_fingerprint, target)
+    except RouterConnectionError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=f"No se pudo leer el router: {exc}") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"No se pudo leer la red del router: {exc}") from exc
+
+    target.network_fingerprint = fp
+    if not target.access_type and fp.get("detected_access_type"):
+        target.access_type = fp["detected_access_type"]
+    db.commit()
+    db.refresh(target)
+    await redis_client.delete(f"router:topology:{router_id}")
+    cached = await get_cached_router_status(str(target.id))
+    return _enrich_with_status(target, cached)
 
 
 @router.put("/{router_id}/uplink", response_model=RouterRead)
@@ -629,9 +745,8 @@ def delete_router(
 
     cleanup_summary = None
     if cleanup_routeros:
-        twin = db.query(Router).filter(
-            Router.id != router.id, Router.ip == router.ip, Router.active == True
-        ).first()
+        others = db.query(Router).filter(Router.id != router.id, Router.active == True).all()
+        twin = next((other for other in others if devices_share_physical_identity(router, other)), None)
         if twin:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,

@@ -65,14 +65,28 @@ async def check_load_balancer_health(load_balancer: LoadBalancer, cache=None) ->
 
     ros_version = None
     uptime = None
+    fresh_fingerprint = None
     new_status_val = "offline"
     error_msg: str | None = None
+
+    from app.services.router.network_fingerprint import (
+        read_network_fingerprint,
+        save_device_fingerprint,
+        should_refresh_fingerprint,
+    )
+    wants_fingerprint = should_refresh_fingerprint(load_balancer, max_age_minutes=30)
+
     for attempt in range(1, attempts + 1):
         try:
             with router_pool.connect_to(load_balancer, bypass_breaker=True) as api:
                 sys_resource = list(api("/system/resource/print"))
                 ros_version = sys_resource[0].get("version") if sys_resource else None
                 uptime = sys_resource[0].get("uptime") if sys_resource else None
+                if wants_fingerprint and hasattr(api, "path"):
+                    try:
+                        fresh_fingerprint = read_network_fingerprint(load_balancer, api=api)
+                    except Exception as fp_exc:
+                        logger.debug(f"No se pudo leer huella de red de {load_balancer.name}: {fp_exc}")
             new_status_val = "online"
             error_msg = None
             break
@@ -84,6 +98,19 @@ async def check_load_balancer_health(load_balancer: LoadBalancer, cache=None) ->
             uptime = None
             if attempt < attempts:
                 await asyncio.sleep(HEALTH_RETRY_DELAY_SECONDS)
+
+    if new_status_val == "online" and fresh_fingerprint:
+        def _persist_fp():
+            from app.core.database import SessionLocal
+            with SessionLocal() as db:
+                row = db.get(LoadBalancer, load_balancer.id)
+                if row:
+                    save_device_fingerprint(db, row, fresh_fingerprint)
+
+        try:
+            await asyncio.to_thread(_persist_fp)
+        except Exception as exc:
+            logger.debug(f"No se pudo guardar huella de red de {load_balancer.name}: {exc}")
 
     zerotier_checked = False
     zerotier_online: bool | None = None

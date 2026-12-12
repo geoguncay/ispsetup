@@ -54,6 +54,13 @@ class LoadBalancer(Base):
     # Nodo ZeroTier vinculado (autoriza/consulta estado vía ZeroTier Central).
     zerotier_node_id: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
+    # Identidad de red (separación entre IP de gestión API/VPN y red LAN real)
+    access_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    lan_ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    network_fingerprint: Mapped[dict | None] = mapped_column(
+        JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql"), nullable=True
+    )
+
     # Configuración de balanceo de carga ("pcc" | "failover").
     algorithm: Mapped[str] = mapped_column(
         String(20), nullable=False, default="pcc", server_default="pcc"
@@ -95,6 +102,16 @@ class LoadBalancer(Base):
     @property
     def site_name(self) -> str | None:
         return self.site.name if self.site else None
+
+    @property
+    def effective_lan_ip(self) -> str | None:
+        from app.services.router.network_fingerprint import effective_lan_ip
+        return effective_lan_ip(self)
+
+    @property
+    def effective_access_type(self) -> str | None:
+        from app.services.router.network_fingerprint import effective_access_type
+        return effective_access_type(self)
 
     def __repr__(self) -> str:
         return f"<LoadBalancer id={self.id} name={self.name} ip={self.ip}>"

@@ -14,7 +14,7 @@ interface InfoTabProps {
   allClients: Client[]
   isAdmin: boolean
   onEditLocation: () => void
-  onOpenSettings: () => void
+  onOpenSettings: (tab?: 'services' | 'topology') => void
 }
 
 /** Información del router: resumen, conexión con sus ajustes operativos, ubicación, red y actividad reciente. */
@@ -45,7 +45,7 @@ export function InfoTab({ routerId, router, pollingPaused, onSelectTab, allClien
             Configura los ajustes operativos del router para optimizar su rendimiento y seguridad.
           </p>
           {isAdmin ? (
-            <button type="button" onClick={onOpenSettings} className="btn-primary text-sm">
+            <button type="button" onClick={() => onOpenSettings('services')} className="btn-primary text-sm">
               <Settings2 className="h-4 w-4" />
               Realizar ajustes
             </button>

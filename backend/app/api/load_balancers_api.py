@@ -38,7 +38,13 @@ from app.schemas.load_balancer import (
     LoadBalancerTestResult,
     LoadBalancerUpdate,
 )
+from app.schemas.router import DeviceNetworkIdentityUpdate
 from app.services.audit_service import AuditAction, audit_detail, log_event
+from app.services.router.network_fingerprint import (
+    devices_share_physical_identity,
+    lan_candidates_from_fingerprint,
+    read_network_fingerprint,
+)
 from app.services.load_balancer.cleanup import LoadBalancerCleanupError, cleanup_load_balancer_configuration
 from app.services.load_balancer.config_checks import check_against_device
 from app.services.load_balancer.device_state import read_device_state
@@ -129,6 +135,8 @@ def create_load_balancer(payload: LoadBalancerCreate, db: DBSession, current_use
         longitude=payload.longitude,
         site_id=site_id,
         zerotier_node_id=payload.zerotier_node_id,
+        access_type=payload.access_type or ("zerotier" if payload.zerotier_node_id else None),
+        lan_ip=payload.lan_ip,
     )
     db.add(lb)
     db.commit()
@@ -185,16 +193,25 @@ def test_unsaved_load_balancer_connection(
     )
 
     try:
+        fp = None
         with router_pool.connect_to(temp_lb, bypass_breaker=True) as api_conn:
             sys_res = list(api_conn("/system/resource/print"))
             ros_version = sys_res[0].get("version") if sys_res else None
             uptime = sys_res[0].get("uptime") if sys_res else None
+            try:
+                fp = read_network_fingerprint(temp_lb, api=api_conn)
+            except Exception:
+                fp = None
 
         result = LoadBalancerTestResult(
             success=True,
             message=f"Conexión exitosa a {payload.ip}:{payload.api_port}",
             ros_version=ros_version,
             uptime=uptime,
+            ros_identity=fp.get("ros_identity") if fp else None,
+            management_interface=fp.get("management_interface") if fp else None,
+            detected_access_type=fp.get("detected_access_type") if fp else None,
+            lan_candidates=lan_candidates_from_fingerprint(fp),
         )
         log_event(
             db, AuditAction.TEST_LOAD_BALANCER_CONNECTION,
@@ -238,7 +255,7 @@ async def get_load_balancer_overview(
 
     from app.api.routers_api import _device_status
     from app.services.router.stats import PERIODS, availability
-    from app.services.router.uplinks import client_counts, get_downstream
+    from app.services.router.uplinks import client_counts, get_downstream, resolve_downstream_link_info
 
     if period not in PERIODS:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Periodo no válido")
@@ -251,6 +268,9 @@ async def get_load_balancer_overview(
         counts = client_counts(db, child)
         routers.append({
             "id": str(child.id), "name": child.name, "ip": child.ip,
+            "lan_ip": child.effective_lan_ip,
+            "access_type": child.effective_access_type,
+            "link_info": resolve_downstream_link_info(lb, child),
             "status": await _device_status("router", str(child.id)),
             "clients": sum(counts.values()), "static": counts.get("static", 0), "pppoe": counts.get("pppoe", 0),
         })
@@ -260,6 +280,67 @@ async def get_load_balancer_overview(
         "routers": routers,
         "clients_total": sum(r["clients"] for r in routers),
     }
+
+
+@router.put("/{load_balancer_id}/network-identity", response_model=LoadBalancerRead)
+async def update_load_balancer_network_identity(
+    load_balancer_id: uuid.UUID,
+    payload: DeviceNetworkIdentityUpdate,
+    db: DBSession,
+    current_user: AdminOnly,
+) -> dict:
+    """Actualiza IP LAN principal y tipo de acceso sin tocar la configuración de RouterOS."""
+    lb = db.get(LoadBalancer, load_balancer_id)
+    if not lb or not lb.active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Balanceador no encontrado")
+
+    before = {"lan_ip": lb.lan_ip, "access_type": lb.access_type}
+    fields_set = payload.model_fields_set
+    if "lan_ip" in fields_set:
+        lb.lan_ip = payload.lan_ip
+    if "access_type" in fields_set:
+        lb.access_type = payload.access_type
+    db.commit()
+    db.refresh(lb)
+    log_event(
+        db, AuditAction.UPDATE_LOAD_BALANCER,
+        entity_type="LoadBalancer", entity_id=str(lb.id), entity_name=lb.name,
+        user_id=current_user.id, user_name=current_user.name,
+        detail=audit_detail(
+            "Identidad de red actualizada",
+            changes={"network_identity": {"before": before, "after": {"lan_ip": lb.lan_ip, "access_type": lb.access_type}}},
+        ),
+    )
+    cached = await get_cached_load_balancer_status(str(lb.id))
+    return _enrich_with_status(lb, cached)
+
+
+@router.post("/{load_balancer_id}/refresh-network", response_model=LoadBalancerRead)
+async def refresh_load_balancer_network(
+    load_balancer_id: uuid.UUID,
+    db: DBSession,
+    _: AdminOnly,
+) -> dict:
+    """Relee la huella de red desde RouterOS (identidad, MACs, IPs locales, interfaz de gestión)."""
+    import asyncio
+
+    lb = db.get(LoadBalancer, load_balancer_id)
+    if not lb or not lb.active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Balanceador no encontrado")
+    try:
+        fp = await asyncio.to_thread(read_network_fingerprint, lb)
+    except RouterConnectionError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=f"No se pudo leer el balanceador: {exc}") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"No se pudo leer la red del balanceador: {exc}") from exc
+
+    lb.network_fingerprint = fp
+    if not lb.access_type and fp.get("detected_access_type"):
+        lb.access_type = fp["detected_access_type"]
+    db.commit()
+    db.refresh(lb)
+    cached = await get_cached_load_balancer_status(str(lb.id))
+    return _enrich_with_status(lb, cached)
 
 
 @router.get("/{load_balancer_id}/status", response_model=LoadBalancerStatus)
@@ -330,9 +411,8 @@ def delete_load_balancer(
 
     cleanup_summary = None
     if cleanup_routeros:
-        twin = db.query(LoadBalancer).filter(
-            LoadBalancer.id != lb.id, LoadBalancer.ip == lb.ip, LoadBalancer.active == True
-        ).first()
+        others = db.query(LoadBalancer).filter(LoadBalancer.id != lb.id, LoadBalancer.active == True).all()
+        twin = next((other for other in others if devices_share_physical_identity(lb, other)), None)
         if twin:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,

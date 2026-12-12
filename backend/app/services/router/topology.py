@@ -7,14 +7,20 @@ import logging
 import re
 from typing import Any
 
+from app.services.router.network_fingerprint import (
+    PHYSICAL_PREFIXES,
+    build_network_fingerprint,
+    detect_tunnel_kind,
+    is_vpn_interface,
+)
 from app.services.router.router_pool import router_pool
 
 logger = logging.getLogger(__name__)
 
-PHYSICAL_PREFIXES = ("ether", "sfp", "qsfp", "combo", "wlan", "wifi", "lte")
-
 # Rutas de RouterOS que se leen; cada una es opcional (p. ej. un router sin PPPoE no tiene la de servidor).
 RAW_PATHS = {
+    "identity": "/system/identity",
+    "routerboard": "/system/routerboard",
     "interfaces": "/interface",
     "bridge_ports": "/interface/bridge/port",
     "addresses": "/ip/address",
@@ -25,6 +31,7 @@ RAW_PATHS = {
     "pppoe_clients": "/interface/pppoe-client",
     "vlans": "/interface/vlan",
     "neighbors": "/ip/neighbor",
+    "active_users": "/user/active",
 }
 
 
@@ -40,7 +47,12 @@ def read_router_topology(router) -> dict:
                     raise  # sin interfaces no hay topología: que falle el endpoint
                 logger.debug("Topología %s: no se pudo leer %s: %s", router.name, path, exc)
                 raw[key] = []
-    return build_topology(raw)
+    return build_topology(
+        raw,
+        device_ip=getattr(router, "ip", None),
+        api_username=getattr(router, "api_username", None),
+        zerotier_node_id=getattr(router, "zerotier_node_id", None),
+    )
 
 
 def _is_true(value: Any) -> bool:
@@ -59,7 +71,13 @@ def _default_route_interface(route: dict) -> str | None:
     return gateway if gateway and not gateway[0].isdigit() else None
 
 
-def build_topology(raw: dict[str, list[dict]]) -> dict:
+def build_topology(
+    raw: dict[str, list[dict]],
+    *,
+    device_ip: str | None = None,
+    api_username: str | None = None,
+    zerotier_node_id: str | None = None,
+) -> dict:
     interfaces = raw.get("interfaces", [])
     by_name = {i.get("name"): i for i in interfaces if i.get("name")}
     vlan_parent = {v.get("name"): v.get("interface") for v in raw.get("vlans", []) if v.get("name")}
@@ -69,6 +87,30 @@ def build_topology(raw: dict[str, list[dict]]) -> dict:
     for row in raw.get("addresses", []):
         if row.get("interface") and not _is_true(row.get("disabled")):
             addresses.setdefault(row["interface"], []).append(row.get("address", ""))
+
+    # ── Huella de red y detección de interfaz de gestión (VPN / directa) ─────
+    fingerprint = build_network_fingerprint(
+        raw,
+        device_ip=device_ip or "",
+        api_username=api_username or "",
+        zerotier_node_id=zerotier_node_id,
+    )
+    management_interface = fingerprint.get("management_interface")
+
+    # ── Túneles / interfaces VPN (separados de puertos físicos y WAN) ────────
+    tunnels = []
+    for name, iface in sorted(by_name.items(), key=lambda kv: _port_order(kv[0])):
+        if not is_vpn_interface(name, iface.get("type")):
+            continue
+        tunnels.append({
+            "name": name,
+            "type": iface.get("type"),
+            "tunnel_kind": detect_tunnel_kind(name, iface.get("type")),
+            "running": _is_true(iface.get("running")),
+            "disabled": _is_true(iface.get("disabled")),
+            "addresses": addresses.get(name, []),
+            "is_management": name == management_interface,
+        })
 
     # ── Salidas a Internet (uplinks) ─────────────────────────────────────────
     uplinks: dict[str, dict] = {}
@@ -128,9 +170,12 @@ def build_topology(raw: dict[str, list[dict]]) -> dict:
     # ── Puertos físicos y su función ─────────────────────────────────────────
     ports = []
     for name, iface in by_name.items():
+        if is_vpn_interface(name, iface.get("type")):
+            continue
         if not name.lower().startswith(PHYSICAL_PREFIXES) and iface.get("type") not in ("ether", "wlan", "wifi"):
             continue
         bridge = port_bridge.get(name)
+        port_addrs = addresses.get(name, [])
         if name in wan_physical or bridge in uplink_bridges:
             role = "wan"
         elif name in pppoe_on:
@@ -141,6 +186,8 @@ def build_topology(raw: dict[str, list[dict]]) -> dict:
             ) else "bridge"
         elif name in dhcp_on:
             role = "clients"
+        elif port_addrs:
+            role = "transit"
         else:
             role = "free"
         ports.append({
@@ -151,17 +198,42 @@ def build_topology(raw: dict[str, list[dict]]) -> dict:
             "comment": iface.get("comment") or None,
             "role": role,
             "bridge": bridge,
-            "addresses": addresses.get(name, []),
+            "addresses": port_addrs,
         })
     ports.sort(key=lambda p: _port_order(p["name"]))
 
+    uplink_rows = []
+    for u in uplinks.values():
+        iface_row = by_name.get(u["interface"]) or {}
+        state_port = physical_of(u["interface"])
+        is_vpn = is_vpn_interface(u["interface"], iface_row.get("type"))
+        row = {
+            **u,
+            "state_port": None if is_vpn else state_port,
+            "addresses": addresses.get(u["interface"], []),
+            "is_vpn": is_vpn,
+        }
+        if iface_row:
+            row["running"] = _is_true(iface_row.get("running"))
+            row["disabled"] = _is_true(iface_row.get("disabled"))
+        uplink_rows.append(row)
+
+    mgmt_iface_row = by_name.get(management_interface) if management_interface else None
+    management = {
+        "host": device_ip,
+        "interface": management_interface,
+        "is_vpn": bool(
+            management_interface and is_vpn_interface(management_interface, (mgmt_iface_row or {}).get("type"))
+        ),
+        "access_type": fingerprint.get("detected_access_type"),
+    }
+
     return {
         "ports": ports,
-        "uplinks": [
-            {**u, "state_port": physical_of(u["interface"]), "addresses": addresses.get(u["interface"], [])}
-            for u in uplinks.values()
-        ],
+        "uplinks": uplink_rows,
         "bridges": bridges,
+        "tunnels": tunnels,
+        "management": management,
         "pppoe_servers": [
             {"interface": s.get("interface"), "service_name": s.get("service-name") or None}
             for s in raw.get("pppoe_servers", []) if not _is_true(s.get("disabled"))
@@ -171,6 +243,7 @@ def build_topology(raw: dict[str, list[dict]]) -> dict:
             {"name": v.get("name"), "vlan_id": v.get("vlan-id"), "interface": v.get("interface"), "addresses": addresses.get(v.get("name"), [])}
             for v in raw.get("vlans", [])
         ],
+        "fingerprint": fingerprint,
     }
 
 

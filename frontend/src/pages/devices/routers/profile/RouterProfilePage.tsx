@@ -38,6 +38,11 @@ export function RouterProfilePage() {
   const setActiveTab = (tab: RouterProfileTab) => setSearchParams({ tab }, { replace: true })
   const [editOpen, setEditOpen] = useState(false)
   const [servicesOpen, setServicesOpen] = useState(false)
+  const [servicesTab, setServicesTab] = useState<'services' | 'topology'>('services')
+  const openSettingsModal = (tab: 'services' | 'topology' = 'services') => {
+    setServicesTab(tab)
+    setServicesOpen(true)
+  }
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
   const [importingOpen, setImportingOpen] = useState(false)
 
@@ -150,7 +155,7 @@ export function RouterProfilePage() {
           {isAdmin && (
             <>
               <button
-                onClick={() => setServicesOpen(true)}
+                onClick={() => openSettingsModal('services')}
                 className="btn-secondary"
               >
                 <Settings2 className="w-4 h-4" />
@@ -203,7 +208,7 @@ export function RouterProfilePage() {
               allClients={allClients}
               isAdmin={isAdmin}
               onEditLocation={() => setEditOpen(true)}
-              onOpenSettings={() => setServicesOpen(true)}
+              onOpenSettings={openSettingsModal}
             />
           )}
 
@@ -253,11 +258,13 @@ export function RouterProfilePage() {
           )}
       </div>
 
-      {/* ── Dialog Seguridad, Tráfico y Velocidad ── */}
+      {/* ── Dialog Seguridad, Tráfico, Velocidad, Ficha y Topología ── */}
       {servicesOpen && (
         <RouterServicesDialog
           open={servicesOpen}
           onClose={() => setServicesOpen(false)}
+          initialTab={servicesTab}
+          interfaceRates={interfaceRates}
           router={router}
           onSuccess={() => {
             queryClient.invalidateQueries({ queryKey: ['router', id] })

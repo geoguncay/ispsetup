@@ -121,3 +121,30 @@ def test_neighbors_are_deduplicated_and_split_by_interface():
     assert len(neighbors) == 2
     assert neighbors[0]["interfaces"] == ["ether2", "bridge1"]
     assert [n["kind"] for n in neighbors] == ["mikrotik", "other"]
+
+
+def test_vpn_interfaces_go_to_tunnels_and_routed_physical_ports_are_transit():
+    raw = _raw(
+        interfaces=[
+            {"name": "ether1", "type": "ether", "running": True, "disabled": False},
+            {"name": "ether2", "type": "ether", "running": True, "disabled": False},
+            {"name": "ether4", "type": "ether", "running": True, "disabled": False},
+            {"name": "bridge1", "type": "bridge", "running": True, "disabled": False},
+            {"name": "zerotier1", "type": "zerotier", "running": True, "disabled": False},
+        ],
+        addresses=[
+            {"address": "192.168.10.1/24", "interface": "bridge1"},
+            {"address": "10.255.0.1/30", "interface": "ether4"},
+            {"address": "10.147.17.5/24", "interface": "zerotier1"},
+        ],
+    )
+    topology = build_topology(raw, device_ip="10.147.17.5", api_username="admin")
+
+    roles = _roles(topology)
+    assert roles["ether4"] == "transit"
+    assert "zerotier1" not in roles
+    assert len(topology["tunnels"]) == 1
+    assert topology["tunnels"][0]["name"] == "zerotier1"
+    assert topology["tunnels"][0]["is_management"] is True
+    assert topology["management"]["is_vpn"] is True
+    assert topology["management"]["interface"] == "zerotier1"

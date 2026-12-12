@@ -1,6 +1,7 @@
 """
 Schemas Pydantic v2 para routers.
 """
+import ipaddress
 import uuid
 from datetime import datetime
 from typing import Any, Literal
@@ -10,6 +11,21 @@ from pydantic import BaseModel, Field, field_validator
 SecurityMode = Literal['none_api', 'ppp_api', 'ppp_static_api']
 TrafficAccounting = Literal['traffic_flow', 'queue_accounting', 'none']
 SpeedControlType = Literal['pcq_addresslist', 'simple_queues', 'dhcp_lease_dynamic', 'none']
+AccessType = Literal['direct', 'zerotier', 'wireguard', 'vpn']
+
+
+def _normalize_optional_lan_ip(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    ip_part = cleaned.split("/", 1)[0]
+    try:
+        ipaddress.ip_address(ip_part)
+    except ValueError as exc:
+        raise ValueError(f'IP LAN inválida: "{value}"') from exc
+    return ip_part
 
 
 class SecurityResourceConfig(BaseModel):
@@ -97,6 +113,26 @@ class RouterCreate(BaseModel):
     # Nodo ZeroTier vinculado (opcional)
     zerotier_node_id: str | None = Field(default=None, max_length=20)
 
+    # Identidad de red (opcional)
+    access_type: AccessType | None = None
+    lan_ip: str | None = Field(default=None, max_length=45)
+
+    @field_validator('lan_ip')
+    @classmethod
+    def validate_lan_ip(cls, value: str | None) -> str | None:
+        return _normalize_optional_lan_ip(value)
+
+
+class DeviceNetworkIdentityUpdate(BaseModel):
+    """Ajuste ligero de identidad de red (no modifica reglas en RouterOS)."""
+    lan_ip: str | None = Field(default=None, max_length=45)
+    access_type: AccessType | None = None
+
+    @field_validator('lan_ip')
+    @classmethod
+    def validate_lan_ip(cls, value: str | None) -> str | None:
+        return _normalize_optional_lan_ip(value)
+
 
 class RouterUplinkUpdate(BaseModel):
     """Equipo aguas arriba del router; `null` en ambos campos lo desvincula."""
@@ -141,6 +177,15 @@ class RouterUpdate(BaseModel):
 
     # Nodo ZeroTier vinculado (opcional)
     zerotier_node_id: str | None = Field(default=None, max_length=20)
+
+    # Identidad de red (opcional)
+    access_type: AccessType | None = None
+    lan_ip: str | None = Field(default=None, max_length=45)
+
+    @field_validator('lan_ip')
+    @classmethod
+    def validate_lan_ip(cls, value: str | None) -> str | None:
+        return _normalize_optional_lan_ip(value)
 
 
 class RouterSettingsUpdate(BaseModel):
@@ -194,6 +239,13 @@ class RouterRead(BaseModel):
     # Nodo ZeroTier vinculado (opcional)
     zerotier_node_id: str | None = None
 
+    # Identidad de red (separación gestión/VPN vs LAN)
+    access_type: str | None = None
+    lan_ip: str | None = None
+    effective_lan_ip: str | None = None
+    effective_access_type: str | None = None
+    network_fingerprint: dict[str, Any] | None = None
+
     created_at: datetime
     updated_at: datetime
 
@@ -230,6 +282,10 @@ class RouterTestResult(BaseModel):
     ros_version: str | None = None
     uptime: str | None = None
     error: str | None = None
+    ros_identity: str | None = None
+    management_interface: str | None = None
+    detected_access_type: str | None = None
+    lan_candidates: list[dict[str, Any]] = []
 
 
 class RouterTestPayload(BaseModel):

@@ -5,6 +5,10 @@ Solo ejecuta `print`: nunca modifica el equipo.
 import ipaddress
 import logging
 
+from app.services.router.network_fingerprint import (
+    find_management_interface as _shared_find_management_interface,
+    is_vpn_interface,
+)
 from app.services.router.router_pool import router_pool
 
 logger = logging.getLogger(__name__)
@@ -53,22 +57,22 @@ def _interface_containing(ip: str, addresses: list[dict]) -> str | None:
 
 
 def find_management_interface(
-    device_ip: str, api_username: str, addresses: list[dict], active_users: list[dict]
+    device_ip: str,
+    api_username: str,
+    addresses: list[dict],
+    active_users: list[dict],
+    routes: list[dict] | None = None,
+    interfaces: list[dict] | None = None,
 ) -> str | None:
-    """
-    Interfaz del equipo por la que ISPSETUP se conecta. Primero se busca la IP con la que
-    está registrado el balanceador; si no está en el equipo (NAT, nombre de host), se usa
-    la IP de origen de la sesión API activa. None = no se pudo determinar.
-    """
-    for entry in addresses:
-        if entry["address"].split("/")[0] == device_ip:
-            return entry["interface"]
-    for user in active_users:
-        if user.get("name") == api_username and user.get("via") == "api":
-            found = _interface_containing(user.get("address") or "", addresses)
-            if found:
-                return found
-    return None
+    """Delega en el detector compartido (soporta IPs directas, NAT y rutas/túneles VPN)."""
+    return _shared_find_management_interface(
+        device_ip=device_ip,
+        api_username=api_username,
+        addresses=addresses,
+        active_users=active_users,
+        routes=routes,
+        interfaces=interfaces,
+    )
 
 
 def read_device_state(load_balancer) -> dict:
@@ -76,6 +80,7 @@ def read_device_state(load_balancer) -> dict:
         resource = list(api("/system/resource/print"))
         interfaces = list(api("/interface/print"))
         raw_addresses = list(api("/ip/address/print"))
+        routes = _optional(api, "/ip/route/print")
         bridges = _optional(api, "/interface/bridge/print")
         bridge_ports = _optional(api, "/interface/bridge/port/print")
         dhcp_clients = _optional(api, "/ip/dhcp-client/print")
@@ -101,14 +106,17 @@ def read_device_state(load_balancer) -> dict:
         if a.get("interface") and a.get("address") and not _truthy(a.get("disabled"))
     ]
     dns_row = dns[0] if dns else {}
+    iface_types = {i.get("name"): i.get("type") for i in interfaces if i.get("name")}
+    mgmt_iface = find_management_interface(
+        load_balancer.ip, load_balancer.api_username, addresses, active_users, routes=routes, interfaces=interfaces
+    )
 
     return {
         "ros_version": version or None,
         "supported": version.split(".")[0] == SUPPORTED_MAJOR_VERSION,
         "board_name": resource[0].get("board-name") if resource else None,
-        "management_interface": find_management_interface(
-            load_balancer.ip, load_balancer.api_username, addresses, active_users
-        ),
+        "management_interface": mgmt_iface,
+        "management_is_vpn": bool(mgmt_iface and is_vpn_interface(mgmt_iface, iface_types.get(mgmt_iface))),
         "interfaces": [
             {
                 "name": i.get("name"),

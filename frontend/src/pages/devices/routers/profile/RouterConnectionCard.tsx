@@ -1,11 +1,12 @@
 import { Server, Network, Settings2, Sliders } from 'lucide-react'
 import { formatUptime } from '@/lib/utils'
+import { AccessTypeBadge } from '@/pages/devices/shared/NetworkIdentityPanel'
 import { SECURITY_MODE_LABELS, TRAFFIC_ACCOUNTING_LABELS, SPEED_CONTROL_LABELS } from './labels'
 
 interface RouterConnectionCardProps {
   router: any
   isAdmin?: boolean
-  onOpenSettings?: () => void
+  onOpenSettings?: (tab?: 'services' | 'topology') => void
 }
 
 /** Datos de conexión del router y, debajo, su configuración operativa (seguridad, registro de tráfico y control de velocidad). */
@@ -18,18 +19,43 @@ export function RouterConnectionCard({ router, isAdmin = false, onOpenSettings }
 
   return (
           <div className="glass-card p-5 space-y-4">
-            <div className="flex items-center gap-2 text-brand-400 font-semibold text-sm border-b border-border/40 pb-2">
-              <Server className="w-4.5 h-4.5" />
-              <span>Información de Conexión</span>
+            <div className="flex items-center justify-between gap-2 text-brand-400 font-semibold text-sm border-b border-border/40 pb-2">
+              <div className="flex items-center gap-2">
+                <Server className="w-4.5 h-4.5" />
+                <span>Información de Conexión</span>
+              </div>
+              {isAdmin && onOpenSettings && (
+                <button
+                  type="button"
+                  onClick={() => onOpenSettings('topology')}
+                  className="text-xs font-medium text-brand-400 hover:underline"
+                >
+                  Ficha y topología
+                </button>
+              )}
             </div>
 
             <div className="space-y-3">
               <div>
-                <span className="block text-xs text-muted-foreground">Dirección IP / Host</span>
-                <code className="text-sm font-mono text-foreground font-semibold">
-                  {router.ip}:{router.api_port}
-                </code>
+                <span className="block text-xs text-muted-foreground">IP / Host de gestión (API)</span>
+                <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                  <code className="text-sm font-mono text-foreground font-semibold">
+                    {router.ip}:{router.api_port}
+                  </code>
+                  <AccessTypeBadge type={router.effective_access_type ?? router.access_type} />
+                </div>
               </div>
+
+              {router.effective_lan_ip && (
+                <div>
+                  <span className="block text-xs text-muted-foreground">
+                    IP LAN principal {router.lan_ip ? '(manual)' : '(automática)'}
+                  </span>
+                  <code className="text-sm font-mono text-foreground font-semibold">
+                    {router.effective_lan_ip}
+                  </code>
+                </div>
+              )}
 
               <div>
                 <span className="block text-xs text-muted-foreground">Usuario API</span>

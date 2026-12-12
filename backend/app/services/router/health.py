@@ -79,8 +79,16 @@ async def check_router_health(router: Router, cache=None) -> RouterStatus:
     ros_version: str | None = None
     uptime: str | None = None
     interfaces: list[dict[str, Any]] = []
+    fresh_fingerprint: dict[str, Any] | None = None
     new_status_val = "offline"
     error_msg: str | None = None
+
+    from app.services.router.network_fingerprint import (
+        read_network_fingerprint,
+        save_device_fingerprint,
+        should_refresh_fingerprint,
+    )
+    wants_fingerprint = should_refresh_fingerprint(router, max_age_minutes=30)
 
     for attempt in range(1, attempts + 1):
         try:
@@ -103,6 +111,11 @@ async def check_router_health(router: Router, cache=None) -> RouterStatus:
                     }
                     for iface in iface_list[:20]
                 ]
+                if wants_fingerprint and hasattr(api, "path"):
+                    try:
+                        fresh_fingerprint = read_network_fingerprint(router, api=api)
+                    except Exception as fp_exc:
+                        logger.debug(f"No se pudo leer huella de red de {router.name}: {fp_exc}")
             new_status_val = "online"
             error_msg = None
             break
@@ -116,6 +129,20 @@ async def check_router_health(router: Router, cache=None) -> RouterStatus:
             interfaces = []
             if attempt < attempts:
                 await asyncio.sleep(HEALTH_RETRY_DELAY_SECONDS)
+
+    # Persistir huella de red si se recolectó (máx. cada 30 min, en sesión propia)
+    if new_status_val == "online" and fresh_fingerprint:
+        def _persist_fp():
+            from app.core.database import SessionLocal
+            with SessionLocal() as db:
+                row = db.get(Router, router.id)
+                if row:
+                    save_device_fingerprint(db, row, fresh_fingerprint)
+
+        try:
+            await asyncio.to_thread(_persist_fp)
+        except Exception as exc:
+            logger.debug(f"No se pudo guardar huella de red de {router.name}: {exc}")
 
     # ── Cruce con ZeroTier: túnel caído vs. RouterOS caído ──────────────────
     zerotier_checked = False

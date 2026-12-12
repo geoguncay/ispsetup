@@ -1,9 +1,13 @@
 import { useEffect, useRef } from 'react'
-import { Network } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { Network, Waypoints } from 'lucide-react'
 import { formatSpeed } from '@/components/charts/TrafficChart'
+import { RouterStatusBadge } from '@/pages/devices/shared/RouterStatusBadge'
+import { AccessTypeBadge } from '@/pages/devices/shared/NetworkIdentityPanel'
 import { hasPendingChanges } from '../pendingChanges'
 import { buildTopology, type LinkState, type PortUse, type TopologyLan } from '../topology'
-import type { LbInterface, LoadBalancer } from '../types'
+import { lanInterface, type LbInterface, type LoadBalancer } from '../types'
+import { useLbOverview } from '../info/useLbOverview'
 import { TopologyMobile } from './TopologyMobile'
 import { PORT_USE_LABEL, STATE_CLASS, STATE_LABEL } from './topologyShared'
 
@@ -83,6 +87,8 @@ interface TopologyTabProps {
 export function TopologyTab({ lb, interfaces }: TopologyTabProps) {
   const online = lb.status !== 'offline' && lb.status !== 'tunnel_down'
   const { ports, wans, lans } = buildTopology(lb, interfaces, online)
+  const { data: overview } = useLbOverview(lb.id, false)
+  const downstreamRouters = overview?.routers ?? []
   const routes = lb.network_config?.routes ?? []
   const hasLan = lans.length > 0
   // Fila inferior: una caja por LAN y, si hay rutas, la del otro MikroTik.
@@ -247,6 +253,57 @@ export function TopologyTab({ lb, interfaces }: TopologyTabProps) {
       )}
       {wans.length === 0 && !hasLan && (
         <p className="text-xs text-muted-foreground">No hay enlaces WAN ni LAN configurados. Se configuran con el botón Balancear.</p>
+      )}
+
+      {/* Routers aguas abajo vinculados a las LAN del balanceador */}
+      {downstreamRouters.length > 0 && (
+        <div className="border-t border-border/40 pt-4 space-y-3">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            <Waypoints className="h-4 w-4 text-violet-400" />
+            <span>Routers conectados aguas abajo ({downstreamRouters.length})</span>
+          </div>
+          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            {downstreamRouters.map((router) => {
+              const matchedLan = lans.find(
+                (l) =>
+                  (l.config && router.link_info?.lan_interface === lanInterface(l.config)) ||
+                  (router.link_info?.lan_name && l.config?.name === router.link_info.lan_name),
+              )
+              const displayIp = router.link_info?.child_ip || router.lan_ip || router.ip
+              const showMgmt = displayIp !== router.ip
+              const badgeStatus = (['online', 'offline', 'tunnel_down', 'degraded', 'unknown'].includes(router.status ?? '')
+                ? router.status
+                : 'unknown') as 'online' | 'offline' | 'tunnel_down' | 'degraded' | 'unknown'
+              return (
+                <Link
+                  key={router.id}
+                  to={`/routers/${router.id}`}
+                  className="block rounded-lg border border-border/50 bg-secondary/20 p-3 text-xs space-y-1.5 hover:border-brand-400/50 transition-colors"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-foreground truncate">{router.name}</span>
+                    <RouterStatusBadge status={badgeStatus} size="sm" />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono text-foreground">{displayIp}</span>
+                    {(matchedLan || router.link_info?.lan_name || router.link_info?.lan_interface) && (
+                      <span className="rounded border border-violet-400/30 bg-violet-500/10 px-1.5 py-0.5 text-[10px] text-violet-300">
+                        {router.link_info?.lan_name || matchedLan?.title || router.link_info?.lan_interface}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] text-muted-foreground">
+                    <span>{router.clients} cliente{router.clients === 1 ? '' : 's'}</span>
+                    <span className="flex items-center gap-1">
+                      {showMgmt && <span className="font-mono">Gestión: {router.ip}</span>}
+                      <AccessTypeBadge type={router.access_type} />
+                    </span>
+                  </div>
+                </Link>
+              )
+            })}
+          </div>
+        </div>
       )}
     </div>
   )

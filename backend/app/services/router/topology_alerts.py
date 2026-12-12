@@ -19,7 +19,12 @@ def build_alerts(topology: dict, upstream: dict | None, downstream: list[dict], 
     # ── Salida a Internet ────────────────────────────────────────────────────
     def uplink_is_up(uplink: dict) -> bool:
         port = ports.get(uplink.get("state_port") or uplink["interface"])
-        return bool(port and port["running"] and not port["disabled"])
+        if port is not None:
+            return bool(port["running"] and not port["disabled"])
+        # Uplinks sobre interfaces lógicas/VPN (no figuran en `ports` físicos): usar su propio estado.
+        if "running" in uplink:
+            return bool(uplink["running"] and not uplink.get("disabled"))
+        return False
 
     if not uplinks:
         alerts.append({"severity": "warning", "code": "no_uplink",

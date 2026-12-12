@@ -1,11 +1,12 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Loader2, Radar } from 'lucide-react'
+import { Loader2, Radar, Waypoints } from 'lucide-react'
 import api from '@/services/api'
-import type { DetectedDevice } from './topologyTypes'
+import { MATCHED_BY_LABEL, type DetectedDevice, type InferredUpstream } from './topologyTypes'
 
 interface DetectedDevicesProps {
   routerId: string
   devices: DetectedDevice[]
+  inferredUpstream?: InferredUpstream | null
   isAdmin: boolean
 }
 
@@ -15,8 +16,8 @@ function describe(device: DetectedDevice): string {
   return [device.platform, device.board].filter(Boolean).join(' · ')
 }
 
-/** Equipos que el router ve por descubrimiento de vecinos, con sugerencias de "Conectado a". */
-export function DetectedDevices({ routerId, devices, isAdmin }: DetectedDevicesProps) {
+/** Equipos que el router ve por descubrimiento de vecinos (y sugerencia por gateway), con acciones de "Conectado a". */
+export function DetectedDevices({ routerId, devices, inferredUpstream, isAdmin }: DetectedDevicesProps) {
   const queryClient = useQueryClient()
   const network = devices.filter((d) => d.kind === 'mikrotik')
   const others = devices.filter((d) => d.kind === 'other')
@@ -36,9 +37,20 @@ export function DetectedDevices({ routerId, devices, isAdmin }: DetectedDevicesP
       queryClient.invalidateQueries({ queryKey: ['router-topology'] })
     },
   })
-  const detail = (apply.error as { response?: { data?: { detail?: string } } } | null)?.response?.data?.detail
 
-  if (devices.length === 0) return null
+  const applyInferred = useMutation({
+    mutationFn: async (inferred: InferredUpstream) => {
+      await api.put(`/routers/${routerId}/uplink`, { uplink_type: inferred.type, uplink_id: inferred.id })
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['router-topology', routerId] })
+      queryClient.invalidateQueries({ queryKey: ['router-topology'] })
+    },
+  })
+
+  const detail = ((apply.error ?? applyInferred.error) as { response?: { data?: { detail?: string } } } | null)?.response?.data?.detail
+
+  if (devices.length === 0 && !inferredUpstream) return null
 
   const perPort = new Map<string, number>()
   for (const device of others) perPort.set(device.interfaces[0] ?? '—', (perPort.get(device.interfaces[0] ?? '—') ?? 0) + 1)
@@ -48,6 +60,38 @@ export function DetectedDevices({ routerId, devices, isAdmin }: DetectedDevicesP
       <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
         <Radar className="h-4 w-4" /> Equipos detectados ({devices.length})
       </h3>
+
+      {inferredUpstream && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-brand-400/40 bg-brand-500/10 p-3 text-xs">
+          <div className="flex items-start gap-2.5">
+            <Waypoints className="mt-0.5 h-4 w-4 shrink-0 text-brand-400" />
+            <div>
+              <div className="font-semibold text-foreground">
+                Posible equipo aguas arriba detectado por gateway: {inferredUpstream.name}
+              </div>
+              <div className="mt-0.5 text-muted-foreground">
+                El gateway <span className="font-mono text-foreground">{inferredUpstream.gateway}</span>
+                {inferredUpstream.interface ? <> en <span className="font-mono">{inferredUpstream.interface}</span></> : null}
+                {' '}coincide con la red
+                {inferredUpstream.lan_name ? <> «{inferredUpstream.lan_name}»</> : null}
+                {inferredUpstream.remote_interface ? <> (<span className="font-mono">{inferredUpstream.remote_interface}</span>)</> : null}
+                {' '}de este {inferredUpstream.type === 'load_balancer' ? 'balanceador' : 'router'}.
+              </div>
+            </div>
+          </div>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => applyInferred.mutate(inferredUpstream)}
+              disabled={applyInferred.isPending}
+              className="btn-primary px-3 py-1.5 text-xs shrink-0"
+            >
+              {applyInferred.isPending && <Loader2 className="h-3 w-3 animate-spin" />}
+              Usar como «Conectado a»
+            </button>
+          )}
+        </div>
+      )}
 
       {network.length > 0 && (
         <div className="overflow-x-auto">
@@ -65,9 +109,18 @@ export function DetectedDevices({ routerId, devices, isAdmin }: DetectedDevicesP
                   <td className="font-mono text-xs text-muted-foreground">{device.address ?? '—'}</td>
                   <td className="font-mono text-xs text-muted-foreground">{device.interfaces.join(', ')}</td>
                   <td className="text-xs">
-                    {device.match
-                      ? <span className="text-emerald-400">{device.match.name}</span>
-                      : <span className="text-muted-foreground">No registrado</span>}
+                    {device.match ? (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-emerald-400 font-medium">{device.match.name}</span>
+                        {device.matched_by && (
+                          <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                            {MATCHED_BY_LABEL[device.matched_by]}
+                          </span>
+                        )}
+                      </div>
+                    ) : (
+                      <span className="text-muted-foreground">No registrado</span>
+                    )}
                   </td>
                   <td className="text-right">
                     {device.suggestion && isAdmin && (
@@ -88,7 +141,7 @@ export function DetectedDevices({ routerId, devices, isAdmin }: DetectedDevicesP
           </table>
         </div>
       )}
-      {apply.isError && <p className="text-xs text-destructive">{detail ?? 'No se pudo guardar la conexión.'}</p>}
+      {(apply.isError || applyInferred.isError) && <p className="text-xs text-destructive">{detail ?? 'No se pudo guardar la conexión.'}</p>}
 
       {others.length > 0 && (
         <details className="rounded-lg border border-border/50 bg-secondary/20 p-3">

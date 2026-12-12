@@ -6,13 +6,28 @@ import math
 import re
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 BalancingAlgorithm = Literal['pcc', 'failover']
 WanLinkMode = Literal['static', 'dhcp']
 PccClassifier = Literal['both-addresses', 'both-addresses-and-ports']
+AccessType = Literal['direct', 'zerotier', 'wireguard', 'vpn']
+
+
+def _normalize_optional_lan_ip(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    ip_part = cleaned.split("/", 1)[0]
+    try:
+        ipaddress.ip_address(ip_part)
+    except ValueError as exc:
+        raise ValueError(f'IP LAN inválida: "{value}"') from exc
+    return ip_part
 
 # Tope de reglas PCC: la suma de pesos calculados desde las velocidades no debe superarlo.
 _MAX_WEIGHT_SUM = 32
@@ -347,6 +362,15 @@ class LoadBalancerCreate(BaseModel):
     # Nodo ZeroTier vinculado (opcional)
     zerotier_node_id: str | None = Field(default=None, max_length=20)
 
+    # Identidad de red (opcional)
+    access_type: AccessType | None = None
+    lan_ip: str | None = Field(default=None, max_length=45)
+
+    @field_validator('lan_ip')
+    @classmethod
+    def validate_lan_ip(cls, value: str | None) -> str | None:
+        return _normalize_optional_lan_ip(value)
+
 
 class LoadBalancerUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=120)
@@ -370,6 +394,15 @@ class LoadBalancerUpdate(BaseModel):
 
     # Nodo ZeroTier vinculado (opcional)
     zerotier_node_id: str | None = Field(default=None, max_length=20)
+
+    # Identidad de red (opcional)
+    access_type: AccessType | None = None
+    lan_ip: str | None = Field(default=None, max_length=45)
+
+    @field_validator('lan_ip')
+    @classmethod
+    def validate_lan_ip(cls, value: str | None) -> str | None:
+        return _normalize_optional_lan_ip(value)
 
 
 class LoadBalancerRead(BaseModel):
@@ -395,6 +428,13 @@ class LoadBalancerRead(BaseModel):
 
     # Nodo ZeroTier vinculado (opcional)
     zerotier_node_id: str | None = None
+
+    # Identidad de red (separación gestión/VPN vs LAN)
+    access_type: str | None = None
+    lan_ip: str | None = None
+    effective_lan_ip: str | None = None
+    effective_access_type: str | None = None
+    network_fingerprint: dict[str, Any] | None = None
 
     # Configuración de balanceo
     algorithm: BalancingAlgorithm = 'pcc'
@@ -588,6 +628,10 @@ class LoadBalancerTestResult(BaseModel):
     ros_version: str | None = None
     uptime: str | None = None
     error: str | None = None
+    ros_identity: str | None = None
+    management_interface: str | None = None
+    detected_access_type: str | None = None
+    lan_candidates: list[dict[str, Any]] = []
 
 
 class LoadBalancerTestPayload(BaseModel):

@@ -57,7 +57,15 @@ export function DeviceSection({ device }: { device: DeviceState }) {
         <input className="input-field opacity-70 cursor-not-allowed" value={device.board_name ?? '—'} readOnly />
       </Field>
       <Field label="Interfaz de administración">
-        <input className="input-field font-mono opacity-70 cursor-not-allowed" value={device.management_interface ?? '—'} readOnly />
+        <input
+          className="input-field font-mono opacity-70 cursor-not-allowed"
+          value={
+            device.management_interface
+              ? `${device.management_interface}${device.management_is_vpn ? ' (VPN)' : ''}`
+              : '—'
+          }
+          readOnly
+        />
       </Field>
     </div>
   )

@@ -6,6 +6,7 @@ export interface DeviceState {
   supported: boolean
   board_name: string | null
   management_interface: string | null
+  management_is_vpn?: boolean
   interfaces: Array<{ name: string; type: string | null; running: boolean; disabled: boolean }>
   addresses: Array<{ interface: string; address: string }>
   bridges: string[]

@@ -1,3 +1,5 @@
+import type { NetworkFingerprint } from '@/pages/devices/shared/NetworkIdentityPanel'
+
 export interface WanLink {
   interface: string
   name?: string | null
@@ -53,6 +55,11 @@ export interface LoadBalancer {
   site_id?: string | null
   site_name?: string | null
   zerotier_node_id?: string | null
+  access_type?: string | null
+  lan_ip?: string | null
+  effective_lan_ip?: string | null
+  effective_access_type?: string | null
+  network_fingerprint?: NetworkFingerprint | null
   algorithm: 'pcc' | 'failover'
   wan_links: WanLink[] | null
   lan_links?: LanLink[] | null

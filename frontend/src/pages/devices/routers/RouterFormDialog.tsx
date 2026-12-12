@@ -14,6 +14,7 @@ import 'leaflet/dist/leaflet.css'
 import api from '@/services/api'
 import { ApiOptionsFields } from '@/pages/devices/shared/ApiOptionsFields'
 import { DEFAULT_API_OPTIONS, portForSsl, type ApiOptions } from '@/pages/devices/shared/apiOptions'
+import { AccessTypeBadge, type LanCandidate } from '@/pages/devices/shared/NetworkIdentityPanel'
 import { getZeroTierSettings, getZeroTierMembers } from '@/services/zerotier'
 
 // Icono personalizado SVG de Leaflet para evitar problemas de rutas de Vite (Color Violeta para Routers)
@@ -54,6 +55,8 @@ const routerSchema = z.object({
   alert_notifications: z.boolean().default(true),
   site_id: z.string().optional().nullable(),
   zerotier_node_id: z.string().optional().nullable(),
+  access_type: z.enum(['direct', 'zerotier', 'wireguard', 'vpn']).optional().nullable(),
+  lan_ip: z.string().max(45).optional().nullable(),
 }).refine(
   (data) => {
     if (!data.id && (!data.password_api || data.password_api.trim() === '')) {
@@ -101,6 +104,9 @@ interface RouterFormDialogProps {
     site_id?: string | null;
     site_name?: string | null;
     zerotier_node_id?: string | null;
+    access_type?: string | null;
+    lan_ip?: string | null;
+    effective_lan_ip?: string | null;
   } | null
   onSuccess: (savedRouter: { id: string }) => void
   onDelete?: (id: string) => void
@@ -112,6 +118,10 @@ interface TestResult {
   ros_version?: string
   uptime?: string
   error?: string
+  ros_identity?: string | null
+  management_interface?: string | null
+  detected_access_type?: string | null
+  lan_candidates?: LanCandidate[]
 }
 
 export function RouterFormDialog({ open, onClose, router, onSuccess, onDelete }: RouterFormDialogProps) {
@@ -234,6 +244,8 @@ export function RouterFormDialog({ open, onClose, router, onSuccess, onDelete }:
           alert_notifications: router.alert_notifications ?? true,
           site_id: router.site_id ?? null,
           zerotier_node_id: router.zerotier_node_id ?? null,
+          access_type: (router.access_type as RouterFormData['access_type']) ?? null,
+          lan_ip: router.lan_ip ?? '',
         })
         resetSiteState(router.site_id ?? '')
       } else {
@@ -259,6 +271,8 @@ export function RouterFormDialog({ open, onClose, router, onSuccess, onDelete }:
           alert_notifications: true,
           site_id: null,
           zerotier_node_id: null,
+          access_type: null,
+          lan_ip: '',
         })
         resetSiteState()
         handleGetLocation()
@@ -333,6 +347,8 @@ export function RouterFormDialog({ open, onClose, router, onSuccess, onDelete }:
       if (!payload.latitude || isNaN(Number(payload.latitude))) payload.latitude = null
       if (!payload.longitude || isNaN(Number(payload.longitude))) payload.longitude = null
       if (!payload.site_id) payload.site_id = null
+      payload.lan_ip = payload.lan_ip?.trim() || null
+      if (!payload.access_type) payload.access_type = null
       if (isEdit) {
         const { data: savedRouter } = await api.put(`/routers/${router!.id}`, payload)
         return savedRouter as { id: string }
@@ -735,6 +751,9 @@ export function RouterFormDialog({ open, onClose, router, onSuccess, onDelete }:
                         onChange={(e) => {
                           const nodeId = e.target.value || null
                           setValue('zerotier_node_id', nodeId)
+                          if (nodeId) {
+                            setValue('access_type', 'zerotier')
+                          }
                           const member = ztMembers.find((m) => m.node_id === nodeId)
                           if (member?.ip_assignments?.[0]) {
                             setValue('ip', member.ip_assignments[0])
@@ -755,16 +774,20 @@ export function RouterFormDialog({ open, onClose, router, onSuccess, onDelete }:
                   {/* IP y puerto */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div className="sm:col-span-2">
-                      <label className="block text-sm font-medium text-foreground mb-1.5">
-                        Dirección IP / Host *
+                      <label className="block text-sm font-medium text-foreground mb-1.5 flex items-center gap-2">
+                        <span>IP / Host de gestión (API) *</span>
+                        <AccessTypeBadge type={watch('access_type') ?? (watch('zerotier_node_id') ? 'zerotier' : null)} />
                       </label>
                       <input
                         id="router-ip"
                         type="text"
-                        placeholder="192.168.88.1"
+                        placeholder="10.147.x.x o 192.168.88.1"
                         {...register('ip')}
                         className="input-field font-mono"
                       />
+                      <p className="text-[11px] text-muted-foreground mt-1">
+                        Dirección alcanzable por ISPSETUP (VPN, ZeroTier, WireGuard o IP local). No necesita ser la IP LAN de los clientes.
+                      </p>
                       {errors.ip && (
                         <p className="text-xs text-destructive mt-1">{errors.ip.message}</p>
                       )}
@@ -875,6 +898,35 @@ export function RouterFormDialog({ open, onClose, router, onSuccess, onDelete }:
                           <div className="text-muted-foreground space-y-0.5">
                             <p><span className="font-semibold text-foreground">Versión RouterOS:</span> v{testResult.ros_version}</p>
                             <p><span className="font-semibold text-foreground">Tiempo encendido:</span> {testResult.uptime}</p>
+                            {testResult.ros_identity && (
+                              <p><span className="font-semibold text-foreground">Identidad:</span> <span className="font-mono">{testResult.ros_identity}</span></p>
+                            )}
+                            {testResult.management_interface && (
+                              <p className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-semibold text-foreground">Interfaz de acceso:</span>
+                                <span className="font-mono">{testResult.management_interface}</span>
+                                <AccessTypeBadge type={testResult.detected_access_type} />
+                              </p>
+                            )}
+                          </div>
+                        )}
+                        {testResult.success && (testResult.lan_candidates?.length ?? 0) > 0 && (
+                          <div className="pt-2 border-t border-emerald-500/20 space-y-1.5">
+                            <label className="block text-[11px] font-medium text-foreground">
+                              IP LAN principal (opcional · automática por defecto)
+                            </label>
+                            <select
+                              value={watch('lan_ip') ?? ''}
+                              onChange={(e) => setValue('lan_ip', e.target.value)}
+                              className="input-field py-1 text-xs cursor-pointer"
+                            >
+                              <option value="">Automática ({testResult.lan_candidates![0].ip})</option>
+                              {testResult.lan_candidates!.map((c) => (
+                                <option key={`${c.interface}-${c.ip}`} value={c.ip}>
+                                  {c.ip} · {c.interface} ({c.kind === 'transit' ? 'Tránsito' : 'LAN'})
+                                </option>
+                              ))}
+                            </select>
                           </div>
                         )}
                         {testResult.error && (

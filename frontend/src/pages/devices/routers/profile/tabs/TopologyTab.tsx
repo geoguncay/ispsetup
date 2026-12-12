@@ -1,7 +1,8 @@
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Loader2, Network, RefreshCw, Router as RouterIcon, ArrowRight, Globe, Users, Split } from 'lucide-react'
+import { Loader2, Network, RefreshCw, Router as RouterIcon, ArrowRight, Globe, Users, Split, Shield } from 'lucide-react'
 import { RouterStatusBadge } from '@/pages/devices/shared/RouterStatusBadge'
+import { AccessTypeBadge } from '@/pages/devices/shared/NetworkIdentityPanel'
 import { UplinkEditor } from '../UplinkEditor'
 import { TopologyAlerts } from '../TopologyAlerts'
 import { DetectedDevices } from '../DetectedDevices'
@@ -14,7 +15,16 @@ import {
 
 interface TopologyTabProps {
   routerId: string | undefined
-  router: { name: string; ip: string; status?: string | null; ros_version?: string | null; uptime?: string | null }
+  router: {
+    name: string
+    ip: string
+    lan_ip?: string | null
+    effective_lan_ip?: string | null
+    effective_access_type?: string | null
+    status?: string | null
+    ros_version?: string | null
+    uptime?: string | null
+  }
   interfaceRates: InterfaceRates
   pollingPaused: boolean
   isAdmin: boolean
@@ -44,18 +54,31 @@ const NEIGHBOR_STATUS = ['online', 'offline', 'tunnel_down', 'degraded', 'unknow
 
 function NeighborCard({ neighbor, to }: { neighbor: TopologyNeighbor; to?: string }) {
   const status = (NEIGHBOR_STATUS as readonly string[]).includes(neighbor.status ?? '') ? neighbor.status as typeof NEIGHBOR_STATUS[number] : 'unknown'
+  const primaryIp = neighbor.link_info?.child_ip || neighbor.lan_ip || neighbor.ip
+  const showMgmtSeparate = primaryIp !== neighbor.ip
   const content = (
-    <div className="rounded-lg border border-border/50 bg-secondary/20 p-3 text-xs">
+    <div className="rounded-lg border border-border/50 bg-secondary/20 p-3 text-xs space-y-1">
       <div className="flex items-center justify-between gap-2">
         <span className="font-semibold text-foreground">{neighbor.name}</span>
         <span className="rounded-full border border-border/60 px-2 py-0.5 text-[10px] uppercase text-muted-foreground">
           {neighbor.type === 'load_balancer' ? 'Balanceador' : 'Router'}
         </span>
       </div>
-      <div className="mt-1 flex items-center justify-between gap-2">
-        <span className="font-mono text-muted-foreground">{neighbor.ip}</span>
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-mono text-foreground">{primaryIp}</span>
         <RouterStatusBadge status={status} size="sm" />
       </div>
+      {(showMgmtSeparate || neighbor.access_type || neighbor.link_info?.lan_name) && (
+        <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px] text-muted-foreground">
+          {neighbor.link_info?.lan_name && (
+            <span className="rounded border border-violet-400/30 bg-violet-500/10 px-1.5 py-0.5 text-violet-300">
+              {neighbor.link_info.lan_name}
+            </span>
+          )}
+          {showMgmtSeparate && <span className="font-mono">Gestión: {neighbor.ip}</span>}
+          <AccessTypeBadge type={neighbor.access_type} />
+        </div>
+      )}
     </div>
   )
   return to ? <Link to={to} className="block transition-opacity hover:opacity-80">{content}</Link> : content
@@ -164,7 +187,22 @@ export function TopologyTab({ routerId: id, router, interfaceRates, pollingPause
         <div className="self-center rounded-xl border-2 border-brand-400/40 bg-brand-500/10 p-4 text-center">
           <RouterIcon className="mx-auto mb-1 h-7 w-7 text-brand-300" />
           <div className="text-sm font-semibold text-foreground">{router.name}</div>
-          <div className="font-mono text-xs text-muted-foreground">{router.ip}</div>
+          {(data.management?.effective_lan_ip ?? router.effective_lan_ip) ? (
+            <>
+              <div className="font-mono text-xs text-foreground">
+                LAN: {data.management?.effective_lan_ip ?? router.effective_lan_ip}
+              </div>
+              <div className="mt-0.5 flex items-center justify-center gap-1.5 text-[10px] text-muted-foreground">
+                <span className="font-mono">{router.ip}</span>
+                <AccessTypeBadge type={data.management?.access_type ?? router.effective_access_type} />
+              </div>
+            </>
+          ) : (
+            <div className="mt-0.5 flex items-center justify-center gap-1.5">
+              <span className="font-mono text-xs text-muted-foreground">{router.ip}</span>
+              <AccessTypeBadge type={data.management?.access_type ?? router.effective_access_type} />
+            </div>
+          )}
           <div className={`mt-1 text-[11px] font-semibold ${online ? 'text-emerald-400' : 'text-red-400'}`}>
             {online ? 'En línea' : router.status === 'offline' || router.status === 'tunnel_down' ? 'Fuera de línea' : 'Desconocido'}
           </div>
@@ -217,7 +255,41 @@ export function TopologyTab({ routerId: id, router, interfaceRates, pollingPause
         </Column>
       </div>
 
-      <DetectedDevices routerId={id ?? ''} devices={data.neighbors} isAdmin={isAdmin} />
+      {(data.tunnels?.length ?? 0) > 0 && (
+        <div className="glass-card space-y-3 p-5">
+          <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            <Shield className="h-4 w-4 text-amber-400" /> Túneles y Gestión VPN ({data.tunnels!.length})
+          </h3>
+          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            {data.tunnels!.map((tunnel) => {
+              const dot = tunnel.disabled ? 'bg-slate-500' : tunnel.running ? 'bg-emerald-400' : 'bg-red-400'
+              return (
+                <div key={tunnel.name} className="rounded-lg border border-amber-400/30 bg-amber-500/5 p-3 text-xs space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-2 font-mono font-semibold text-foreground">
+                      <span className={`h-2 w-2 rounded-full ${dot}`} />
+                      {tunnel.name}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <AccessTypeBadge type={tunnel.tunnel_kind ?? 'vpn'} />
+                      {tunnel.is_management && (
+                        <span className="rounded-full border border-brand-400/40 bg-brand-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-brand-300">
+                          Gestión API
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="font-mono text-[11px] text-muted-foreground">
+                    {tunnel.addresses.length > 0 ? tunnel.addresses.join(', ') : (tunnel.type ?? 'Túnel')}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      <DetectedDevices routerId={id ?? ''} devices={data.neighbors} inferredUpstream={data.inferred_upstream} isAdmin={isAdmin} />
 
       {data.downstream.length > 0 && (
         <div className="glass-card space-y-3 p-5">
@@ -234,7 +306,7 @@ export function TopologyTab({ routerId: id, router, interfaceRates, pollingPause
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-foreground">Puertos del equipo</h3>
           <div className="flex flex-wrap gap-2 text-[10px] uppercase">
-            {(['wan', 'clients', 'pppoe', 'bridge', 'free'] as const).map((role) => (
+            {(['wan', 'clients', 'pppoe', 'transit', 'bridge', 'free'] as const).map((role) => (
               <span key={role} className={`rounded-full border px-2 py-0.5 ${ROLE_CLASS[role]}`}>{ROLE_LABEL[role]}</span>
             ))}
           </div>

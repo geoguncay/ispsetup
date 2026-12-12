@@ -6,9 +6,11 @@
 import { useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, CheckCircle2, Loader2, Shuffle, X, XCircle } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Loader2, Shuffle, Waypoints, X, XCircle } from 'lucide-react'
 import api from '@/services/api'
-import type { ApplyResult, LoadBalancer } from '../types'
+import { NetworkIdentityPanel } from '@/pages/devices/shared/NetworkIdentityPanel'
+import type { ApplyResult, LbInterface, LoadBalancer } from '../types'
+import { TopologyTab } from '../tabs/TopologyTab'
 import { BalancingSection, DeviceSection, LanSection, RoutesSection, WanSection } from './WizardSteps'
 import {
   OFFLINE_DEVICE, apiErrorMessage, formError, initialForm, toPayload, type DeviceState, type WizardForm,
@@ -20,8 +22,19 @@ interface Preview {
   warnings: string[]
 }
 
-export function BalanceWizard({ lb, onClose }: { lb: LoadBalancer; onClose: () => void }) {
+export function BalanceWizard({
+  lb,
+  interfaces = [],
+  initialTab = 'balancing',
+  onClose,
+}: {
+  lb: LoadBalancer
+  interfaces?: LbInterface[]
+  initialTab?: 'balancing' | 'topology'
+  onClose: () => void
+}) {
   const queryClient = useQueryClient()
+  const [wizardTab, setWizardTab] = useState<'balancing' | 'topology'>(initialTab)
   const [edited, setEdited] = useState<WizardForm | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -96,16 +109,62 @@ export function BalanceWizard({ lb, onClose }: { lb: LoadBalancer; onClose: () =
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
       <div role="dialog" aria-label="Asistente de balanceo" className="glass-card w-full max-w-6xl mx-4 h-5/6 flex flex-col overflow-hidden animate-fade-in">
-        <div className="flex items-center justify-between p-5 border-b border-border">
+        <div className="flex items-center justify-between p-5 border-b border-border shrink-0">
           <h2 className="text-lg font-semibold text-foreground flex items-center gap-2">
             <Shuffle className="w-4.5 h-4.5 text-brand-400" />
-            Balancear {lb.name}
+            Ajustes · {lb.name}
           </h2>
           <button type="button" onClick={onClose} disabled={save.isPending} title="Cerrar" className="text-muted-foreground hover:text-foreground disabled:opacity-40">
             <X className="w-5 h-5" />
           </button>
         </div>
 
+        {/* Pestañas internas de Ajustes: Configuración y Balanceo | Ficha y Topología */}
+        <div className="border-b border-border bg-secondary/10 shrink-0 px-5">
+          <div className="flex gap-1 overflow-x-auto" role="tablist" aria-label="Secciones de ajustes del balanceador">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={wizardTab === 'balancing'}
+              onClick={() => setWizardTab('balancing')}
+              className={`px-4 py-2.5 text-xs font-semibold flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                wizardTab === 'balancing'
+                  ? 'border-brand-500 text-brand-400'
+                  : 'border-transparent text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Shuffle className="w-3.5 h-3.5" />
+              Configuración y Balanceo
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={wizardTab === 'topology'}
+              onClick={() => setWizardTab('topology')}
+              className={`px-4 py-2.5 text-xs font-semibold flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                wizardTab === 'topology'
+                  ? 'border-brand-500 text-brand-400'
+                  : 'border-transparent text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Waypoints className="w-3.5 h-3.5" />
+              Ficha y Topología
+            </button>
+          </div>
+        </div>
+
+        {wizardTab === 'topology' ? (
+          <>
+            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              <NetworkIdentityPanel kind="load_balancer" device={lb} isAdmin />
+              <TopologyTab lb={lb} interfaces={interfaces} />
+            </div>
+            <div className="flex justify-end border-t border-border/50 p-5 shrink-0">
+              <button type="button" onClick={onClose} className="btn-secondary">Cerrar</button>
+            </div>
+          </>
+        ) : (
+        <>
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
           {state.isLoading && (
             <p className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -196,6 +255,8 @@ export function BalanceWizard({ lb, onClose }: { lb: LoadBalancer; onClose: () =
             </>
           )}
         </div>
+        </>
+        )}
       </div>
     </div>,
     document.body

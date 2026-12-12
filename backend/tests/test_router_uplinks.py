@@ -69,8 +69,9 @@ def _headers(client, email="admin@test.com", password="adminpass123"):
 
 
 def _router(name, **kwargs) -> Router:
+    ip = kwargs.pop("ip", f"10.0.0.{abs(hash(name)) % 200 + 1}")
     return Router(
-        name=name, ip=f"10.0.0.{abs(hash(name)) % 200 + 1}", api_port=8728, api_username="a",
+        name=name, ip=ip, api_port=8728, api_username="a",
         password_enc=encrypt_secret("x"), active=True, **kwargs,
     )
 
@@ -297,3 +298,75 @@ def test_load_balancer_overview_lists_routers_hanging_from_it(client):
     assert [r["name"] for r in body["routers"]] == ["RB-Hijo"]
     assert body["routers"][0]["clients"] == 0 and body["clients_total"] == 0
     assert body["availability"]["availability_pct"] is None
+
+
+def test_neighbor_matches_by_mac_and_local_ip_when_device_is_registered_over_vpn(client):
+    lb = LoadBalancer(
+        name="Balanceador Matriz",
+        ip="10.147.17.1",  # IP VPN (ZeroTier)
+        api_port=8728,
+        api_username="a",
+        password_enc=encrypt_secret("x"),
+        network_fingerprint={
+            "ros_identity": "CCR2004-Core",
+            "macs": ["DC:2C:6E:AA:BB:CC"],
+            "addresses": [
+                {"address": "10.10.0.1/24", "ip": "10.10.0.1", "network": "10.10.0.0/24", "interface": "bridge-lan", "kind": "lan"},
+                {"address": "10.147.17.1/24", "ip": "10.147.17.1", "network": "10.147.17.0/24", "interface": "zerotier1", "kind": "vpn"},
+            ],
+        },
+    )
+    r = _router("RB-Torre", ip="10.147.17.2")
+    lb_id, r_id = _make(lb, r)
+
+    # El vecino en ether1 anuncia su IP LAN (10.10.0.1) y MAC, nunca su IP ZeroTier
+    neighbor = {
+        "interfaces": ["ether1"], "address": "10.10.0.1", "mac": "dc:2c:6e:aa:bb:cc",
+        "identity": "CCR2004-Core", "platform": "MikroTik", "board": None, "version": None, "kind": "mikrotik",
+    }
+    with patch("app.services.router.topology.read_router_topology", return_value=_topology_with([neighbor])):
+        body = client.get(f"/api/routers/{r_id}/topology", headers=_headers(client)).json()
+
+    assert body["neighbors"][0]["match"] == {"type": "load_balancer", "id": lb_id, "name": "Balanceador Matriz"}
+    assert body["neighbors"][0]["matched_by"] == "mac"
+    assert body["neighbors"][0]["suggestion"] == "upstream"
+
+
+def test_inferred_upstream_works_from_gateway_even_without_mndp_neighbors(client):
+    lb = LoadBalancer(
+        name="LB-Principal",
+        ip="10.147.17.1",
+        api_port=8728,
+        api_username="a",
+        password_enc=encrypt_secret("x"),
+        network_config={"lans": [{"name": "LAN Norte", "interfaces": ["ether2"], "use_bridge": True, "bridge_name": "bridge-lan", "address": "10.20.0.1/24"}]},
+    )
+    r = _router("RB-Norte", ip="10.147.17.8")
+    lb_id, r_id = _make(lb, r)
+
+    topology = {
+        **TOPOLOGY,
+        "ports": [{"name": "ether1", "role": "wan", "running": True, "disabled": False}],
+        "uplinks": [{"interface": "ether1", "gateway": "10.20.0.1", "state_port": "ether1"}],
+        "neighbors": [],  # MNDP deshabilitado
+    }
+    with patch("app.services.router.topology.read_router_topology", return_value=topology):
+        body = client.get(f"/api/routers/{r_id}/topology", headers=_headers(client)).json()
+
+    assert body["inferred_upstream"]["id"] == lb_id
+    assert body["inferred_upstream"]["type"] == "load_balancer"
+    assert body["inferred_upstream"]["gateway"] == "10.20.0.1"
+    assert body["inferred_upstream"]["lan_name"] == "LAN Norte"
+
+
+def test_duplicate_private_ips_across_isolated_routers_do_not_cause_false_matches(client):
+    r1 = _router("Sitio-A", ip="10.147.17.10", lan_ip="192.168.88.1")
+    r2 = _router("Sitio-B", ip="10.147.17.11", lan_ip="192.168.88.1")
+    target = _router("Target", ip="10.147.17.12")
+    _, _, target_id = _make(r1, r2, target)
+
+    with patch("app.services.router.topology.read_router_topology", return_value=_topology_with([_seen("192.168.88.1", "Otro", ["ether1"])])):
+        body = client.get(f"/api/routers/{target_id}/topology", headers=_headers(client)).json()
+
+    # IP repetida en 2 equipos y MAC/nombre desconocidos → no adivina un match falso
+    assert body["neighbors"][0]["match"] is None

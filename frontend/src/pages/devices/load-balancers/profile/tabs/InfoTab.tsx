@@ -3,6 +3,7 @@ import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { formatUptime } from '@/lib/utils'
+import { AccessTypeBadge } from '@/pages/devices/shared/NetworkIdentityPanel'
 import type { LbInterface, LbProfileTab, LoadBalancer } from '../types'
 import { OverviewCards } from '../info/OverviewCards'
 import { WanSummaryCard } from '../info/WanSummaryCard'
@@ -30,10 +31,11 @@ interface InfoTabProps {
   isAdmin: boolean
   onEditLocation: () => void
   onSelectTab: (tab: LbProfileTab) => void
+  onOpenSettings?: (tab?: 'balancing' | 'topology') => void
 }
 
 /** Información del balanceador: resumen, conexión y ubicación, enlaces WAN y LAN, routers conectados y actividad reciente. */
-export function InfoTab({ lb, interfaces, pollingPaused, isAdmin, onEditLocation, onSelectTab }: InfoTabProps) {
+export function InfoTab({ lb, interfaces, pollingPaused, isAdmin, onEditLocation, onSelectTab, onOpenSettings }: InfoTabProps) {
   return (
     <div className="space-y-6">
         <OverviewCards lb={lb} interfaces={interfaces} pollingPaused={pollingPaused} onSelectTab={onSelectTab} />
@@ -41,15 +43,37 @@ export function InfoTab({ lb, interfaces, pollingPaused, isAdmin, onEditLocation
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="space-y-6">
             <div className="glass-card p-5 space-y-4">
-              <div className="flex items-center gap-2 text-brand-400 font-semibold text-sm border-b border-border/40 pb-2">
-                <Key className="w-4.5 h-4.5" />
-                <span>Información de Conexión</span>
+              <div className="flex items-center justify-between gap-2 text-brand-400 font-semibold text-sm border-b border-border/40 pb-2">
+                <div className="flex items-center gap-2">
+                  <Key className="w-4.5 h-4.5" />
+                  <span>Información de Conexión</span>
+                </div>
+                {isAdmin && onOpenSettings && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenSettings('topology')}
+                    className="text-xs font-medium text-brand-400 hover:underline"
+                  >
+                    Ficha y topología
+                  </button>
+                )}
               </div>
               <div className="space-y-3">
                 <div>
-                  <span className="block text-xs text-muted-foreground">Dirección IP / Host</span>
-                  <code className="text-sm font-mono text-foreground font-semibold">{lb.ip}:{lb.api_port}</code>
+                  <span className="block text-xs text-muted-foreground">IP / Host de gestión (API)</span>
+                  <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                    <code className="text-sm font-mono text-foreground font-semibold">{lb.ip}:{lb.api_port}</code>
+                    <AccessTypeBadge type={lb.effective_access_type ?? lb.access_type} />
+                  </div>
                 </div>
+                {lb.effective_lan_ip && (
+                  <div>
+                    <span className="block text-xs text-muted-foreground">
+                      IP LAN principal {lb.lan_ip ? '(manual)' : '(automática)'}
+                    </span>
+                    <code className="text-sm font-mono text-foreground font-semibold">{lb.effective_lan_ip}</code>
+                  </div>
+                )}
                 <div>
                   <span className="block text-xs text-muted-foreground">Usuario API</span>
                   <span className="text-sm text-foreground font-medium">{lb.api_username}</span>
