@@ -4,16 +4,18 @@
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeftRight, Loader2, MapPin, X } from 'lucide-react'
+import { AlertTriangle, ArrowLeftRight, CheckCircle2, Loader2, MapPin, Sparkles, X } from 'lucide-react'
 import api from '@/services/api'
 import {
   AP_VENDOR_OPTIONS,
   CHANNEL_WIDTH_OPTIONS,
   createPtpPair,
+  probeAccessPoint,
   type AccessPointDevice,
 } from '@/services/accessPoints'
 import type { SiteItem } from '@/components/SiteFormModal'
 import type { NodeRef } from '@/pages/maps/mapTypes'
+import { PtpLocationMap } from './ApLocationMapPicker'
 
 interface RouterLite {
   id: string
@@ -61,6 +63,8 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], onSuccess }: Props) 
   const [apSiteId, setApSiteId] = useState('')
   const [apRouterId, setApRouterId] = useState('')
   const [apModel, setApModel] = useState('')
+  const [apMac, setApMac] = useState('')
+  const [apWebHttps, setApWebHttps] = useState(true)
   const [apLat, setApLat] = useState('')
   const [apLng, setApLng] = useState('')
 
@@ -70,6 +74,8 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], onSuccess }: Props) 
   const [stSiteId, setStSiteId] = useState('')
   const [stRouterId, setStRouterId] = useState('')
   const [stModel, setStModel] = useState('')
+  const [stMac, setStMac] = useState('')
+  const [stWebHttps, setStWebHttps] = useState(true)
   const [stLat, setStLat] = useState('')
   const [stLng, setStLng] = useState('')
 
@@ -84,6 +90,13 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], onSuccess }: Props) 
   const [snmpPort, setSnmpPort] = useState('')
   const [notes, setNotes] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [probingSide, setProbingSide] = useState<'ap' | 'station' | null>(null)
+  const [probeMsg, setProbeMsg] = useState<Record<'ap' | 'station', { type: 'success' | 'error'; text: string } | null>>({
+    ap: null,
+    station: null,
+  })
+  const [mapActiveSide, setMapActiveSide] = useState<'ap' | 'station'>('ap')
+  const [mapFlyTarget, setMapFlyTarget] = useState<[number, number] | null>(null)
 
   const { data: sites = [] } = useQuery<SiteItem[]>({
     queryKey: ['sites-list'],
@@ -99,8 +112,97 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], onSuccess }: Props) 
     if (s?.latitude != null && s?.longitude != null) {
       setLat(String(s.latitude))
       setLng(String(s.longitude))
+      setMapFlyTarget([s.latitude, s.longitude])
     }
   }
+
+  const handleSideSiteChange = (side: 'ap' | 'station', nextSiteId: string) => {
+    if (side === 'ap') {
+      setApSiteId(nextSiteId)
+      copySite(nextSiteId, setApLat, setApLng)
+    } else {
+      setStSiteId(nextSiteId)
+      copySite(nextSiteId, setStLat, setStLng)
+    }
+  }
+
+  const handleUseCurrentLocation = (side: 'ap' | 'station') => {
+    if (!('geolocation' in navigator)) return
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const lat = Number(position.coords.latitude.toFixed(6))
+        const lng = Number(position.coords.longitude.toFixed(6))
+        if (side === 'ap') {
+          setApLat(String(lat))
+          setApLng(String(lng))
+        } else {
+          setStLat(String(lat))
+          setStLng(String(lng))
+        }
+        setMapFlyTarget([lat, lng])
+      },
+      () => {
+        setError('No se pudo obtener tu ubicación actual desde el navegador.')
+      },
+    )
+  }
+
+  const probeEndMutation = useMutation({
+    mutationFn: (vars: { side: 'ap' | 'station'; ip: string }) => {
+      setProbingSide(vars.side)
+      return probeAccessPoint({
+        ip: vars.ip.trim(),
+        snmp_community: snmpCommunity.trim() || null,
+        snmp_port: parseIntOrNull(snmpPort),
+      })
+    },
+    onSuccess: (res, vars) => {
+      setProbingSide(null)
+      if (!res.reachable) {
+        setProbeMsg((prev) => ({
+          ...prev,
+          [vars.side]: { type: 'error', text: res.error || 'Sin respuesta SNMP' },
+        }))
+        return
+      }
+      if (vars.side === 'ap') {
+        if (!apName.trim() && res.sys_name) setApName(res.sys_name)
+        if (res.model) setApModel(res.model)
+        if (res.mac_address) setApMac(res.mac_address)
+        if (res.web_https != null) setApWebHttps(res.web_https)
+      } else {
+        if (!stName.trim() && res.sys_name) setStName(res.sys_name)
+        if (res.model) setStModel(res.model)
+        if (res.mac_address) setStMac(res.mac_address)
+        if (res.web_https != null) setStWebHttps(res.web_https)
+      }
+      if (!vendor && res.vendor) setVendor(res.vendor)
+      if (!ssid.trim() && res.ssid) setSsid(res.ssid)
+      if (!frequencyMhz.trim() && res.frequency_mhz != null) setFrequencyMhz(String(res.frequency_mhz))
+      if (
+        !channelWidthMhz &&
+        res.channel_width_mhz != null &&
+        (CHANNEL_WIDTH_OPTIONS as readonly number[]).includes(res.channel_width_mhz)
+      ) {
+        setChannelWidthMhz(String(res.channel_width_mhz))
+      }
+      const label = [res.model || res.vendor?.toUpperCase(), res.ssid ? `SSID ${res.ssid}` : null]
+        .filter(Boolean)
+        .join(' · ')
+      setProbeMsg((prev) => ({
+        ...prev,
+        [vars.side]: { type: 'success', text: label ? `Detectado: ${label}` : 'Equipo detectado por SNMP' },
+      }))
+    },
+    onError: (err: unknown, vars) => {
+      setProbingSide(null)
+      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      setProbeMsg((prev) => ({
+        ...prev,
+        [vars.side]: { type: 'error', text: detail || 'Error al probar IP' },
+      }))
+    },
+  })
 
   const mutation = useMutation({
     mutationFn: () =>
@@ -111,6 +213,8 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], onSuccess }: Props) 
           site_id: apSiteId || null,
           router_id: apRouterId || null,
           model: apModel.trim() || null,
+          mac_address: apMac.trim() || null,
+          web_https: apWebHttps,
           latitude: parseNum(apLat),
           longitude: parseNum(apLng),
         },
@@ -120,6 +224,8 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], onSuccess }: Props) 
           site_id: stSiteId || null,
           router_id: stRouterId || null,
           model: stModel.trim() || null,
+          mac_address: stMac.trim() || null,
+          web_https: stWebHttps,
           latitude: parseNum(stLat),
           longitude: parseNum(stLng),
         },
@@ -147,7 +253,7 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], onSuccess }: Props) 
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-      <div className="glass-card flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden border border-border/50 animate-fade-in">
+      <div className="glass-card flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden border border-border/50 animate-fade-in">
         <div className="flex shrink-0 items-center justify-between border-b border-border p-5">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-amber-500/15 border border-amber-500/30 flex items-center justify-center">
@@ -155,9 +261,6 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], onSuccess }: Props) 
             </div>
             <div>
               <h2 className="text-lg font-semibold text-foreground">Agregar enlace PtP</h2>
-              <p className="text-xs text-muted-foreground">
-                Crea ambos extremos (AP emisor y Estación receptora) y el enlace punto a punto compartido con el mapa.
-              </p>
             </div>
           </div>
           <button type="button" onClick={onClose} className="text-muted-foreground hover:text-foreground">
@@ -180,13 +283,40 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], onSuccess }: Props) 
               <div className="rounded-xl border border-orange-500/30 bg-orange-500/5 p-4 space-y-3">
                 <p className="text-xs font-bold uppercase tracking-wider text-orange-400">Extremo A · AP (Emisor)</p>
                 <div>
-                  <label className="block text-xs font-medium text-foreground mb-1">Nombre del AP *</label>
-                  <input autoFocus required value={apName} onChange={(e) => setApName(e.target.value)} placeholder="PtP Torre Principal" className="input-field" />
+                  <label className="block text-xs font-medium text-foreground mb-1">IP</label>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      autoFocus
+                      value={apIp}
+                      onChange={(e) => {
+                        setApIp(e.target.value)
+                        if (probeMsg.ap) setProbeMsg((p) => ({ ...p, ap: null }))
+                      }}
+                      placeholder="10.20.1.1"
+                      className="input-field font-mono flex-1"
+                    />
+                    <button
+                      type="button"
+                      disabled={!apIp.trim() || probeEndMutation.isPending}
+                      onClick={() => probeEndMutation.mutate({ side: 'ap', ip: apIp })}
+                      className="inline-flex items-center gap-1 rounded-lg border border-orange-500/40 bg-orange-500/15 px-2.5 py-2 text-xs font-semibold text-orange-300 hover:bg-orange-500/25 transition-colors disabled:opacity-50 shrink-0 cursor-pointer"
+                      title="Probar SNMP y rellenar campos automáticamente"
+                    >
+                      {probingSide === 'ap' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                      Probar
+                    </button>
+                  </div>
+                  {probeMsg.ap && (
+                    <p className={`mt-1.5 text-[11px] flex items-center gap-1 ${probeMsg.ap.type === 'success' ? 'text-emerald-400' : 'text-destructive'}`}>
+                      {probeMsg.ap.type === 'success' ? <CheckCircle2 className="w-3 h-3 shrink-0" /> : <AlertTriangle className="w-3 h-3 shrink-0" />}
+                      <span className="truncate">{probeMsg.ap.text}</span>
+                    </p>
+                  )}
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block text-xs font-medium text-foreground mb-1">IP</label>
-                    <input value={apIp} onChange={(e) => setApIp(e.target.value)} placeholder="10.20.1.1" className="input-field font-mono" />
+                    <label className="block text-xs font-medium text-foreground mb-1">Nombre del AP *</label>
+                    <input required value={apName} onChange={(e) => setApName(e.target.value)} placeholder="PtP Torre Principal" className="input-field" />
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-foreground mb-1">Modelo</label>
@@ -196,9 +326,13 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], onSuccess }: Props) 
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label className="block text-xs font-medium text-foreground mb-1">Sitio</label>
-                    <select value={apSiteId} onChange={(e) => setApSiteId(e.target.value)} className="input-field cursor-pointer">
+                    <select value={apSiteId} onChange={(e) => handleSideSiteChange('ap', e.target.value)} className="input-field cursor-pointer">
                       <option value="">Sin sitio</option>
-                      {sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                      {sites.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}{s.latitude != null && s.longitude != null ? ' 📍' : ''}
+                        </option>
+                      ))}
                     </select>
                   </div>
                   <div>
@@ -234,13 +368,39 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], onSuccess }: Props) 
               <div className="rounded-xl border border-teal-500/30 bg-teal-500/5 p-4 space-y-3">
                 <p className="text-xs font-bold uppercase tracking-wider text-teal-400">Extremo B · Estación (Receptor)</p>
                 <div>
-                  <label className="block text-xs font-medium text-foreground mb-1">Nombre de la estación *</label>
-                  <input required value={stName} onChange={(e) => setStName(e.target.value)} placeholder="PtP Cerro Remoto" className="input-field" />
+                  <label className="block text-xs font-medium text-foreground mb-1">IP</label>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      value={stIp}
+                      onChange={(e) => {
+                        setStIp(e.target.value)
+                        if (probeMsg.station) setProbeMsg((p) => ({ ...p, station: null }))
+                      }}
+                      placeholder="10.20.1.2"
+                      className="input-field font-mono flex-1"
+                    />
+                    <button
+                      type="button"
+                      disabled={!stIp.trim() || probeEndMutation.isPending}
+                      onClick={() => probeEndMutation.mutate({ side: 'station', ip: stIp })}
+                      className="inline-flex items-center gap-1 rounded-lg border border-teal-500/40 bg-teal-500/15 px-2.5 py-2 text-xs font-semibold text-teal-400 hover:bg-teal-500/25 transition-colors disabled:opacity-50 shrink-0 whitespace-nowrap cursor-pointer"
+                      title="Probar SNMP y rellenar campos automáticamente"
+                    >
+                      {probingSide === 'station' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                      Probar
+                    </button>
+                  </div>
+                  {probeMsg.station && (
+                    <p className={`mt-1.5 text-[11px] flex items-center gap-1 ${probeMsg.station.type === 'success' ? 'text-emerald-400' : 'text-destructive'}`}>
+                      {probeMsg.station.type === 'success' ? <CheckCircle2 className="w-3 h-3 shrink-0" /> : <AlertTriangle className="w-3 h-3 shrink-0" />}
+                      <span className="truncate">{probeMsg.station.text}</span>
+                    </p>
+                  )}
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block text-xs font-medium text-foreground mb-1">IP</label>
-                    <input value={stIp} onChange={(e) => setStIp(e.target.value)} placeholder="10.20.1.2" className="input-field font-mono" />
+                    <label className="block text-xs font-medium text-foreground mb-1">Nombre de la estación *</label>
+                    <input required value={stName} onChange={(e) => setStName(e.target.value)} placeholder="PtP Cerro Remoto" className="input-field" />
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-foreground mb-1">Modelo</label>
@@ -250,9 +410,13 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], onSuccess }: Props) 
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label className="block text-xs font-medium text-foreground mb-1">Sitio</label>
-                    <select value={stSiteId} onChange={(e) => setStSiteId(e.target.value)} className="input-field cursor-pointer">
+                    <select value={stSiteId} onChange={(e) => handleSideSiteChange('station', e.target.value)} className="input-field cursor-pointer">
                       <option value="">Sin sitio</option>
-                      {sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                      {sites.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}{s.latitude != null && s.longitude != null ? ' 📍' : ''}
+                        </option>
+                      ))}
                     </select>
                   </div>
                   <div>
@@ -283,6 +447,30 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], onSuccess }: Props) 
                   </button>
                 )}
               </div>
+            </div>
+
+            {/* Mapa interactivo para ubicar Extremo A y Extremo B */}
+            <div className="space-y-3 pt-2 border-t border-border/50">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-400">Ubicación geográfica del enlace</h3>
+              <PtpLocationMap
+                apLat={parseNum(apLat)}
+                apLng={parseNum(apLng)}
+                stLat={parseNum(stLat)}
+                stLng={parseNum(stLng)}
+                activeSide={mapActiveSide}
+                onActiveSideChange={setMapActiveSide}
+                flyTarget={mapFlyTarget}
+                onSelect={(side, lat, lng) => {
+                  if (side === 'ap') {
+                    setApLat(String(lat))
+                    setApLng(String(lng))
+                  } else {
+                    setStLat(String(lat))
+                    setStLng(String(lng))
+                  }
+                }}
+                onUseCurrentLocation={handleUseCurrentLocation}
+              />
             </div>
 
             {/* Parámetros compartidos */}

@@ -373,3 +373,311 @@ def test_client_access_point_assignment_syncs_with_map_and_ap_detail(client: Tes
     to_fiber = client.put(f"/api/clients/{cdata['id']}", headers=tech_h, json={"medium": "fiber"})
     assert to_fiber.status_code == 200 and to_fiber.json()["access_point_id"] is None
     assert client.get(f"/api/access-points/{ap2['id']}", headers=tech_h).json()["linked_clients"] == []
+
+
+def test_station_matching_and_linking_from_ap_stations(client: TestClient):
+    from app.models.client import Client
+    from app.models.client_inventory import ClientInventoryItem
+    from app.models.client_status import ClientStatus
+    from app.models.inventory import InventoryItem
+    from app.models.map_topology import MapAccessPoint, MapLink
+    from app.models.router import Router
+    from app.models.static_ip import StaticIP
+
+    tech_h = _login(client, "tech@aptest.com", "techpass123")
+
+    db = TestingSessionLocal()
+    r = Router(name="R-Sta", ip="10.20.0.1", api_port=8728, api_username="a", password_enc="x", active=True)
+    db.add(r)
+    db.flush()
+
+    ap1 = MapAccessPoint(name="AP Principal", link_mode="ptmp", role="ap", router_id=r.id, ip="10.20.0.10", active=True)
+    ap2 = MapAccessPoint(name="AP Secundario", link_mode="ptmp", role="ap", router_id=r.id, ip="10.20.0.11", active=True)
+    db.add_all([ap1, ap2])
+    db.flush()
+
+    # 1. Cliente sin AP, coincide por StaticIP (debe ser linkable)
+    c_static = Client(
+        full_name="Quiroga Celio", last_name="Quiroga", first_name="Celio",
+        cedula="0101010101", address="Calle 1", router_id=r.id, medium="unspecified", active=True,
+    )
+    # 2. Cliente sin AP, coincide por IP de equipo asignado (debe ser linkable)
+    c_equip = Client(
+        full_name="Montesdeoca Jorge", last_name="Montesdeoca", first_name="Jorge",
+        cedula="0101010102", address="Calle 2", router_id=r.id, medium="radio", active=True,
+    )
+    # 3. Cliente sin AP, coincide por IP detectada (debe ser linkable)
+    c_detected = Client(
+        full_name="Lopez Ana", last_name="Lopez", first_name="Ana",
+        cedula="0101010103", address="Calle 3", router_id=r.id, medium="radio", active=True,
+    )
+    # 4. Cliente ya vinculado a ESTE AP (linked_here)
+    c_here = Client(
+        full_name="Castro Gladys", last_name="Castro", first_name="Gladys",
+        cedula="0101010104", address="Calle 4", router_id=r.id, medium="radio", access_point_id=ap1.id, active=True,
+    )
+    # 5. Cliente ya vinculado a OTRO AP (linked_other -> NO se puede vincular)
+    c_other = Client(
+        full_name="Mendoza Luis", last_name="Mendoza", first_name="Luis",
+        cedula="0101010105", address="Calle 5", router_id=r.id, medium="radio", access_point_id=ap2.id, active=True,
+    )
+    db.add_all([c_static, c_equip, c_detected, c_here, c_other])
+    db.flush()
+
+    inv_item = InventoryItem(name="LiteBeam 5AC", code="LBE-5AC", category="antenna", quantity=10)
+    db.add(inv_item)
+    db.flush()
+
+    db.add_all([
+        StaticIP(client_id=c_static.id, router_id=r.id, ip="192.168.20.15"),
+        ClientInventoryItem(client_id=c_equip.id, inventory_item_id=inv_item.id, ip_address="192.168.20.18", uses_client_ip=False),
+        ClientStatus(client_id=c_detected.id, router_id=r.id, online=True, ip_detected="192.168.20.22", checked_at=datetime.now(UTC)),
+        StaticIP(client_id=c_here.id, router_id=r.id, ip="192.168.20.14"),
+        StaticIP(client_id=c_other.id, router_id=r.id, ip="192.168.20.30"),
+    ])
+    db.add(AccessPointSnmpStatus(
+        ap_id=ap1.id,
+        status="online",
+        reachable=True,
+        checked_at=datetime.now(UTC),
+        stations_json=[
+            {"mac": "AA:01", "name": "Sta Static", "ip": "192.168.20.15", "signal_dbm": -60},
+            {"mac": "AA:02", "name": "Sta Equip", "ip": "192.168.20.18", "signal_dbm": -62},
+            {"mac": "AA:03", "name": "Sta Detected", "ip": "192.168.20.22", "signal_dbm": -64},
+            {"mac": "AA:04", "name": "Sta Here", "ip": "192.168.20.14", "signal_dbm": -58},
+            {"mac": "AA:05", "name": "Sta Other", "ip": "192.168.20.30", "signal_dbm": -66},
+            {"mac": "AA:06", "name": "Sta Unknown", "ip": "192.168.20.99", "signal_dbm": -70},
+            {"mac": "AA:07", "name": "Sta NoIp", "ip": "0.0.0.0", "signal_dbm": -71},
+        ],
+    ))
+    db.commit()
+    ap1_id, ap2_id = str(ap1.id), str(ap2.id)
+    c_static_id, c_equip_id, c_detected_id, c_here_id, c_other_id = (
+        str(c_static.id), str(c_equip.id), str(c_detected.id), str(c_here.id), str(c_other.id)
+    )
+    db.close()
+
+    detail = client.get(f"/api/access-points/{ap1_id}", headers=tech_h)
+    assert detail.status_code == 200, detail.text
+    by_mac = {s["mac"]: s for s in detail.json()["stations"]}
+
+    assert by_mac["AA:01"]["link_status"] == "linkable"
+    assert by_mac["AA:01"]["matched_client"]["client_id"] == c_static_id
+    assert by_mac["AA:01"]["matched_client"]["ip_source"] == "static_ip"
+
+    assert by_mac["AA:02"]["link_status"] == "linkable"
+    assert by_mac["AA:02"]["matched_client"]["client_id"] == c_equip_id
+    assert by_mac["AA:02"]["matched_client"]["ip_source"] == "equipment"
+
+    assert by_mac["AA:03"]["link_status"] == "linkable"
+    assert by_mac["AA:03"]["matched_client"]["client_id"] == c_detected_id
+    assert by_mac["AA:03"]["matched_client"]["ip_source"] == "detected"
+
+    assert by_mac["AA:04"]["link_status"] == "linked_here"
+    assert by_mac["AA:04"]["matched_client"]["client_id"] == c_here_id
+
+    assert by_mac["AA:05"]["link_status"] == "linked_other"
+    assert by_mac["AA:05"]["matched_client"]["current_ap_id"] == ap2_id
+    assert by_mac["AA:05"]["matched_client"]["current_ap_name"] == "AP Secundario"
+
+    assert by_mac["AA:06"]["link_status"] == "no_match"
+    assert by_mac["AA:06"]["matched_client"] is None
+
+    assert by_mac["AA:07"]["link_status"] == "no_ip"
+    assert by_mac["AA:07"]["matched_client"] is None
+
+    # Rechazar si la IP no coincide con la del cliente
+    bad_ip = client.post(
+        f"/api/access-points/{ap1_id}/stations/link",
+        headers=tech_h,
+        json={"client_id": c_static_id, "station_ip": "192.168.20.18"},
+    )
+    assert bad_ip.status_code == 400
+
+    # Rechazar si la IP no está en las estaciones del AP
+    missing_sta = client.post(
+        f"/api/access-points/{ap1_id}/stations/link",
+        headers=tech_h,
+        json={"client_id": c_static_id, "station_ip": "192.168.20.200"},
+    )
+    assert missing_sta.status_code == 400
+
+    # Rechazar si el cliente ya está asociado a este AP o a otro AP
+    dup_here = client.post(
+        f"/api/access-points/{ap1_id}/stations/link",
+        headers=tech_h,
+        json={"client_id": c_here_id, "station_ip": "192.168.20.14"},
+    )
+    assert dup_here.status_code == 409
+
+    dup_other = client.post(
+        f"/api/access-points/{ap1_id}/stations/link",
+        headers=tech_h,
+        json={"client_id": c_other_id, "station_ip": "192.168.20.30"},
+    )
+    assert dup_other.status_code == 409
+
+    # Vinculación individual válida (StaticIP) -> actualiza access_point_id, medium='radio' y MapLink
+    linked_one = client.post(
+        f"/api/access-points/{ap1_id}/stations/link",
+        headers=tech_h,
+        json={"client_id": c_static_id, "station_ip": "192.168.20.15"},
+    )
+    assert linked_one.status_code == 200, linked_one.text
+    by_mac_after = {s["mac"]: s for s in linked_one.json()["stations"]}
+    assert by_mac_after["AA:01"]["link_status"] == "linked_here"
+
+    db = TestingSessionLocal()
+    c_refreshed = db.get(Client, uuid.UUID(c_static_id))
+    assert str(c_refreshed.access_point_id) == ap1_id
+    assert c_refreshed.medium == "radio"
+    assert db.query(MapLink).filter(
+        MapLink.source_type == "ap",
+        MapLink.source_id == uuid.UUID(ap1_id),
+        MapLink.target_type == "client",
+        MapLink.target_id == uuid.UUID(c_static_id),
+    ).count() == 1
+    db.close()
+
+    # Vinculación masiva vincula solo los 2 restantes elegibles (c_equip y c_detected)
+    bulk = client.post(f"/api/access-points/{ap1_id}/stations/link-all", headers=tech_h)
+    assert bulk.status_code == 200, bulk.text
+    bdata = bulk.json()
+    assert bdata["linked_count"] == 2
+    assert set(bdata["linked_client_ids"]) == {c_equip_id, c_detected_id}
+    final_by_mac = {s["mac"]: s for s in bdata["detail"]["stations"]}
+    assert final_by_mac["AA:02"]["link_status"] == "linked_here"
+    assert final_by_mac["AA:03"]["link_status"] == "linked_here"
+    # El de otro AP sigue intacto
+    assert final_by_mac["AA:05"]["link_status"] == "linked_other"
+
+
+def test_ubnt_station_parser_and_cpe_ccq_fallback(client: TestClient):
+    from app.models.client import Client
+    from app.models.equipment_snmp import EquipmentSnmpStatus
+    from app.models.map_topology import MapAccessPoint
+    from app.models.router import Router
+    from app.models.static_ip import StaticIP
+    from app.services.snmp.ap import _parse_ubnt_stations
+
+    # 1. Parser Ubiquiti: ubntStaConnTime en TimeTicks (1/100 s), ccq=333 (airOS AC) -> None, capacidad kbps -> Mbps
+    parsed = _parse_ubnt_stations({
+        "1": {
+            "mac": b"\x74\xac\xb9\xf8\xec\x57",
+            "name": b"Castro Gladys",
+            "signal_dbm": -65,
+            "noise_dbm": -95,
+            "distance_m": 900,
+            "ccq": 333,
+            "ip": b"\xc0\xa8\x14\x0e",
+            "tx_rate": 72200000,
+            "rx_rate": 52000000,
+            "uptime_ticks": 37079300,
+            "tx_capacity": 55465,
+            "rx_capacity": 51350,
+        },
+        "2": {
+            "mac": b"\x24\x5a\x4c\xd0\x3d\x45",
+            "name": b"Quiroga Celio",
+            "signal_dbm": -81,
+            "ccq": 90,
+            "ip": b"\xc0\xa8\x14\x0f",
+            "uptime_ticks": 1771800,
+        },
+    })
+    by_name = {s["name"]: s for s in parsed}
+    assert by_name["Castro Gladys"]["ccq"] is None
+    assert by_name["Castro Gladys"]["uptime_seconds"] == 370793
+    assert by_name["Castro Gladys"]["tx_capacity_mbps"] == 55.5
+    assert by_name["Castro Gladys"]["rx_capacity_mbps"] == 51.4
+    assert by_name["Quiroga Celio"]["ccq"] == 90.0
+    assert by_name["Quiroga Celio"]["uptime_seconds"] == 17718
+
+    # 2. En GET /api/access-points/{id}, si la estación no trae CCQ del AP, toma el CCQ del CPE (EquipmentSnmpStatus)
+    tech_h = _login(client, "tech@aptest.com", "techpass123")
+    db = TestingSessionLocal()
+    r = Router(name="R-CCQ", ip="10.30.0.1", api_port=8728, api_username="a", password_enc="x", active=True)
+    db.add(r)
+    db.flush()
+    ap = MapAccessPoint(name="GEO AC", link_mode="ptmp", role="ap", router_id=r.id, ip="192.168.20.6", active=True)
+    db.add(ap)
+    db.flush()
+    cl = Client(
+        full_name="Castro Gladys", last_name="Castro", first_name="Gladys",
+        cedula="0202020202", address="Av 1", router_id=r.id, medium="radio", access_point_id=ap.id, active=True,
+    )
+    db.add(cl)
+    db.flush()
+    db.add(StaticIP(client_id=cl.id, router_id=r.id, ip="192.168.20.14"))
+    db.add(EquipmentSnmpStatus(
+        client_id=cl.id, ip="192.168.20.14", reachable=True, vendor="ubiquiti",
+        signal_dbm=-65.0, ccq=99.0, checked_at=datetime.now(UTC),
+    ))
+    db.add(AccessPointSnmpStatus(
+        ap_id=ap.id, status="online", reachable=True, checked_at=datetime.now(UTC),
+        stations_json=parsed,
+    ))
+    db.commit()
+    ap_id = str(ap.id)
+    db.close()
+
+    res = client.get(f"/api/access-points/{ap_id}", headers=tech_h)
+    assert res.status_code == 200, res.text
+    res_by_name = {s["name"]: s for s in res.json()["stations"]}
+    assert res_by_name["Castro Gladys"]["ccq"] == 99.0
+    assert res_by_name["Castro Gladys"]["ccq_source"] == "cpe"
+    assert res_by_name["Quiroga Celio"]["ccq"] == 90.0
+    assert res_by_name["Quiroga Celio"]["ccq_source"] == "ap"
+
+
+def test_probe_access_point_autofill(client: TestClient, monkeypatch):
+    from app.api import access_points_api
+
+    tech_h = _login(client, "tech@aptest.com", "techpass123")
+
+    # Sin community global ni personalizada -> 400 claro
+    no_comm = client.post("/api/access-points/probe", headers=tech_h, json={"ip": "192.168.20.6"})
+    assert no_comm.status_code == 400
+
+    # Mockear SNMP y TCP para validar respuesta completa de autocompletado
+    async def fake_read_ap(self, ip, probe_port=None, *, include_stations=True):
+        assert include_stations is False
+        return ApReading(
+            reachable=True,
+            status="online",
+            vendor_detected="ubiquiti",
+            model_detected="LiteAP AC",
+            sys_name="Sector Norte",
+            firmware="WA.v8.7.22",
+            ssid_detected="ISP-NORTE",
+            mac_detected="B4:FB:E4:BA:95:81",
+            frequency_mhz=5800,
+            channel_width_mhz=20,
+            connected_stations=7,
+            signal_dbm=-64.0,
+            snmp_version="v1",
+        )
+
+    async def fake_tcp(ip, port, timeout=1.0):
+        return port == 443
+
+    monkeypatch.setattr(access_points_api.ApSnmpClient, "read_ap", fake_read_ap)
+    monkeypatch.setattr(access_points_api, "tcp_probe", fake_tcp)
+
+    ok = client.post(
+        "/api/access-points/probe",
+        headers=tech_h,
+        json={"ip": "192.168.20.6", "snmp_community": "public"},
+    )
+    assert ok.status_code == 200, ok.text
+    data = ok.json()
+    assert data["reachable"] is True
+    assert data["vendor"] == "ubiquiti"
+    assert data["model"] == "LiteAP AC"
+    assert data["sys_name"] == "Sector Norte"
+    assert data["ssid"] == "ISP-NORTE"
+    assert data["mac_address"] == "B4:FB:E4:BA:95:81"
+    assert data["frequency_mhz"] == 5800
+    assert data["channel_width_mhz"] == 20
+    assert data["web_https"] is True
+    assert data["web_port"] == 443

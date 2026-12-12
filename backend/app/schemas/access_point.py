@@ -14,6 +14,25 @@ from app.schemas.map_topology import ApRole, NodeRef
 LinkMode = Literal["ptmp", "ptp"]
 ApStatusType = Literal["online", "offline", "degraded", "unknown"]
 StatsRange = Literal["24h", "7d", "30d"]
+StationLinkStatus = Literal[
+    "linked_here",
+    "linked_other",
+    "linkable",
+    "no_match",
+    "no_ip",
+    "ambiguous",
+]
+StationIpSource = Literal["static_ip", "equipment", "detected"]
+
+
+class ApStationClientMatch(BaseModel):
+    client_id: uuid.UUID
+    full_name: str
+    cedula: str
+    active: bool
+    ip_source: StationIpSource
+    current_ap_id: uuid.UUID | None = None
+    current_ap_name: str | None = None
 
 
 class ApStationRead(BaseModel):
@@ -23,10 +42,47 @@ class ApStationRead(BaseModel):
     signal_dbm: float | None = None
     noise_dbm: float | None = None
     ccq: float | None = None
+    ccq_source: Literal["ap", "cpe"] | None = None
     tx_rate_mbps: float | None = None
     rx_rate_mbps: float | None = None
+    tx_capacity_mbps: float | None = None
+    rx_capacity_mbps: float | None = None
     distance_m: int | None = None
     uptime_seconds: int | None = None
+    link_status: StationLinkStatus = "no_ip"
+    matched_client: ApStationClientMatch | None = None
+
+
+class ApStationLinkRequest(BaseModel):
+    client_id: uuid.UUID
+    station_ip: str = Field(min_length=1, max_length=45)
+
+
+class ApProbeRequest(BaseModel):
+    ip: str = Field(min_length=1, max_length=45)
+    snmp_community: str | None = Field(default=None, max_length=64)
+    snmp_port: int | None = Field(default=None, ge=1, le=65535)
+    ap_id: uuid.UUID | None = None
+
+
+class ApProbeResponse(BaseModel):
+    reachable: bool
+    status: ApStatusType = "offline"
+    error: str | None = None
+    snmp_version: str | None = None
+    vendor: str | None = None
+    model: str | None = None
+    sys_name: str | None = None
+    sys_descr: str | None = None
+    firmware: str | None = None
+    ssid: str | None = None
+    mac_address: str | None = None
+    frequency_mhz: int | None = None
+    channel_width_mhz: int | None = None
+    connected_stations: int | None = None
+    signal_dbm: float | None = None
+    web_https: bool | None = None
+    web_port: int | None = None
 
 
 class ApMonitoringSummary(BaseModel):
@@ -194,6 +250,13 @@ class AccessPointDeviceDetail(AccessPointDeviceRead):
     availability_24h_pct: float | None = None
     global_snmp_configured: bool = False
     snmp_interval_minutes: int = 5
+
+
+class ApStationBulkLinkResult(BaseModel):
+    linked_count: int
+    linked_client_ids: list[uuid.UUID] = Field(default_factory=list)
+    skipped_count: int = 0
+    detail: AccessPointDeviceDetail
 
 
 class PtpDeviceRead(BaseModel):

@@ -4,12 +4,13 @@
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2, MapPin, Radio, Trash2, X } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Loader2, MapPin, Radio, Sparkles, Trash2, X } from 'lucide-react'
 import api from '@/services/api'
 import {
   AP_VENDOR_OPTIONS,
   CHANNEL_WIDTH_OPTIONS,
   createAccessPoint,
+  probeAccessPoint,
   updateAccessPoint,
   type AccessPointDevice,
   type ApRole,
@@ -17,6 +18,7 @@ import {
 } from '@/services/accessPoints'
 import type { SiteItem } from '@/components/SiteFormModal'
 import type { NodeRef } from '@/pages/maps/mapTypes'
+import { SingleApLocationMap } from './ApLocationMapPicker'
 
 interface RouterLite {
   id: string
@@ -93,6 +95,8 @@ function ApDeviceFormDialogContent({
   const [snmpPort, setSnmpPort] = useState(ap?.snmp_port != null ? String(ap.snmp_port) : '')
   const [notes, setNotes] = useState(ap?.notes ?? '')
   const [error, setError] = useState<string | null>(null)
+  const [probeFeedback, setProbeFeedback] = useState<{ type: 'success' | 'warning' | 'error'; text: string } | null>(null)
+  const [mapFlyTarget, setMapFlyTarget] = useState<[number, number] | null>(null)
 
   const { data: sites = [] } = useQuery<SiteItem[]>({
     queryKey: ['sites-list'],
@@ -105,12 +109,98 @@ function ApDeviceFormDialogContent({
 
   const selectedSite = sites.find((s) => s.id === siteId)
 
+  const handleSiteChange = (nextSiteId: string) => {
+    setSiteId(nextSiteId)
+    const site = sites.find((s) => s.id === nextSiteId)
+    if (site?.latitude != null && site?.longitude != null) {
+      setLatitude(String(site.latitude))
+      setLongitude(String(site.longitude))
+      setMapFlyTarget([site.latitude, site.longitude])
+    }
+  }
+
   const copySiteCoords = () => {
     if (selectedSite?.latitude != null && selectedSite?.longitude != null) {
       setLatitude(String(selectedSite.latitude))
       setLongitude(String(selectedSite.longitude))
+      setMapFlyTarget([selectedSite.latitude, selectedSite.longitude])
     }
   }
+
+  const handleGetLocation = () => {
+    if (!('geolocation' in navigator)) return
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const lat = Number(position.coords.latitude.toFixed(6))
+        const lng = Number(position.coords.longitude.toFixed(6))
+        setLatitude(String(lat))
+        setLongitude(String(lng))
+        setMapFlyTarget([lat, lng])
+      },
+      () => {
+        setError('No se pudo obtener tu ubicación actual desde el navegador.')
+      },
+    )
+  }
+
+  const probeMutation = useMutation({
+    mutationFn: () =>
+      probeAccessPoint({
+        ip: ip.trim(),
+        snmp_community: snmpCommunity.trim() || null,
+        snmp_port: parseIntOrNull(snmpPort),
+        ap_id: !clearCommunity && ap?.id ? ap.id : null,
+      }),
+    onSuccess: (res) => {
+      if (res.web_https != null) {
+        setWebHttps(res.web_https)
+        if (!webPort.trim()) {
+          setWebPort('')
+        }
+      }
+      if (!res.reachable) {
+        setProbeFeedback({
+          type: res.status === 'degraded' ? 'warning' : 'error',
+          text: res.error || 'No se obtuvo respuesta SNMP desde esta IP.',
+        })
+        return
+      }
+      if (!name.trim() && res.sys_name) setName(res.sys_name)
+      if (res.vendor) setVendor(res.vendor)
+      if (res.model) setModel(res.model)
+      if (res.ssid) setSsid(res.ssid)
+      if (res.mac_address) setMacAddress(res.mac_address)
+      if (res.frequency_mhz != null) setFrequencyMhz(String(res.frequency_mhz))
+      if (
+        res.channel_width_mhz != null &&
+        (CHANNEL_WIDTH_OPTIONS as readonly number[]).includes(res.channel_width_mhz)
+      ) {
+        setChannelWidthMhz(String(res.channel_width_mhz))
+      }
+
+      const summary = [
+        res.model || res.vendor?.toUpperCase(),
+        res.ssid ? `SSID ${res.ssid}` : null,
+        res.frequency_mhz ? `${res.frequency_mhz} MHz` : null,
+        res.connected_stations != null ? `${res.connected_stations} est.` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+      setProbeFeedback({
+        type: 'success',
+        text: summary
+          ? `Equipo detectado (${summary}). Campos rellenados automáticamente.`
+          : 'Equipo respondió por SNMP. Campos disponibles rellenados.',
+      })
+    },
+    onError: (err: unknown) => {
+      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      setProbeFeedback({
+        type: 'error',
+        text: detail || 'No se pudo probar la conexión con el AP.',
+      })
+    },
+  })
 
   const mutation = useMutation({
     mutationFn: async () => {
@@ -166,7 +256,7 @@ function ApDeviceFormDialogContent({
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-      <div className="glass-card flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden border border-border/50 animate-fade-in">
+      <div className="glass-card flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden border border-border/50 animate-fade-in">
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-border p-5">
           <div className="flex items-center gap-2.5">
@@ -175,11 +265,8 @@ function ApDeviceFormDialogContent({
             </div>
             <div>
               <h2 className="text-lg font-semibold text-foreground">
-                {isEdit ? `Editar ${ap?.name}` : 'Agregar AP (PtMP)'}
+                {isEdit ? `Editar ${ap?.name}` : 'Agregar AP'}
               </h2>
-              <p className="text-xs text-muted-foreground">
-                Los equipos con coordenadas aparecen automáticamente en Mapas → Radio.
-              </p>
             </div>
           </div>
           <button type="button" onClick={onClose} className="text-muted-foreground hover:text-foreground">
@@ -202,9 +289,38 @@ function ApDeviceFormDialogContent({
               <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-400">Datos generales</h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
+                  <label className="block text-xs font-medium text-foreground mb-1">IP de gestión</label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      autoFocus={!isEdit}
+                      value={ip}
+                      onChange={(e) => {
+                        setIp(e.target.value)
+                        if (probeFeedback) setProbeFeedback(null)
+                      }}
+                      placeholder="10.20.0.10"
+                      className="input-field font-mono flex-1"
+                    />
+                    <button
+                      type="button"
+                      disabled={!ip.trim() || probeMutation.isPending}
+                      onClick={() => probeMutation.mutate()}
+                      title="Consultar el equipo por SNMP y rellenar automáticamente nombre, fabricante, modelo, SSID, MAC y radio"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-brand-500/40 bg-brand-500/15 px-3 py-2 text-xs font-semibold text-brand-300 hover:bg-brand-500/25 transition-colors disabled:opacity-50 shrink-0 cursor-pointer"
+                    >
+                      {probeMutation.isPending ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5" />
+                      )}
+                      {probeMutation.isPending ? 'Probando...' : 'Probar'}
+                    </button>
+                  </div>
+                </div>
+                <div>
                   <label className="block text-xs font-medium text-foreground mb-1">Nombre *</label>
                   <input
-                    autoFocus
+                    autoFocus={isEdit}
                     required
                     value={name}
                     onChange={(e) => setName(e.target.value)}
@@ -212,30 +328,42 @@ function ApDeviceFormDialogContent({
                     className="input-field"
                   />
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-foreground mb-1">IP de gestión</label>
-                  <input
-                    value={ip}
-                    onChange={(e) => setIp(e.target.value)}
-                    placeholder="10.20.0.10"
-                    className="input-field font-mono"
-                  />
-                </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-foreground mb-1">Tipo de enlace</label>
-                  <select
-                    value={linkMode}
-                    onChange={(e) => setLinkMode(e.target.value as LinkMode)}
-                    className="input-field cursor-pointer"
-                  >
-                    <option value="ptmp">PtMP (Sector / Multipunto)</option>
-                    <option value="ptp">PtP (Punto a Punto)</option>
-                  </select>
+              {probeFeedback && (
+                <div
+                  role={probeFeedback.type === 'error' ? 'alert' : 'status'}
+                  className={`rounded-lg border px-3 py-2 text-xs flex items-center gap-2 ${probeFeedback.type === 'success'
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                    : probeFeedback.type === 'warning'
+                      ? 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                      : 'border-destructive/30 bg-destructive/10 text-destructive'
+                    }`}
+                >
+                  {probeFeedback.type === 'success' ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>{probeFeedback.text}</span>
                 </div>
-                {linkMode === 'ptp' && (
+              )}
+
+              <div className={`grid grid-cols-1 ${isEdit ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3`}>
+                {isEdit && (
+                  <div>
+                    <label className="block text-xs font-medium text-foreground mb-1">Tipo de enlace</label>
+                    <select
+                      value={linkMode}
+                      onChange={(e) => setLinkMode(e.target.value as LinkMode)}
+                      className="input-field cursor-pointer"
+                    >
+                      <option value="ptmp">PtMP (Sector / Multipunto)</option>
+                      <option value="ptp">PtP (Punto a Punto)</option>
+                    </select>
+                  </div>
+                )}
+                {isEdit && linkMode === 'ptp' && (
                   <div>
                     <label className="block text-xs font-medium text-foreground mb-1">Rol PtP</label>
                     <select
@@ -261,7 +389,7 @@ function ApDeviceFormDialogContent({
                     ))}
                   </select>
                 </div>
-                <div className={linkMode === 'ptp' ? 'sm:col-span-3' : ''}>
+                <div className={isEdit && linkMode === 'ptp' ? 'sm:col-span-3' : ''}>
                   <label className="block text-xs font-medium text-foreground mb-1">Modelo de equipo</label>
                   <input
                     value={model}
@@ -277,11 +405,15 @@ function ApDeviceFormDialogContent({
                   <label className="block text-xs font-medium text-foreground mb-1">Sitio / Torre</label>
                   <select
                     value={siteId}
-                    onChange={(e) => setSiteId(e.target.value)}
+                    onChange={(e) => handleSiteChange(e.target.value)}
                     className="input-field cursor-pointer"
                   >
                     <option value="">Sin sitio</option>
-                    {sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                    {sites.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}{s.latitude != null && s.longitude != null ? ' 📍' : ''}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>
@@ -357,7 +489,7 @@ function ApDeviceFormDialogContent({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 items-end">
+              <div className="grid grid-cols-2 gap-3 items-end">
                 <div>
                   <label className="block text-xs font-medium text-foreground mb-1">Protocolo web</label>
                   <select
@@ -381,31 +513,13 @@ function ApDeviceFormDialogContent({
                     className="input-field font-mono"
                   />
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-foreground mb-1">Latitud</label>
-                  <input
-                    type="number"
-                    step="any"
-                    value={latitude}
-                    onChange={(e) => setLatitude(e.target.value)}
-                    placeholder="-0.18065"
-                    className="input-field font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-foreground mb-1">Longitud</label>
-                  <input
-                    type="number"
-                    step="any"
-                    value={longitude}
-                    onChange={(e) => setLongitude(e.target.value)}
-                    placeholder="-78.46783"
-                    className="input-field font-mono"
-                  />
-                </div>
               </div>
+            </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3">
+            {/* Sección 2.5: Ubicación geográfica con mapa interactivo */}
+            <div className="space-y-3 pt-3 border-t border-border/50">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-400">Ubicación geográfica</h3>
                 {selectedSite?.latitude != null && selectedSite?.longitude != null && (
                   <button
                     type="button"
@@ -416,16 +530,60 @@ function ApDeviceFormDialogContent({
                     Copiar coordenadas de "{selectedSite.name}"
                   </button>
                 )}
+              </div>
+
+              <SingleApLocationMap
+                lat={parseNum(latitude)}
+                lng={parseNum(longitude)}
+                role={linkMode === 'ptp' ? role : 'ap'}
+                rotationDeg={rotationDeg}
+                flyTarget={mapFlyTarget}
+                onSelect={(lat, lng) => {
+                  setLatitude(String(lat))
+                  setLongitude(String(lng))
+                }}
+                onUseCurrentLocation={handleGetLocation}
+                onClear={() => {
+                  setLatitude('')
+                  setLongitude('')
+                }}
+              />
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                <div>
+                  <label className="block text-xs font-medium text-foreground mb-1">Latitud</label>
+                  <input
+                    type="number"
+                    step="0.000001"
+                    value={latitude}
+                    onChange={(e) => setLatitude(e.target.value)}
+                    placeholder="-0.180653"
+                    className="input-field font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-foreground mb-1">Longitud</label>
+                  <input
+                    type="number"
+                    step="0.000001"
+                    value={longitude}
+                    onChange={(e) => setLongitude(e.target.value)}
+                    placeholder="-78.467834"
+                    className="input-field font-mono"
+                  />
+                </div>
                 {linkMode === 'ptmp' && (
-                  <div className="flex items-center gap-2 text-xs text-muted-foreground ml-auto">
-                    <span>Orientación sector: {rotationDeg}°</span>
+                  <div className="space-y-1">
+                    <label className="block text-xs font-medium text-foreground">
+                      Orientación sector: <span className="font-mono text-brand-400">{rotationDeg}°</span>
+                    </label>
                     <input
                       type="range"
                       min={0}
                       max={359}
                       value={rotationDeg}
                       onChange={(e) => setRotationDeg(parseInt(e.target.value, 10))}
-                      className="w-28 cursor-pointer"
+                      className="w-full cursor-pointer"
                     />
                   </div>
                 )}

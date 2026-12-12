@@ -55,6 +55,9 @@ UBNT_AP_COLUMNS: dict[str, str] = {
     "airmax_quality": f"{_UBNT_AIRMAX}.3",
     "airmax_capacity": f"{_UBNT_AIRMAX}.4",
     "frequency_mhz": f"{_UBNT_RADIO}.4",
+    # IEEE802dot11-MIB: nombre comercial del modelo (ej. "LiteAP AC", "Rocket M5") y firmware airOS.
+    "dot11_model": "1.2.840.10036.3.1.2.1.3",
+    "dot11_version": "1.2.840.10036.3.1.2.1.4",
 }
 
 UBNT_STA_COLUMNS: dict[str, str] = {
@@ -67,7 +70,10 @@ UBNT_STA_COLUMNS: dict[str, str] = {
     "ip": f"{_UBNT_STA}.10",
     "tx_rate": f"{_UBNT_STA}.11",
     "rx_rate": f"{_UBNT_STA}.12",
-    "uptime_seconds": f"{_UBNT_STA}.15",
+    "uptime_ticks": f"{_UBNT_STA}.15",
+    # airOS 8 (airMAX AC) expone capacidad TX/RX en kbps en lugar de CCQ por estación.
+    "tx_capacity": f"{_UBNT_STA}.17",
+    "rx_capacity": f"{_UBNT_STA}.18",
 }
 
 # ── OIDs MikroTik RouterOS ───────────────────────────────────────────────────
@@ -123,8 +129,11 @@ class ApStationReading:
     signal_dbm: float | None = None
     noise_dbm: float | None = None
     ccq: float | None = None
+    ccq_source: str | None = None
     tx_rate_mbps: float | None = None
     rx_rate_mbps: float | None = None
+    tx_capacity_mbps: float | None = None
+    rx_capacity_mbps: float | None = None
     distance_m: int | None = None
     uptime_seconds: int | None = None
 
@@ -138,6 +147,7 @@ class ApReading:
     status: str = "offline"  # "online" | "degraded" | "offline"
     error: str | None = None
     vendor_detected: str | None = None
+    model_detected: str | None = None
     sys_descr: str | None = None
     sys_name: str | None = None
     firmware: str | None = None
@@ -190,6 +200,13 @@ def _rate_mbps(value: Any) -> float | None:
     return round(rate / 1_000_000, 1)
 
 
+def _kbps_to_mbps(value: Any) -> float | None:
+    rate = _number(value)
+    if not rate or rate <= 0:
+        return None
+    return round(rate / 1_000, 1)
+
+
 def _valid_ccq(value: Any) -> float | None:
     ccq = _number(value)
     if ccq is None or ccq <= 0 or ccq > 100:
@@ -205,20 +222,25 @@ def _parse_ubnt_stations(columns_by_suffix: dict[str, dict[str, Any]]) -> list[d
         sig = _number(row.get("signal_dbm"))
         noise = _number(row.get("noise_dbm"))
         dist = _number(row.get("distance_m"))
-        up = _number(row.get("uptime_seconds"))
+        ticks = _number(row.get("uptime_ticks"))
         if not mac and not name and sig is None:
             continue
+        ccq_val = _valid_ccq(row.get("ccq"))
         stations.append(ApStationReading(
             mac=mac,
             name=name,
             ip=_ipv4(row.get("ip")),
             signal_dbm=sig if sig else None,
             noise_dbm=noise if noise else None,
-            ccq=_valid_ccq(row.get("ccq")),
+            ccq=ccq_val,
+            ccq_source="ap" if ccq_val is not None else None,
             tx_rate_mbps=_rate_mbps(row.get("tx_rate")),
             rx_rate_mbps=_rate_mbps(row.get("rx_rate")),
+            tx_capacity_mbps=_kbps_to_mbps(row.get("tx_capacity")),
+            rx_capacity_mbps=_kbps_to_mbps(row.get("rx_capacity")),
             distance_m=int(dist) if dist is not None and dist >= 0 else None,
-            uptime_seconds=int(up) if up is not None and up >= 0 else None,
+            # ubntStaConnTime se reporta en TimeTicks (1/100 s), igual que sysUpTime.
+            uptime_seconds=int(ticks // 100) if ticks is not None and ticks >= 0 else None,
         ).as_dict())
     return stations
 
@@ -231,10 +253,12 @@ def _parse_mtx_stations(columns_by_suffix: dict[str, dict[str, Any]]) -> list[di
         ticks = _number(row.get("uptime_ticks"))
         if not mac and sig is None:
             continue
+        ccq_val = _valid_ccq(row.get("ccq"))
         stations.append(ApStationReading(
             mac=mac,
             signal_dbm=sig if sig else None,
-            ccq=_valid_ccq(row.get("ccq")),
+            ccq=ccq_val,
+            ccq_source="ap" if ccq_val is not None else None,
             tx_rate_mbps=_rate_mbps(row.get("tx_rate")),
             rx_rate_mbps=_rate_mbps(row.get("rx_rate")),
             uptime_seconds=int(ticks // 100) if ticks is not None and ticks >= 0 else None,
@@ -281,13 +305,20 @@ def parse_ap_reading(
     uptime = _number(system.get(SYS_UPTIME))
     stations = stations or []
 
+    dot11_model = _text(metrics.get("dot11_model"), 120)
+    dot11_version = _text(metrics.get("dot11_version"), 120)
+    model_detected = dot11_model
+    if not model_detected and vendor == "mikrotik" and sys_descr and sys_descr.lower().startswith("routeros "):
+        model_detected = sys_descr[len("routeros "):].strip()[:120] or None
+
     reading = ApReading(
         reachable=True,
         status="online",
         vendor_detected=vendor,
+        model_detected=model_detected,
         sys_descr=sys_descr,
         sys_name=_text(system.get(SYS_NAME), 120),
-        firmware=_extract_firmware(sys_descr),
+        firmware=dot11_version or _extract_firmware(sys_descr),
         uptime_seconds=int(uptime // 100) if uptime is not None else None,
         stations=stations,
         if_in_octets=if_octets[0],
@@ -384,7 +415,51 @@ class ApSnmpClient(SnmpClient):
                 rows.setdefault(suffix, {})[col_name] = val
         return rows
 
-    async def read_ap(self, ip: str, probe_port: int | None = None) -> ApReading:
+    async def _enrich_stations_ccq_from_cpe(
+        self, stations: list[dict[str, Any]], vendor: str, preferred_version: str
+    ) -> None:
+        """
+        Cuando el AP (p. ej. Ubiquiti airOS 8 / airMAX AC) no reporta un CCQ válido por estación,
+        consulta directamente por SNMP la columna de CCQ de cada estación que tenga IP válida.
+        Si la estación no responde o no tiene SNMP habilitado, deja `ccq = None`.
+        """
+        oid = f"{_UBNT_WL}.7" if vendor == "ubiquiti" else (f"{_MTX_WL_STAT}.9" if vendor == "mikrotik" else None)
+        if not oid:
+            return
+        pending = [
+            st for st in stations
+            if st.get("ccq") is None and st.get("ip") and st.get("ip") != "0.0.0.0"
+        ]
+        if not pending:
+            return
+
+        versions = (preferred_version, "v1" if preferred_version == "v2c" else "v2c")
+        sem = asyncio.Semaphore(12)
+
+        async def _probe_one(st: dict[str, Any]) -> None:
+            sta_ip = st["ip"]
+            async with sem:
+                for ver in versions:
+                    try:
+                        vals = await asyncio.wait_for(
+                            self.first_rows(sta_ip, {"ccq": oid}, ver),
+                            timeout=2.0,
+                        )
+                        ccq_val = _valid_ccq(vals.get("ccq"))
+                        if ccq_val is not None:
+                            st["ccq"] = ccq_val
+                            st["ccq_source"] = "cpe"
+                        return
+                    except (SnmpError, TimeoutError):
+                        continue
+                    except Exception:  # noqa: BLE001
+                        return
+
+        await asyncio.gather(*(_probe_one(st) for st in pending))
+
+    async def read_ap(
+        self, ip: str, probe_port: int | None = None, *, include_stations: bool = True
+    ) -> ApReading:
         system, version, error = None, None, None
         for version in ("v2c", "v1"):
             try:
@@ -414,39 +489,49 @@ class ApSnmpClient(SnmpClient):
         try:
             if vendor == "ubiquiti":
                 metrics = await self.first_rows(ip, UBNT_AP_COLUMNS, version)
-                sta_rows = await self.walk_table(ip, UBNT_STA_COLUMNS, version=version, max_rows=128)
-                stations = _parse_ubnt_stations(sta_rows)
+                if include_stations:
+                    sta_rows = await self.walk_table(ip, UBNT_STA_COLUMNS, version=version, max_rows=128)
+                    stations = _parse_ubnt_stations(sta_rows)
             elif vendor == "mikrotik":
                 ap_metrics = await self.first_rows(ip, MTX_AP_COLUMNS, version)
                 stat_metrics = await self.first_rows(ip, MTX_STAT_COLUMNS, version)
                 # Priorizamos tabla AP si existe, completando con tabla Estación (PtP station)
                 metrics = {**stat_metrics, **ap_metrics}
-                rtab_rows = await self.walk_table(ip, MTX_RTAB_COLUMNS, version=version, max_rows=128)
-                stations = _parse_mtx_stations(rtab_rows)
+                if include_stations:
+                    rtab_rows = await self.walk_table(ip, MTX_RTAB_COLUMNS, version=version, max_rows=128)
+                    stations = _parse_mtx_stations(rtab_rows)
         except Exception as exc:  # noqa: BLE001
             logger.debug("SNMP AP: sin métricas inalámbricas de %s: %s", ip, exc)
 
+        if include_stations and stations:
+            try:
+                await self._enrich_stations_ccq_from_cpe(stations, vendor, version)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("SNMP AP: respaldo de CCQ desde estaciones en %s falló: %s", ip, exc)
+
         cpu_loads: list[float] = []
-        try:
-            cpu_map = await self.walk_column(ip, HR_PROCESSOR_LOAD, version=version, max_rows=16)
-            cpu_loads = [v for v in (_number(x) for x in cpu_map.values()) if v is not None]
-        except Exception:  # noqa: BLE001
-            pass
+        if include_stations:
+            try:
+                cpu_map = await self.walk_column(ip, HR_PROCESSOR_LOAD, version=version, max_rows=16)
+                cpu_loads = [v for v in (_number(x) for x in cpu_map.values()) if v is not None]
+            except Exception:  # noqa: BLE001
+                pass
 
         if_octets: tuple[int | None, int | None] = (None, None)
-        try:
-            descrs = await self.walk_column(ip, IF_DESCR, version=version, max_rows=32)
-            if descrs:
-                in_oid = IF_HC_IN_OCTETS if version == "v2c" else IF_IN_OCTETS
-                out_oid = IF_HC_OUT_OCTETS if version == "v2c" else IF_OUT_OCTETS
-                in_map = await self.walk_column(ip, in_oid, version=version, max_rows=32)
-                out_map = await self.walk_column(ip, out_oid, version=version, max_rows=32)
-                if not in_map and version == "v2c":
-                    in_map = await self.walk_column(ip, IF_IN_OCTETS, version=version, max_rows=32)
-                    out_map = await self.walk_column(ip, IF_OUT_OCTETS, version=version, max_rows=32)
-                if_octets = pick_primary_interface(descrs, in_map, out_map)
-        except Exception:  # noqa: BLE001
-            pass
+        if include_stations:
+            try:
+                descrs = await self.walk_column(ip, IF_DESCR, version=version, max_rows=32)
+                if descrs:
+                    in_oid = IF_HC_IN_OCTETS if version == "v2c" else IF_IN_OCTETS
+                    out_oid = IF_HC_OUT_OCTETS if version == "v2c" else IF_OUT_OCTETS
+                    in_map = await self.walk_column(ip, in_oid, version=version, max_rows=32)
+                    out_map = await self.walk_column(ip, out_oid, version=version, max_rows=32)
+                    if not in_map and version == "v2c":
+                        in_map = await self.walk_column(ip, IF_IN_OCTETS, version=version, max_rows=32)
+                        out_map = await self.walk_column(ip, IF_OUT_OCTETS, version=version, max_rows=32)
+                    if_octets = pick_primary_interface(descrs, in_map, out_map)
+            except Exception:  # noqa: BLE001
+                pass
 
         reading = parse_ap_reading(system, metrics, stations=stations, cpu_loads=cpu_loads, if_octets=if_octets)
         reading.snmp_version = version

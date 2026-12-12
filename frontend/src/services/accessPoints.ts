@@ -8,6 +8,24 @@ export type LinkMode = 'ptmp' | 'ptp'
 export type ApRole = 'ap' | 'station'
 export type ApStatusType = 'online' | 'offline' | 'degraded' | 'unknown'
 export type ApStatsRange = '24h' | '7d' | '30d'
+export type StationLinkStatus =
+  | 'linked_here'
+  | 'linked_other'
+  | 'linkable'
+  | 'no_match'
+  | 'no_ip'
+  | 'ambiguous'
+export type StationIpSource = 'static_ip' | 'equipment' | 'detected'
+
+export interface ApStationClientMatch {
+  client_id: string
+  full_name: string
+  cedula: string
+  active: boolean
+  ip_source: StationIpSource
+  current_ap_id: string | null
+  current_ap_name: string | null
+}
 
 export interface ApStation {
   mac: string | null
@@ -16,10 +34,49 @@ export interface ApStation {
   signal_dbm: number | null
   noise_dbm: number | null
   ccq: number | null
+  ccq_source: 'ap' | 'cpe' | null
   tx_rate_mbps: number | null
   rx_rate_mbps: number | null
+  tx_capacity_mbps: number | null
+  rx_capacity_mbps: number | null
   distance_m: number | null
   uptime_seconds: number | null
+  link_status: StationLinkStatus
+  matched_client: ApStationClientMatch | null
+}
+
+export interface ApStationBulkLinkResult {
+  linked_count: number
+  linked_client_ids: string[]
+  skipped_count: number
+  detail: AccessPointDeviceDetail
+}
+
+export interface ApProbePayload {
+  ip: string
+  snmp_community?: string | null
+  snmp_port?: number | null
+  ap_id?: string | null
+}
+
+export interface ApProbeResponse {
+  reachable: boolean
+  status: ApStatusType
+  error: string | null
+  snmp_version: string | null
+  vendor: string | null
+  model: string | null
+  sys_name: string | null
+  sys_descr: string | null
+  firmware: string | null
+  ssid: string | null
+  mac_address: string | null
+  frequency_mhz: number | null
+  channel_width_mhz: number | null
+  connected_stations: number | null
+  signal_dbm: number | null
+  web_https: boolean | null
+  web_port: number | null
 }
 
 export interface ApMonitoringSummary {
@@ -265,6 +322,24 @@ export async function updateAccessPoint(id: string, payload: AccessPointUpdatePa
 
 export async function pollAccessPoint(id: string): Promise<AccessPointDeviceDetail> {
   const { data } = await api.post(`/access-points/${id}/poll`)
+  return data
+}
+
+export async function probeAccessPoint(payload: ApProbePayload): Promise<ApProbeResponse> {
+  const { data } = await api.post('/access-points/probe', payload)
+  return data
+}
+
+export async function linkStationClient(
+  apId: string,
+  payload: { client_id: string; station_ip: string },
+): Promise<AccessPointDeviceDetail> {
+  const { data } = await api.post(`/access-points/${apId}/stations/link`, payload)
+  return data
+}
+
+export async function linkAllMatchingStations(apId: string): Promise<ApStationBulkLinkResult> {
+  const { data } = await api.post(`/access-points/${apId}/stations/link-all`)
   return data
 }
 

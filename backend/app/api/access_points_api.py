@@ -2,6 +2,7 @@
 Endpoints para Dispositivos → APs (PtP y PtMP): gestión, monitoreo SNMP bajo demanda,
 estadísticas históricas, caídas, reactivación y eliminación (unificados con Mapas → Radio).
 """
+import asyncio
 import ipaddress
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -12,13 +13,17 @@ from sqlalchemy import desc
 from sqlalchemy.orm import selectinload
 
 from app.core.deps import AdminOnly, AdminOrTechnician, DBSession
-from app.core.security import encrypt_secret
+from app.core.security import decrypt_secret, encrypt_secret
 from app.models.ap_monitoring import AccessPointOutage, AccessPointSnmpSample, AccessPointSnmpStatus
 from app.models.audit_log import AuditLog
 from app.models.client import Client
+from app.models.client_inventory import ClientInventoryItem
+from app.models.client_status import ClientStatus
+from app.models.equipment_snmp import EquipmentSnmpStatus
 from app.models.map_topology import MapAccessPoint, MapLink
 from app.models.router import Router
 from app.models.site import Site
+from app.models.static_ip import StaticIP
 from app.models.system_settings import SystemSettings
 from app.schemas.access_point import (
     AccessPointDeviceCreate,
@@ -29,19 +34,27 @@ from app.schemas.access_point import (
     ApMonitoringSummary,
     ApOutageRead,
     ApPeerSummary,
+    ApProbeRequest,
+    ApProbeResponse,
     ApSnmpSampleRead,
+    ApStationBulkLinkResult,
+    ApStationClientMatch,
+    ApStationLinkRequest,
     ApStationRead,
     ApStatsResponse,
     ApStatsSummary,
     LinkMode,
     PtpDeviceCreate,
     PtpDeviceRead,
+    StationIpSource,
+    StationLinkStatus,
     StatsRange,
 )
 from app.schemas.audit_log import AuditLogRead
 from app.schemas.map_topology import NodeRef
 from app.services.audit_service import AuditAction, audit_detail, changed_fields, log_event
 from app.services.snmp import ap_store
+from app.services.snmp.ap import ApSnmpClient, tcp_probe
 
 router = APIRouter(prefix="/access-points", tags=["access-points"])
 
@@ -248,6 +261,274 @@ def _apply_connect_link(db, ap_id: uuid.UUID, desired: NodeRef | None) -> None:
         ))
 
 
+_IP_SOURCE_PRIORITY: dict[StationIpSource, int] = {
+    "static_ip": 0,
+    "equipment": 1,
+    "detected": 2,
+}
+
+
+def _normalize_station_ip(raw: str | None) -> str | None:
+    val = (raw or "").strip()
+    if not val:
+        return None
+    try:
+        addr = ipaddress.ip_address(val)
+    except ValueError:
+        return None
+    if addr.is_unspecified or addr.is_loopback:
+        return None
+    return str(addr)
+
+
+def _sync_client_ap_link(db, client_id: uuid.UUID, ap_id: uuid.UUID | None) -> None:
+    """Mantiene sincronizado el enlace en MapLink (ap -> client) con `Client.access_point_id`."""
+    existing_links = (
+        db.query(MapLink)
+        .filter(
+            ((MapLink.source_type == "ap") & (MapLink.target_type == "client") & (MapLink.target_id == client_id))
+            | ((MapLink.target_type == "ap") & (MapLink.source_type == "client") & (MapLink.source_id == client_id))
+        )
+        .all()
+    )
+    already_linked = False
+    for link in existing_links:
+        link_ap_id = link.source_id if link.source_type == "ap" else link.target_id
+        if ap_id is not None and link_ap_id == ap_id and not already_linked:
+            already_linked = True
+        else:
+            db.delete(link)
+    if ap_id is not None and not already_linked:
+        db.add(MapLink(
+            kind="ap",
+            source_type="ap",
+            source_id=ap_id,
+            target_type="client",
+            target_id=client_id,
+        ))
+
+
+def _client_associated_aps(
+    db, clients: list[Client]
+) -> tuple[dict[uuid.UUID, uuid.UUID], dict[uuid.UUID, str]]:
+    """Devuelve `(ap_id_por_cliente, nombre_ap_por_id)` considerando `Client.access_point_id` y `MapLink`."""
+    if not clients:
+        return {}, {}
+    client_ids = {c.id for c in clients}
+    ap_by_client: dict[uuid.UUID, uuid.UUID] = {}
+    ap_names: dict[uuid.UUID, str] = {}
+
+    for c in clients:
+        if c.access_point_id is not None:
+            ap_by_client[c.id] = c.access_point_id
+            if c.access_point is not None:
+                ap_names[c.access_point_id] = c.access_point.name
+
+    links = (
+        db.query(MapLink)
+        .filter(
+            ((MapLink.source_type == "ap") & (MapLink.target_type == "client") & (MapLink.target_id.in_(client_ids)))
+            | ((MapLink.target_type == "ap") & (MapLink.source_type == "client") & (MapLink.source_id.in_(client_ids)))
+        )
+        .all()
+    )
+    for link in links:
+        cid, aid = (link.target_id, link.source_id) if link.source_type == "ap" else (link.source_id, link.target_id)
+        ap_by_client.setdefault(cid, aid)
+
+    missing_ap_ids = {aid for aid in ap_by_client.values() if aid not in ap_names}
+    if missing_ap_ids:
+        for aid, name in (
+            db.query(MapAccessPoint.id, MapAccessPoint.name)
+            .filter(MapAccessPoint.id.in_(missing_ap_ids))
+            .all()
+        ):
+            ap_names[aid] = name
+
+    return ap_by_client, ap_names
+
+
+def _client_ips_set(client: Client) -> set[str]:
+    """Recopila todas las IPs válidas asociadas a un cliente (IP estática, equipos y IP detectada)."""
+    ips: set[str] = set()
+    if client.static_ip and client.static_ip.ip:
+        norm = _normalize_station_ip(client.static_ip.ip)
+        if norm:
+            ips.add(norm)
+    for assignment in client.inventory_items or []:
+        if not assignment.uses_client_ip and assignment.ip_address:
+            norm = _normalize_station_ip(assignment.ip_address)
+            if norm:
+                ips.add(norm)
+    if client.connection_status and client.connection_status.ip_detected:
+        norm = _normalize_station_ip(client.connection_status.ip_detected)
+        if norm:
+            ips.add(norm)
+    return ips
+
+
+def _build_stations_with_matches(db, ap: MapAccessPoint, stations_raw: list) -> list[ApStationRead]:
+    """Enriquece cada estación SNMP con coincidencia de cliente por IP y estado de asociación."""
+    dict_rows = [s for s in stations_raw if isinstance(s, dict)]
+    if not dict_rows:
+        return []
+
+    station_ips: set[str] = set()
+    for s in dict_rows:
+        norm = _normalize_station_ip(s.get("ip"))
+        if norm:
+            station_ips.add(norm)
+
+    candidates_by_ip: dict[str, list[tuple[uuid.UUID, StationIpSource]]] = {}
+    seen_pairs: set[tuple[str, uuid.UUID]] = set()
+
+    def _add_candidate(raw_ip: str | None, client_id: uuid.UUID, source: StationIpSource) -> None:
+        norm = _normalize_station_ip(raw_ip)
+        if not norm or norm not in station_ips:
+            return
+        key = (norm, client_id)
+        if key in seen_pairs:
+            return
+        seen_pairs.add(key)
+        candidates_by_ip.setdefault(norm, []).append((client_id, source))
+
+    if station_ips:
+        for ip_val, cid in db.query(StaticIP.ip, StaticIP.client_id).filter(StaticIP.ip.in_(station_ips)).all():
+            _add_candidate(ip_val, cid, "static_ip")
+        for ip_val, cid in (
+            db.query(ClientInventoryItem.ip_address, ClientInventoryItem.client_id)
+            .filter(
+                ClientInventoryItem.ip_address.in_(station_ips),
+                ClientInventoryItem.uses_client_ip.is_(False),
+            )
+            .all()
+        ):
+            _add_candidate(ip_val, cid, "equipment")
+        for ip_val, cid in (
+            db.query(ClientStatus.ip_detected, ClientStatus.client_id)
+            .filter(ClientStatus.ip_detected.in_(station_ips))
+            .all()
+        ):
+            _add_candidate(ip_val, cid, "detected")
+
+    candidate_client_ids = {cid for pairs in candidates_by_ip.values() for cid, _ in pairs}
+    clients_by_id: dict[uuid.UUID, Client] = {}
+    ap_by_client: dict[uuid.UUID, uuid.UUID] = {}
+    ap_names: dict[uuid.UUID, str] = {}
+    if candidate_client_ids:
+        loaded_clients = (
+            db.query(Client)
+            .options(selectinload(Client.access_point))
+            .filter(Client.id.in_(candidate_client_ids))
+            .all()
+        )
+        clients_by_id = {c.id: c for c in loaded_clients}
+        ap_by_client, ap_names = _client_associated_aps(db, loaded_clients)
+
+    # Lecturas SNMP de los CPE (antenas de cliente): respaldo de CCQ cuando el AP (p. ej. airMAX AC)
+    # no reporta CCQ por estación en su tabla SNMP.
+    cpe_ccq_by_client: dict[uuid.UUID, float] = {}
+    cpe_ccq_by_ip: dict[str, float] = {}
+    if candidate_client_ids or station_ips:
+        cpe_filters = []
+        if candidate_client_ids:
+            cpe_filters.append(EquipmentSnmpStatus.client_id.in_(candidate_client_ids))
+        if station_ips:
+            cpe_filters.append(EquipmentSnmpStatus.ip.in_(station_ips))
+        cond = cpe_filters[0] if len(cpe_filters) == 1 else (cpe_filters[0] | cpe_filters[1])
+        for cpe_st in db.query(EquipmentSnmpStatus).filter(cond).all():
+            if cpe_st.ccq is not None and 0 < cpe_st.ccq <= 100:
+                cpe_ccq_by_client[cpe_st.client_id] = round(float(cpe_st.ccq), 1)
+                norm_cpe_ip = _normalize_station_ip(cpe_st.ip)
+                if norm_cpe_ip:
+                    cpe_ccq_by_ip[norm_cpe_ip] = round(float(cpe_st.ccq), 1)
+
+    result: list[ApStationRead] = []
+    for raw in dict_rows:
+        base_fields = {k: v for k, v in raw.items() if k not in ("link_status", "matched_client", "ccq_source")}
+        norm_ip = _normalize_station_ip(raw.get("ip"))
+
+        link_status: StationLinkStatus = "no_ip"
+        matched: ApStationClientMatch | None = None
+
+        if norm_ip:
+            cands = [(cid, src) for cid, src in candidates_by_ip.get(norm_ip, []) if cid in clients_by_id]
+            if not cands:
+                link_status = "no_match"
+            else:
+                chosen: tuple[uuid.UUID, StationIpSource] | None = None
+                # 1. Si alguno ya está vinculado a ESTE AP, priorizamos ese.
+                linked_here = [pair for pair in cands if ap_by_client.get(pair[0]) == ap.id]
+                if len(linked_here) == 1:
+                    chosen = linked_here[0]
+                elif len(cands) == 1:
+                    chosen = cands[0]
+                else:
+                    # 2. Si el AP tiene router asociado, desambiguar por router del cliente.
+                    narrowed = cands
+                    if ap.router_id is not None:
+                        same_router = [pair for pair in narrowed if clients_by_id[pair[0]].router_id == ap.router_id]
+                        if same_router:
+                            narrowed = same_router
+                    if len(narrowed) == 1:
+                        chosen = narrowed[0]
+                    else:
+                        # 3. Desambiguar por prioridad de fuente de IP (IP estática > equipo > detectada).
+                        best_prio = min(_IP_SOURCE_PRIORITY[src] for _, src in narrowed)
+                        by_prio = [pair for pair in narrowed if _IP_SOURCE_PRIORITY[pair[1]] == best_prio]
+                        if len(by_prio) == 1:
+                            chosen = by_prio[0]
+
+                if chosen is None:
+                    link_status = "ambiguous"
+                else:
+                    cid, src = chosen
+                    client = clients_by_id[cid]
+                    current_ap_id = ap_by_client.get(cid)
+                    if current_ap_id == ap.id:
+                        link_status = "linked_here"
+                    elif current_ap_id is not None:
+                        link_status = "linked_other"
+                    else:
+                        link_status = "linkable"
+                    matched = ApStationClientMatch(
+                        client_id=client.id,
+                        full_name=client.full_name,
+                        cedula=client.cedula,
+                        active=bool(client.active),
+                        ip_source=src,
+                        current_ap_id=current_ap_id,
+                        current_ap_name=ap_names.get(current_ap_id) if current_ap_id else None,
+                    )
+
+        ccq_source: str | None = None
+        if base_fields.get("ccq") is not None:
+            raw_source = raw.get("ccq_source")
+            ccq_source = raw_source if raw_source in ("ap", "cpe") else "ap"
+        else:
+            fallback_ccq = (
+                cpe_ccq_by_client.get(matched.client_id)
+                if matched is not None
+                else None
+            )
+            if fallback_ccq is None and norm_ip:
+                fallback_ccq = cpe_ccq_by_ip.get(norm_ip)
+            if fallback_ccq is not None:
+                base_fields["ccq"] = fallback_ccq
+                ccq_source = "cpe"
+
+        result.append(
+            ApStationRead(
+                **base_fields,
+                ccq_source=ccq_source,
+                link_status=link_status,
+                matched_client=matched,
+            )
+        )
+
+    return result
+
+
 @router.get("", response_model=list[AccessPointDeviceRead])
 def list_access_points(
     db: DBSession,
@@ -284,6 +565,86 @@ def list_access_points(
     return [_to_read(ap, peer_map, connect_map, client_ids_map) for ap in aps]
 
 
+@router.post("/probe", response_model=ApProbeResponse)
+async def probe_access_point(
+    payload: ApProbeRequest, db: DBSession, _: AdminOrTechnician
+) -> ApProbeResponse:
+    """
+    Prueba conectividad SNMP contra una IP antes de crear o editar un AP y devuelve los datos
+    detectados (hostname, fabricante, modelo, SSID, MAC, frecuencia, ancho de canal y puerto web)
+    para autocompletar el formulario.
+    """
+    ip = _clean_ip(payload.ip)
+    assert ip is not None
+
+    cfg = db.query(SystemSettings).first()
+    existing_ap = db.get(MapAccessPoint, payload.ap_id) if payload.ap_id else None
+
+    community = _clean_str(payload.snmp_community)
+    if not community and existing_ap and existing_ap.snmp_community_encrypted:
+        try:
+            community = decrypt_secret(existing_ap.snmp_community_encrypted)
+        except Exception:  # noqa: BLE001
+            community = None
+    if not community and cfg and cfg.snmp_community_encrypted:
+        try:
+            community = decrypt_secret(cfg.snmp_community_encrypted)
+        except Exception:  # noqa: BLE001
+            community = None
+
+    if not community:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No hay community SNMP configurada. Configúrala en Ajustes → Integraciones o escribe una community personalizada.",
+        )
+
+    port = (
+        payload.snmp_port
+        or (existing_ap.snmp_port if existing_ap else None)
+        or (cfg.snmp_port if cfg else None)
+        or 161
+    )
+
+    client_snmp = ApSnmpClient(community=community, port=port, timeout=2, retries=0)
+    reading, https_open, http_open = await asyncio.gather(
+        client_snmp.read_ap(ip, probe_port=443, include_stations=False),
+        tcp_probe(ip, 443, timeout=1.0),
+        tcp_probe(ip, 80, timeout=1.0),
+    )
+
+    web_https: bool | None = None
+    web_port: int | None = None
+    if https_open:
+        web_https = True
+        web_port = 443
+    elif http_open:
+        web_https = False
+        web_port = 80
+
+    status_val = reading.status if reading.status in ("online", "offline", "degraded", "unknown") else "offline"
+    vendor_val = reading.vendor_detected if reading.vendor_detected in ("ubiquiti", "mikrotik") else None
+
+    return ApProbeResponse(
+        reachable=bool(reading.reachable),
+        status=status_val,
+        error=reading.error,
+        snmp_version=reading.snmp_version,
+        vendor=vendor_val,
+        model=reading.model_detected,
+        sys_name=reading.sys_name,
+        sys_descr=reading.sys_descr,
+        firmware=reading.firmware,
+        ssid=reading.ssid_detected,
+        mac_address=reading.mac_detected,
+        frequency_mhz=reading.frequency_mhz,
+        channel_width_mhz=reading.channel_width_mhz,
+        connected_stations=reading.connected_stations,
+        signal_dbm=reading.signal_dbm,
+        web_https=web_https,
+        web_port=web_port,
+    )
+
+
 @router.get("/{ap_id}", response_model=AccessPointDeviceDetail)
 def get_access_point(ap_id: uuid.UUID, db: DBSession, _: AdminOrTechnician) -> AccessPointDeviceDetail:
     ap = (
@@ -303,7 +664,7 @@ def get_access_point(ap_id: uuid.UUID, db: DBSession, _: AdminOrTechnician) -> A
     base = _to_read(ap, peer_map, connect_map, client_ids_map)
 
     stations_raw = (ap.snmp_status.stations_json if ap.snmp_status and ap.snmp_status.stations_json else []) or []
-    stations = [ApStationRead(**s) for s in stations_raw if isinstance(s, dict)]
+    stations = _build_stations_with_matches(db, ap, stations_raw)
 
     linked_clients: list[ApLinkedClientRead] = []
     cids = client_ids_map.get(ap.id, set())
@@ -634,6 +995,179 @@ async def poll_access_point_now(
     ap_store.log_ap_transitions(db, transitions)
 
     return get_access_point(ap_id, db, _)
+
+
+@router.post("/{ap_id}/stations/link", response_model=AccessPointDeviceDetail)
+def link_station_client(
+    ap_id: uuid.UUID,
+    payload: ApStationLinkRequest,
+    db: DBSession,
+    current_user: AdminOrTechnician,
+) -> AccessPointDeviceDetail:
+    """
+    Vincula un cliente a este AP desde el listado de estaciones SNMP.
+    Condiciones obligatorias:
+    1. La IP corresponde a una estación actualmente conectada en este AP.
+    2. Esa IP coincide con la IP del cliente (IP estática, equipo asignado o IP detectada).
+    3. El cliente no se encuentra asociado a ningún AP (ni por `access_point_id` ni por `MapLink`).
+    """
+    ap = (
+        db.query(MapAccessPoint)
+        .options(selectinload(MapAccessPoint.snmp_status))
+        .filter(MapAccessPoint.id == ap_id)
+        .first()
+    )
+    if not ap or not ap.active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="AP no encontrado o inactivo")
+
+    station_ip = _normalize_station_ip(payload.station_ip)
+    if not station_ip:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="La IP de la estación no es válida")
+
+    stations_raw = (ap.snmp_status.stations_json if ap.snmp_status and ap.snmp_status.stations_json else []) or []
+    reported_ips = {
+        norm
+        for s in stations_raw
+        if isinstance(s, dict) and (norm := _normalize_station_ip(s.get("ip"))) is not None
+    }
+    if station_ip not in reported_ips:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="La IP indicada no corresponde a ninguna estación conectada en este AP",
+        )
+
+    client = (
+        db.query(Client)
+        .options(
+            selectinload(Client.static_ip),
+            selectinload(Client.connection_status),
+            selectinload(Client.inventory_items),
+            selectinload(Client.access_point),
+        )
+        .filter(Client.id == payload.client_id)
+        .first()
+    )
+    if not client:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cliente no encontrado")
+
+    ap_by_client, ap_names = _client_associated_aps(db, [client])
+    current_ap_id = ap_by_client.get(client.id)
+    if current_ap_id == ap.id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Este cliente ya se encuentra asociado a este AP",
+        )
+    if current_ap_id is not None:
+        other_name = ap_names.get(current_ap_id) or "otro AP"
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Este cliente ya se encuentra asociado al AP «{other_name}»",
+        )
+
+    if station_ip not in _client_ips_set(client):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="La IP del cliente no coincide con la IP de la estación",
+        )
+
+    client.access_point_id = ap.id
+    if client.medium != "radio":
+        client.medium = "radio"
+    _sync_client_ap_link(db, client.id, ap.id)
+    db.commit()
+
+    log_event(
+        db,
+        AuditAction.UPDATE_ACCESS_POINT,
+        entity_type="AccessPoint",
+        entity_id=ap.id,
+        entity_name=ap.name,
+        user_id=current_user.id,
+        user_name=current_user.name,
+        detail=audit_detail(
+            f"Cliente «{client.full_name}» vinculado desde estación ({station_ip})",
+            client_id=str(client.id),
+            client_name=client.full_name,
+            station_ip=station_ip,
+        ),
+    )
+
+    return get_access_point(ap_id, db, current_user)
+
+
+@router.post("/{ap_id}/stations/link-all", response_model=ApStationBulkLinkResult)
+def link_all_matching_stations(
+    ap_id: uuid.UUID,
+    db: DBSession,
+    current_user: AdminOrTechnician,
+) -> ApStationBulkLinkResult:
+    """Vincula en lote todas las estaciones con coincidencia inequívoca por IP cuyo cliente aún no tiene AP."""
+    ap = (
+        db.query(MapAccessPoint)
+        .options(selectinload(MapAccessPoint.snmp_status))
+        .filter(MapAccessPoint.id == ap_id)
+        .first()
+    )
+    if not ap or not ap.active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="AP no encontrado o inactivo")
+
+    stations_raw = (ap.snmp_status.stations_json if ap.snmp_status and ap.snmp_status.stations_json else []) or []
+    stations = _build_stations_with_matches(db, ap, stations_raw)
+
+    to_link: list[tuple[uuid.UUID, str]] = []
+    seen_clients: set[uuid.UUID] = set()
+    skipped = 0
+    for st in stations:
+        if st.link_status == "linkable" and st.matched_client is not None:
+            cid = st.matched_client.client_id
+            if cid not in seen_clients:
+                seen_clients.add(cid)
+                to_link.append((cid, st.ip or ""))
+            else:
+                skipped += 1
+        else:
+            skipped += 1
+
+    linked_ids: list[uuid.UUID] = []
+    linked_names: list[str] = []
+    if to_link:
+        clients = db.query(Client).filter(Client.id.in_([cid for cid, _ in to_link])).all()
+        by_id = {c.id: c for c in clients}
+        for cid, _ip in to_link:
+            client = by_id.get(cid)
+            if not client:
+                continue
+            client.access_point_id = ap.id
+            if client.medium != "radio":
+                client.medium = "radio"
+            _sync_client_ap_link(db, client.id, ap.id)
+            linked_ids.append(client.id)
+            linked_names.append(client.full_name)
+        db.commit()
+
+        if linked_ids:
+            log_event(
+                db,
+                AuditAction.UPDATE_ACCESS_POINT,
+                entity_type="AccessPoint",
+                entity_id=ap.id,
+                entity_name=ap.name,
+                user_id=current_user.id,
+                user_name=current_user.name,
+                detail=audit_detail(
+                    f"{len(linked_ids)} cliente(s) vinculados desde estaciones SNMP",
+                    linked_count=len(linked_ids),
+                    clients=linked_names[:20],
+                ),
+            )
+
+    detail = get_access_point(ap_id, db, current_user)
+    return ApStationBulkLinkResult(
+        linked_count=len(linked_ids),
+        linked_client_ids=linked_ids,
+        skipped_count=skipped,
+        detail=detail,
+    )
 
 
 @router.get("/{ap_id}/stats", response_model=ApStatsResponse)

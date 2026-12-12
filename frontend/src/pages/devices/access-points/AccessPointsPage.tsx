@@ -157,7 +157,7 @@ export function AccessPointsPage() {
         <div>
           <h1 className="sm:text-2xl font-bold text-foreground flex items-center gap-2">
             <Radio className="w-6 h-6 text-orange-400" />
-            Puntos de Acceso (APs)
+            Puntos de Acceso
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
@@ -167,7 +167,7 @@ export function AccessPointsPage() {
             className="btn-secondary cursor-pointer"
           >
             <ArrowLeftRight className="w-4 h-4 text-amber-400" />
-            Agregar enlace PtP
+            Agregar PtP
           </button>
           <button
             type="button"
@@ -176,7 +176,7 @@ export function AccessPointsPage() {
             className="bg-primary hover:bg-primary-hover text-primary-foreground font-semibold px-4 py-2.5 rounded-lg flex items-center justify-center gap-2 transition-all shadow-lg shadow-primary/20 cursor-pointer text-sm"
           >
             <PlusCircle className="w-4 h-4" />
-            Agregar AP PtMP
+            Agregar AP
           </button>
         </div>
       </div>
@@ -233,8 +233,8 @@ export function AccessPointsPage() {
                 type="button"
                 onClick={() => setModeFilter(val)}
                 className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${modeFilter === val
-                    ? 'bg-primary text-primary-foreground'
-                    : 'text-muted-foreground hover:text-foreground'
+                  ? 'bg-primary text-primary-foreground'
+                  : 'text-muted-foreground hover:text-foreground'
                   }`}
               >
                 {label}
@@ -333,10 +333,10 @@ export function AccessPointsPage() {
                       <div className="flex items-center gap-3">
                         <div
                           className={`w-8 h-8 rounded-lg flex items-center justify-center border shrink-0 ${ap.link_mode === 'ptp'
-                              ? ap.role === 'station'
-                                ? 'bg-teal-900/30 border-teal-700/40 text-teal-400'
-                                : 'bg-amber-900/30 border-amber-700/40 text-amber-400'
-                              : 'bg-orange-900/30 border-orange-700/40 text-orange-400'
+                            ? ap.role === 'station'
+                              ? 'bg-teal-900/30 border-teal-700/40 text-teal-400'
+                              : 'bg-amber-900/30 border-amber-700/40 text-amber-400'
+                            : 'bg-orange-900/30 border-orange-700/40 text-orange-400'
                             }`}
                         >
                           {ap.link_mode === 'ptp' ? (
@@ -350,10 +350,10 @@ export function AccessPointsPage() {
                             <p className="font-medium text-foreground text-sm truncate">{ap.name}</p>
                             <span
                               className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${ap.link_mode === 'ptp'
-                                  ? ap.role === 'station'
-                                    ? 'bg-teal-500/10 text-teal-400 border-teal-500/25'
-                                    : 'bg-amber-500/10 text-amber-400 border-amber-500/25'
-                                  : 'bg-orange-500/10 text-orange-400 border-orange-500/25'
+                                ? ap.role === 'station'
+                                  ? 'bg-teal-500/10 text-teal-400 border-teal-500/25'
+                                  : 'bg-amber-500/10 text-amber-400 border-amber-500/25'
+                                : 'bg-orange-500/10 text-orange-400 border-orange-500/25'
                                 }`}
                             >
                               {ap.link_mode === 'ptp' ? (ap.role === 'station' ? 'PtP · Estación' : 'PtP · AP') : 'PtMP'}
