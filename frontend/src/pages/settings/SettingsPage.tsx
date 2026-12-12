@@ -133,7 +133,7 @@ export function SettingsPage() {
           )}
 
           {activeTab === 'router' && (
-            <RouterSettingsTab />
+            <RouterSettingsTab setStatusMessage={setStatusMessage} />
           )}
 
           {activeTab === 'billing_collections' && (

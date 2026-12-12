@@ -24,12 +24,10 @@ import {
   Router as RouterIcon,
   Search,
   Server,
-  Settings,
   Users,
 } from 'lucide-react'
 import { MapContainer, Marker, TileLayer } from 'react-leaflet'
 import { useAuthStore } from '@/stores/authStore'
-import { getDeviceModulesSettings } from '@/services/systemSettings'
 import {
   apWebUrl,
   deleteAccessPoint,
@@ -83,16 +81,10 @@ export function AccessPointProfilePage() {
 
   const anyModalOpen = editOpen || confirmDeactivate
 
-  const { data: deviceModules, isLoading: loadingModules } = useQuery({
-    queryKey: ['device-modules-settings'],
-    queryFn: getDeviceModulesSettings,
-  })
-  const apsEnabled = deviceModules?.devices_aps_enabled === true
-
   const { data: ap, isLoading, isError } = useQuery<AccessPointDeviceDetail>({
     queryKey: ['access-point', id],
     queryFn: () => getAccessPoint(id!),
-    enabled: Boolean(id) && apsEnabled,
+    enabled: Boolean(id),
     refetchInterval: anyModalOpen ? false : 15_000,
   })
 
@@ -178,36 +170,6 @@ export function AccessPointProfilePage() {
       setLinkFeedback({ type: 'error', text: detail || 'No se pudieron vincular los clientes.' })
     },
   })
-
-  if (loadingModules) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="flex items-center gap-3 text-muted-foreground">
-          <RefreshCw className="w-5 h-5 animate-spin" />
-          <span>Cargando...</span>
-        </div>
-      </div>
-    )
-  }
-
-  if (!apsEnabled) {
-    return (
-      <div className="glass-card p-12 text-center max-w-lg mx-auto mt-12 animate-fade-in">
-        <Radio className="w-12 h-12 text-muted-foreground mx-auto mb-4 opacity-50" />
-        <h2 className="text-lg font-semibold text-foreground mb-2">Módulo de APs desactivado</h2>
-        <p className="text-sm text-muted-foreground mb-6">
-          El apartado de Puntos de Acceso (PtP y PtMP) está oculto. Un administrador puede activarlo en{' '}
-          <strong>Ajustes → Dispositivos</strong>.
-        </p>
-        {isAdmin && (
-          <button onClick={() => navigate('/settings')} className="btn-primary mx-auto">
-            <Settings className="w-4 h-4" />
-            Ir a Ajustes
-          </button>
-        )}
-      </div>
-    )
-  }
 
   if (isLoading) {
     return (

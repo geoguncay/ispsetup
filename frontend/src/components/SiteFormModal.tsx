@@ -36,6 +36,7 @@ interface SiteFormModalProps {
   open: boolean
   onClose: () => void
   site: SiteItem | null
+  onSaved?: (isEdit: boolean) => void
 }
 
 function MapClickHandler({ onMapClick }: { onMapClick: (lat: number, lng: number) => void }) {
@@ -70,7 +71,7 @@ function MapController({ center }: { center: [number, number] }) {
   return null
 }
 
-export function SiteFormModal({ open, onClose, site }: SiteFormModalProps) {
+export function SiteFormModal({ open, onClose, site, onSaved }: SiteFormModalProps) {
   const isEdit = !!site
   const queryClient = useQueryClient()
 
@@ -115,6 +116,7 @@ export function SiteFormModal({ open, onClose, site }: SiteFormModalProps) {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['sites-list'] })
+      onSaved?.(false)
       onClose()
     },
     onError: (err: any) => setError(err.response?.data?.detail ?? 'Error al crear el sitio'),
@@ -127,6 +129,7 @@ export function SiteFormModal({ open, onClose, site }: SiteFormModalProps) {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['sites-list'] })
+      onSaved?.(true)
       onClose()
     },
     onError: (err: any) => setError(err.response?.data?.detail ?? 'Error al actualizar el sitio'),

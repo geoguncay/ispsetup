@@ -6,10 +6,9 @@ import React, { useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
-  ArrowLeft, Shuffle, Settings, Settings2, Edit2, RefreshCw, AlertCircle, History, Server, Waypoints, BarChart3,
+  ArrowLeft, Shuffle, Settings2, Edit2, RefreshCw, AlertCircle, History, Server, Waypoints, BarChart3,
 } from 'lucide-react'
 import api from '@/services/api'
-import { getDeviceModulesSettings } from '@/services/systemSettings'
 import { LoadBalancerFormDialog } from '@/pages/devices/load-balancers/LoadBalancerFormDialog'
 import { RouterStatusBadge } from '@/pages/devices/shared/RouterStatusBadge'
 import { HistoryWithLogs } from '@/pages/devices/shared/HistoryWithLogs'
@@ -41,19 +40,12 @@ export function LoadBalancerProfilePage() {
 
   const anyModalOpen = editOpen || confirmDeleteOpen || !!selectedRun || wizardOpen
 
-  const { data: deviceModules, isLoading: loadingModules } = useQuery({
-    queryKey: ['device-modules-settings'],
-    queryFn: getDeviceModulesSettings,
-  })
-  const lbEnabled = deviceModules?.devices_load_balancers_enabled === true
-
   const { data: lb, isLoading: isLoadingLb, isError: isErrorLb } = useQuery<LoadBalancer>({
     queryKey: ['load-balancer', id],
     queryFn: async () => {
       const { data } = await api.get(`/load-balancers/${id}`)
       return data
     },
-    enabled: lbEnabled,
     refetchInterval: anyModalOpen ? false : 15_000,
   })
 
@@ -63,7 +55,6 @@ export function LoadBalancerProfilePage() {
       const { data } = await api.get(`/load-balancers/${id}/interfaces`)
       return data
     },
-    enabled: lbEnabled,
     refetchInterval: anyModalOpen ? false : 5_000,
   })
 
@@ -80,36 +71,6 @@ export function LoadBalancerProfilePage() {
       setDeleteError(err?.response?.data?.detail || 'Error al eliminar el balanceador')
     },
   })
-
-  if (loadingModules) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="flex items-center gap-3 text-muted-foreground">
-          <RefreshCw className="w-5 h-5 animate-spin" />
-          <span>Cargando...</span>
-        </div>
-      </div>
-    )
-  }
-
-  if (!lbEnabled) {
-    return (
-      <div className="glass-card p-12 text-center max-w-lg mx-auto mt-12 animate-fade-in">
-        <Shuffle className="w-12 h-12 text-muted-foreground mx-auto mb-4 opacity-50" />
-        <h2 className="text-lg font-semibold text-foreground mb-2">Módulo de Balanceadores desactivado</h2>
-        <p className="text-sm text-muted-foreground mb-6">
-          El apartado de Balanceadores de carga está oculto. Un administrador puede activarlo en{' '}
-          <strong>Ajustes → Dispositivos</strong>.
-        </p>
-        {isAdmin && (
-          <button onClick={() => navigate('/settings')} className="btn-primary mx-auto">
-            <Settings className="w-4 h-4" />
-            Ir a Ajustes
-          </button>
-        )}
-      </div>
-    )
-  }
 
   if (isLoadingLb) {
     return (

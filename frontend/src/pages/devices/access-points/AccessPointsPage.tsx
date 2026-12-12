@@ -12,14 +12,12 @@ import {
   Radio,
   RefreshCw,
   Search,
-  Settings,
   Users,
   Wifi,
   WifiOff,
 } from 'lucide-react'
 import api from '@/services/api'
 import { useAuthStore } from '@/stores/authStore'
-import { getDeviceModulesSettings } from '@/services/systemSettings'
 import {
   apWebUrl,
   deleteAccessPoint,
@@ -54,23 +52,15 @@ export function AccessPointsPage() {
   const [ptpDialogOpen, setPtpDialogOpen] = useState(false)
   const [confirmDeactivate, setConfirmDeactivate] = useState<string | null>(null)
 
-  const { data: deviceModules, isLoading: loadingModules } = useQuery({
-    queryKey: ['device-modules-settings'],
-    queryFn: getDeviceModulesSettings,
-  })
-  const apsEnabled = deviceModules?.devices_aps_enabled === true
-
   const { data: aps = [], isLoading } = useQuery<AccessPointDevice[]>({
     queryKey: ['access-points'],
     queryFn: () => listAccessPoints(),
-    enabled: apsEnabled,
     refetchInterval: 15_000,
   })
 
   const { data: sites = [] } = useQuery<SiteItem[]>({
     queryKey: ['sites-list'],
     queryFn: async () => (await api.get('/sites')).data,
-    enabled: apsEnabled,
   })
 
   const deactivateMutation = useMutation({
@@ -108,36 +98,6 @@ export function AccessPointsPage() {
     const stations = aps.reduce((acc, a) => acc + (a.monitoring?.connected_stations ?? 0), 0)
     return { total: aps.length, ptmpCount, ptpCount, online, offline, stations }
   }, [aps])
-
-  if (loadingModules) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="flex items-center gap-3 text-muted-foreground">
-          <RefreshCw className="w-5 h-5 animate-spin" />
-          <span>Cargando...</span>
-        </div>
-      </div>
-    )
-  }
-
-  if (!apsEnabled) {
-    return (
-      <div className="glass-card p-12 text-center max-w-lg mx-auto mt-12 animate-fade-in">
-        <Radio className="w-12 h-12 text-muted-foreground mx-auto mb-4 opacity-50" />
-        <h2 className="text-lg font-semibold text-foreground mb-2">Módulo de APs desactivado</h2>
-        <p className="text-sm text-muted-foreground mb-6">
-          El apartado de Puntos de Acceso (PtP y PtMP) está oculto. Un administrador puede activarlo en{' '}
-          <strong>Ajustes → Dispositivos</strong>.
-        </p>
-        {isAdmin && (
-          <button onClick={() => navigate('/settings')} className="btn-primary mx-auto">
-            <Settings className="w-4 h-4" />
-            Ir a Ajustes
-          </button>
-        )}
-      </div>
-    )
-  }
 
   if (isLoading) {
     return (

@@ -1,10 +1,8 @@
 /** AccessPointMarker — Marcador de un AP o estación; en modo edición se arrastra y el clic abre el modal de edición. */
 import { useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
 import type L from 'leaflet'
 import { Marker, Popup } from 'react-leaflet'
-import { getDeviceModulesSettings } from '@/services/systemSettings'
 import { RouterStatusBadge } from '@/pages/devices/shared/RouterStatusBadge'
 import { flipPopupHandlers } from '../flipPopup'
 import { apIcon, setRadioIconRotation, stationIcon } from './radioIcons'
@@ -26,11 +24,6 @@ interface Props {
 
 export function AccessPointMarker({ ap, editing, rotation, onDrag, onMove, onEdit, registerMarker }: Props) {
   const ref = useRef<L.Marker | null>(null)
-  const { data: deviceModules } = useQuery({
-    queryKey: ['device-modules-settings'],
-    queryFn: getDeviceModulesSettings,
-    staleTime: 60 * 1000,
-  })
 
   // El giro se aplica sobre el DOM del icono para no recrearlo mientras se arrastra.
   useEffect(() => {
@@ -79,14 +72,12 @@ export function AccessPointMarker({ ap, editing, rotation, onDrag, onMove, onEdi
             <p className="text-[10px] font-mono text-muted-foreground m-0">
               {ap.latitude.toFixed(5)}, {ap.longitude.toFixed(5)}
             </p>
-            {deviceModules?.devices_aps_enabled && (
-              <Link
-                to={`/access-points/${ap.id}`}
-                className="inline-block text-xs font-semibold text-brand-400 hover:underline pt-1"
-              >
-                Ver perfil del AP →
-              </Link>
-            )}
+            <Link
+              to={`/access-points/${ap.id}`}
+              className="inline-block text-xs font-semibold text-brand-400 hover:underline pt-1"
+            >
+              Ver perfil del AP →
+            </Link>
           </div>
         </Popup>
       )}

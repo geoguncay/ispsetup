@@ -191,19 +191,26 @@ function SuspensionSettingsForm({
           </div>
           {/* Grid: Temporización y Automatización */}
           <form
+            id="suspension-policy-form"
             key={data ? 'loaded' : 'loading'}
             ref={formRef}
             onSubmit={(e) => {
               e.preventDefault()
               const target = e.currentTarget as any
-              mutation.mutate({
-                suspension_automatic: target.suspensionAutomatic.checked,
-                suspension_hour: parseInt(target.suspensionHour.value, 10),
-                suspension_delay_days: parseInt(target.delayDays.value, 10),
-                suspension_allow_deferral: target.allowDeferral.checked,
-              })
-              snapshot()
-              setStatusMessage({ type: 'success', text: 'Políticas de suspensión actualizadas correctamente.' })
+              mutation.mutate(
+                {
+                  suspension_automatic: target.suspensionAutomatic.checked,
+                  suspension_hour: parseInt(target.suspensionHour.value, 10),
+                  suspension_delay_days: parseInt(target.delayDays.value, 10),
+                  suspension_allow_deferral: target.allowDeferral.checked,
+                },
+                {
+                  onSuccess: () => {
+                    snapshot()
+                    setStatusMessage({ type: 'success', text: 'Políticas de suspensión actualizadas correctamente.' })
+                  },
+                },
+              )
             }}
             onChange={checkDirty}
             className="space-y-5"
@@ -279,9 +286,14 @@ function SuspensionSettingsForm({
           </form>    
         </div>
         <div className="flex justify-end pt-4 border-t border-border/50">
-          <button type="submit" className={saveButtonClass(isDirty)}>
-            <Save className="w-4 h-4" />
-            Guardar
+          <button
+            type="submit"
+            form="suspension-policy-form"
+            disabled={mutation.isPending}
+            className={saveButtonClass(isDirty, mutation.isPending)}
+          >
+            {mutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+            {mutation.isPending ? 'Guardando...' : 'Guardar'}
           </button>
         </div>
       {/* Tarjeta: Fechas de Corte */}

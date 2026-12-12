@@ -102,10 +102,9 @@ export function IntegrationsTab({ isAdmin, setStatusMessage }: { isAdmin: boolea
   return (
     <div className="space-y-6 animate-fade-in">
       <IspsetupSettingsSection setStatusMessage={setStatusMessage} />
+      <ZeroTierSettingsSection setStatusMessage={setStatusMessage} />
       <SnmpSettingsSection setStatusMessage={setStatusMessage} />
       <ClientHealthSettingsSection setStatusMessage={setStatusMessage} />
-      <ZeroTierSettingsSection setStatusMessage={setStatusMessage} />
-
       {isLoading || !data ? (
         <div className="glass-card p-12 flex items-center justify-center">
           <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
