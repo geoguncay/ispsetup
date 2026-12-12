@@ -6,7 +6,8 @@ import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { useMutation } from '@tanstack/react-query'
-import { User, Lock, Save, Loader2, CheckCircle2, XCircle, Camera, Shield, Wrench, Eye
+import {
+  User, Lock, Save, Loader2, CheckCircle2, XCircle, Camera, Shield, Wrench, Eye
 } from 'lucide-react'
 import api from '@/services/api'
 import { useAuthStore } from '@/stores/authStore'
@@ -14,9 +15,9 @@ import { getLogoUrl } from '@/lib/utils'
 
 // ── Role avatar config ────────────────────────────────────────────────────────
 const roleConfig = {
-  admin:      { bg: 'bg-brand-700',   Icon: Shield, label: 'Administrador' },
-  technician: { bg: 'bg-emerald-600', Icon: Wrench, label: 'Técnico'       },
-  viewer:     { bg: 'bg-slate-600',   Icon: Eye,    label: 'Visor'         },
+  admin: { bg: 'bg-brand-700', Icon: Shield, label: 'Administrador' },
+  technician: { bg: 'bg-emerald-600', Icon: Wrench, label: 'Técnico' },
+  viewer: { bg: 'bg-slate-600', Icon: Eye, label: 'Visor' },
 } as const
 
 // ── Zod Schemas ──────────────────────────────────────────────────────────────
@@ -155,11 +156,10 @@ export function ProfilePage() {
       {/* Status Alert */}
       {statusMessage && (
         <div
-          className={`rounded-xl p-4 flex items-start gap-3 border ${
-            statusMessage.type === 'success'
+          className={`rounded-xl p-4 flex items-start gap-3 border ${statusMessage.type === 'success'
               ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
               : 'bg-destructive/10 border-destructive/30 text-destructive'
-          }`}
+            }`}
         >
           {statusMessage.type === 'success' ? (
             <CheckCircle2 className="w-5 h-5 flex-shrink-0" />
@@ -291,14 +291,12 @@ export function ProfilePage() {
                   role="switch"
                   aria-checked={inactivityEnabled}
                   onClick={handleInactivityToggle}
-                  className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
-                    inactivityEnabled ? 'bg-brand-600' : 'bg-border'
-                  }`}
+                  className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${inactivityEnabled ? 'bg-brand-600' : 'bg-border'
+                    }`}
                 >
                   <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
-                      inactivityEnabled ? 'translate-x-6' : 'translate-x-1'
-                    }`}
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${inactivityEnabled ? 'translate-x-6' : 'translate-x-1'
+                      }`}
                   />
                 </button>
                 <div className="flex items-center gap-2">

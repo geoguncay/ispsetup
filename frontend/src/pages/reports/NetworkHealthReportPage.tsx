@@ -313,8 +313,8 @@ export function NetworkHealthReportPage() {
                     disabled={!clickable}
                     onClick={() => clickable && updateHealthLevel(selected ? '' : h.level)}
                     className={`text-left p-3 rounded-xl border transition-all ${selected
-                        ? `${st.border} bg-secondary/50 ring-1 ring-brand-400/50`
-                        : 'border-border/50 bg-secondary/15 hover:bg-secondary/30'
+                      ? `${st.border} bg-secondary/50 ring-1 ring-brand-400/50`
+                      : 'border-border/50 bg-secondary/15 hover:bg-secondary/30'
                       } ${!clickable ? 'cursor-default opacity-80' : ''}`}
                   >
                     <div className="flex items-center justify-between text-xs">
