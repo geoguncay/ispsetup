@@ -4,6 +4,7 @@ Schemas Pydantic v2 para ClientPayment (Pagos)
 import uuid
 from datetime import date, datetime
 from typing import Any
+
 from pydantic import BaseModel, Field, model_validator
 
 
@@ -47,6 +48,7 @@ class PaymentResponse(BaseModel):
     notes: str | None
     created_at: datetime
     client_name: str | None = None
+    client_cedula: str | None = None
     user_name: str | None = None
     allocations: list[PaymentAllocationResponse] = []
     # Parte del pago que quedó como saldo a favor del cliente.
@@ -71,6 +73,7 @@ class PaymentResponse(BaseModel):
                 "notes": getattr(data, "notes", None),
                 "created_at": getattr(data, "created_at", None),
                 "client_name": client.full_name if client else None,
+                "client_cedula": client.cedula if client else None,
                 "user_name": user.name if user else None,
                 "allocations": [
                     {
@@ -87,13 +90,23 @@ class PaymentResponse(BaseModel):
         return data
 
 
+class CollectorSummary(BaseModel):
+    user_id: uuid.UUID | None = None
+    user_name: str
+    total: float
+    count: int
+
+
 class PaymentListResponse(BaseModel):
     period: str
     date_from: date
     date_to: date
     total_collected: float
     count: int
+    voided_count: int = 0
+    voided_total: float = 0.0
     breakdown: dict[str, float]
+    collectors: list[CollectorSummary] = []
     page: int
     page_size: int
     transactions: list[PaymentResponse]

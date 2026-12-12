@@ -1,19 +1,38 @@
 """
 Endpoints API para Invoice (Facturas)
 """
+import csv
+import io
+import logging
 import re
 import uuid
-import logging
-from datetime import datetime, timezone
-from fastapi import APIRouter, HTTPException, status as http_status, Depends
-from sqlalchemy.orm import Session
+from datetime import date, datetime, time, timezone
+from typing import Literal
 
-from app.core.deps import AdminOrTechnician, AdminOnly, DBSession
-from app.models.invoice import Invoice
+from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import status as http_status
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+from sqlalchemy import case, func, or_
+from sqlalchemy.orm import joinedload, selectinload
+
+from app.core.deps import AdminOnly, AdminOrTechnician, DBSession
+from app.models.billing_ledger import PaymentAllocation
 from app.models.client import Client
+from app.models.invoice import Invoice
 from app.models.plan import Plan
+from app.models.router import Router
 from app.models.system_settings import SystemSettings
-from app.schemas.invoice import InvoiceEdit, InvoiceResponse, InvoiceUpdate, InvoiceCreate, InvoiceVoid
+from app.schemas.invoice import (
+    InvoiceCreate,
+    InvoiceEdit,
+    InvoiceListResponse,
+    InvoiceResponse,
+    InvoiceSummaryStats,
+    InvoiceVoid,
+)
+from app.services.audit_service import AuditAction, audit_detail, changed_fields, log_event
 from app.services.billing_ledger import (
     UNPAID_STATUSES,
     LedgerError,
@@ -22,12 +41,21 @@ from app.services.billing_ledger import (
     recompute_invoice,
     release_invoice_credit,
     sync_items_with_amount,
+)
+from app.services.billing_ledger import (
     void_invoice as ledger_void_invoice,
 )
 from app.workers.billing import generate_monthly_invoices
-from app.services.audit_service import AuditAction, audit_detail, changed_fields, log_event
 
 PERIOD_PATTERN = r"^(0[1-9]|1[0-2])/\d{4}$"
+VALID_INVOICE_STATUSES = ("pending", "partial", "paid", "overdue", "cancelled")
+STATUS_LABELS_ES = {
+    "pending": "Pendiente",
+    "partial": "Parcial",
+    "overdue": "Vencida",
+    "paid": "Pagada",
+    "cancelled": "Anulada",
+}
 
 logger = logging.getLogger(__name__)
 
@@ -148,6 +176,388 @@ def get_invoices(
 
     # Ordenar por fecha de emisión más reciente primero
     return query.order_by(Invoice.issue_date.desc()).all()
+
+
+def _period_sort_key(period: str) -> tuple[int, int]:
+    try:
+        mm, yyyy = period.split("/")
+        return (int(yyyy), int(mm))
+    except (ValueError, AttributeError):
+        return (0, 0)
+
+
+def _apply_invoice_filters(
+    query,
+    *,
+    client_id: uuid.UUID | None = None,
+    status: str | None = None,
+    overdue: bool | None = None,
+    period: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    router_id: uuid.UUID | None = None,
+    site_id: uuid.UUID | None = None,
+    search: str | None = None,
+    need_client_join: bool = False,
+):
+    join_client = need_client_join or bool(router_id or site_id or (search and search.strip()))
+    if join_client:
+        query = query.join(Client, Client.id == Invoice.client_id)
+    if site_id:
+        query = query.join(Router, Router.id == Client.router_id).filter(Router.site_id == site_id)
+    if router_id:
+        query = query.filter(Client.router_id == router_id)
+    if client_id:
+        query = query.filter(Invoice.client_id == client_id)
+    if status:
+        if status not in VALID_INVOICE_STATUSES:
+            raise HTTPException(
+                status_code=http_status.HTTP_400_BAD_REQUEST,
+                detail="Estado de factura inválido. Use: 'pending', 'partial', 'paid', 'overdue', 'cancelled'",
+            )
+        query = query.filter(Invoice.status == status)
+    if overdue is not None:
+        now = datetime.now()
+        if overdue:
+            query = query.filter(Invoice.status.in_(UNPAID_STATUSES), Invoice.due_date < now)
+        else:
+            query = query.filter((Invoice.status == "paid") | (Invoice.due_date >= now))
+    if period and period.strip():
+        query = query.filter(Invoice.period == period.strip())
+    if date_from:
+        query = query.filter(Invoice.issue_date >= datetime.combine(date_from, time.min))
+    if date_to:
+        query = query.filter(Invoice.issue_date <= datetime.combine(date_to, time.max))
+    if search and search.strip():
+        term = f"%{search.strip()}%"
+        query = query.filter(
+            or_(
+                Client.full_name.ilike(term),
+                Client.cedula.ilike(term),
+                Invoice.concept.ilike(term),
+                Invoice.period.ilike(term),
+            )
+        )
+    return query
+
+
+def _invoice_order_by(sort_by: str, sort_dir: str):
+    balance_expr = case(
+        (Invoice.status == "cancelled", 0.0),
+        else_=func.coalesce(Invoice.amount, 0.0) - func.coalesce(Invoice.amount_paid, 0.0),
+    )
+    columns = {
+        "issue_date": Invoice.issue_date,
+        "due_date": Invoice.due_date,
+        "amount": Invoice.amount,
+        "balance_due": balance_expr,
+        "client": Client.full_name,
+    }
+    col = columns.get(sort_by, Invoice.issue_date)
+    primary = col.asc() if sort_dir == "asc" else col.desc()
+    return (primary, Invoice.created_at.desc())
+
+
+def _eager_invoice_options():
+    return (
+        joinedload(Invoice.client).joinedload(Client.router),
+        joinedload(Invoice.plan),
+        selectinload(Invoice.payments),
+        selectinload(Invoice.items),
+        selectinload(Invoice.allocations).joinedload(PaymentAllocation.payment),
+        selectinload(Invoice.credit_movements),
+    )
+
+
+@router.get("/list", response_model=InvoiceListResponse)
+def list_invoices_paginated(
+    db: DBSession,
+    _: AdminOrTechnician,
+    client_id: uuid.UUID | None = None,
+    status: str | None = None,
+    overdue: bool | None = None,
+    period: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    router_id: uuid.UUID | None = None,
+    site_id: uuid.UUID | None = None,
+    search: str | None = None,
+    sort_by: Literal["issue_date", "due_date", "amount", "balance_due", "client"] = "issue_date",
+    sort_dir: Literal["asc", "desc"] = "desc",
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=200),
+) -> InvoiceListResponse:
+    """
+    Listado paginado de facturas con filtros en backend, ordenamiento,
+    totales contables reales (incluyendo abonos parciales) y conteo por estado.
+    """
+    # Conteo por estado (sobre todos los filtros activos excepto `status`) para las pestañas.
+    counts_q = _apply_invoice_filters(
+        db.query(Invoice),
+        client_id=client_id,
+        status=None,
+        overdue=overdue,
+        period=period,
+        date_from=date_from,
+        date_to=date_to,
+        router_id=router_id,
+        site_id=site_id,
+        search=search,
+    )
+    status_counts = {st: 0 for st in VALID_INVOICE_STATUSES}
+    for st, cnt in counts_q.with_entities(Invoice.status, func.count(Invoice.id)).group_by(Invoice.status).all():
+        if st in status_counts:
+            status_counts[st] = int(cnt or 0)
+    count_all = sum(status_counts.values())
+
+    # Consulta filtrada principal (incluyendo `status`).
+    filtered_q = _apply_invoice_filters(
+        db.query(Invoice),
+        client_id=client_id,
+        status=status,
+        overdue=overdue,
+        period=period,
+        date_from=date_from,
+        date_to=date_to,
+        router_id=router_id,
+        site_id=site_id,
+        search=search,
+        need_client_join=(sort_by == "client"),
+    )
+
+    balance_expr = case(
+        (Invoice.status == "cancelled", 0.0),
+        else_=func.coalesce(Invoice.amount, 0.0) - func.coalesce(Invoice.amount_paid, 0.0),
+    )
+    agg = filtered_q.with_entities(
+        func.count(Invoice.id),
+        func.coalesce(func.sum(case((Invoice.status != "cancelled", 1), else_=0)), 0),
+        func.coalesce(func.sum(case((Invoice.status != "cancelled", Invoice.amount), else_=0.0)), 0.0),
+        func.coalesce(func.sum(case((Invoice.status != "cancelled", Invoice.amount_paid), else_=0.0)), 0.0),
+        func.coalesce(func.sum(case((Invoice.status.in_(("pending", "partial")), balance_expr), else_=0.0)), 0.0),
+        func.coalesce(func.sum(case((Invoice.status == "overdue", balance_expr), else_=0.0)), 0.0),
+    ).one()
+
+    total = int(agg[0] or 0)
+    summary = InvoiceSummaryStats(
+        total_count=total,
+        billable_count=int(agg[1] or 0),
+        total_billed=round(float(agg[2] or 0.0), 2),
+        total_collected=round(float(agg[3] or 0.0), 2),
+        total_pending=round(max(float(agg[4] or 0.0), 0.0), 2),
+        total_overdue=round(max(float(agg[5] or 0.0), 0.0), 2),
+        count_all=count_all,
+        count_pending=status_counts["pending"],
+        count_partial=status_counts["partial"],
+        count_overdue=status_counts["overdue"],
+        count_paid=status_counts["paid"],
+        count_cancelled=status_counts["cancelled"],
+    )
+
+    rows = (
+        filtered_q.options(*_eager_invoice_options())
+        .order_by(*_invoice_order_by(sort_by, sort_dir))
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+        .all()
+    )
+
+    raw_periods = [p for (p,) in db.query(Invoice.period).distinct().all() if p]
+    periods = sorted(raw_periods, key=_period_sort_key, reverse=True)
+
+    return InvoiceListResponse(
+        items=[InvoiceResponse.model_validate(r) for r in rows],
+        total=total,
+        page=page,
+        page_size=page_size,
+        summary=summary,
+        periods=periods,
+    )
+
+
+def _export_invoices_csv(rows: list[Invoice]) -> bytes:
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow([
+        "Periodo", "Cliente", "Cédula", "Router", "Plan / Concepto",
+        "Emisión", "Vencimiento", "Estado", "Monto", "Pagado", "Saldo", "Motivo anulación",
+    ])
+    for inv in rows:
+        concept = inv.concept or (inv.plan.name if inv.plan else "Sin plan")
+        router_name = inv.client.router.name if (inv.client and inv.client.router) else ""
+        writer.writerow([
+            inv.period,
+            inv.client.full_name if inv.client else "",
+            inv.client.cedula if inv.client else "",
+            router_name,
+            concept,
+            inv.issue_date.strftime("%Y-%m-%d") if inv.issue_date else "",
+            inv.due_date.strftime("%Y-%m-%d") if inv.due_date else "",
+            STATUS_LABELS_ES.get(inv.status, inv.status),
+            f"{float(inv.amount or 0):.2f}",
+            f"{float(inv.amount_paid or 0):.2f}",
+            f"{float(inv.balance_due):.2f}",
+            inv.cancel_reason or "",
+        ])
+    return ("\ufeff" + buf.getvalue()).encode("utf-8")
+
+
+def _export_invoices_xlsx(rows: list[Invoice], currency_symbol: str, filter_label: str) -> bytes:
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Facturas"
+
+    header_fill = PatternFill(start_color="1E3A8A", end_color="1E3A8A", fill_type="solid")
+    header_font = Font(color="FFFFFF", bold=True, size=10)
+    title_font = Font(bold=True, size=14, color="1E3A8A")
+    sub_font = Font(italic=True, size=9, color="4B5563")
+    total_fill = PatternFill(start_color="EEF2FF", end_color="EEF2FF", fill_type="solid")
+    total_font = Font(bold=True, size=10, color="111827")
+    alt_fill = PatternFill(start_color="F8FAFC", end_color="F8FAFC", fill_type="solid")
+    border = Border(
+        left=Side(style="thin", color="E5E7EB"),
+        right=Side(style="thin", color="E5E7EB"),
+        top=Side(style="thin", color="E5E7EB"),
+        bottom=Side(style="thin", color="E5E7EB"),
+    )
+    safe_sym = (currency_symbol or "$").replace('"', "")
+    money_fmt = f'"{safe_sym}"#,##0.00'
+
+    ws.cell(row=1, column=1, value="Listado de Facturas").font = title_font
+    ws.cell(row=2, column=1, value=f"Generado: {datetime.now().strftime('%Y-%m-%d %H:%M')} · {filter_label}").font = sub_font
+
+    headers = [
+        "Periodo", "Cliente", "Cédula", "Router", "Plan / Concepto",
+        "Emisión", "Vencimiento", "Estado", "Monto", "Pagado", "Saldo", "Motivo anulación",
+    ]
+    start_row = 4
+    for col_idx, text in enumerate(headers, start=1):
+        cell = ws.cell(row=start_row, column=col_idx, value=text)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="right" if col_idx in (9, 10, 11) else "left", vertical="center")
+        cell.border = border
+    ws.row_dimensions[start_row].height = 22
+
+    row_num = start_row + 1
+    for idx, inv in enumerate(rows):
+        concept = inv.concept or (inv.plan.name if inv.plan else "Sin plan")
+        router_name = inv.client.router.name if (inv.client and inv.client.router) else ""
+        values = [
+            inv.period,
+            inv.client.full_name if inv.client else "",
+            inv.client.cedula if inv.client else "",
+            router_name,
+            concept,
+            inv.issue_date.strftime("%Y-%m-%d") if inv.issue_date else "",
+            inv.due_date.strftime("%Y-%m-%d") if inv.due_date else "",
+            STATUS_LABELS_ES.get(inv.status, inv.status),
+            float(inv.amount or 0),
+            float(inv.amount_paid or 0),
+            float(inv.balance_due),
+            inv.cancel_reason or "",
+        ]
+        for col_idx, val in enumerate(values, start=1):
+            cell = ws.cell(row=row_num, column=col_idx, value=val)
+            cell.border = border
+            if idx % 2 == 1:
+                cell.fill = alt_fill
+            if col_idx in (9, 10, 11):
+                cell.number_format = money_fmt
+                cell.alignment = Alignment(horizontal="right")
+        row_num += 1
+
+    # Fila de totales (excluyendo anuladas)
+    billable = [inv for inv in rows if inv.status != "cancelled"]
+    tot_billed = round(sum(float(inv.amount or 0) for inv in billable), 2)
+    tot_paid = round(sum(float(inv.amount_paid or 0) for inv in billable), 2)
+    tot_balance = round(sum(float(inv.balance_due) for inv in billable), 2)
+    ws.cell(row=row_num, column=1, value=f"Totales facturables ({len(billable)} de {len(rows)})").font = total_font
+    for col_idx, total_val in ((9, tot_billed), (10, tot_paid), (11, tot_balance)):
+        cell = ws.cell(row=row_num, column=col_idx, value=total_val)
+        cell.number_format = money_fmt
+        cell.alignment = Alignment(horizontal="right")
+    for col_idx in range(1, len(headers) + 1):
+        c = ws.cell(row=row_num, column=col_idx)
+        c.fill = total_fill
+        c.font = total_font
+        c.border = border
+
+    widths = [11, 28, 15, 18, 28, 13, 13, 12, 13, 13, 13, 24]
+    for col_idx, width in enumerate(widths, start=1):
+        ws.column_dimensions[get_column_letter(col_idx)].width = width
+    ws.freeze_panes = f"A{start_row + 1}"
+
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
+
+@router.get("/export")
+def export_invoices(
+    db: DBSession,
+    _: AdminOrTechnician,
+    format: Literal["xlsx", "csv"] = "xlsx",
+    client_id: uuid.UUID | None = None,
+    status: str | None = None,
+    overdue: bool | None = None,
+    period: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    router_id: uuid.UUID | None = None,
+    site_id: uuid.UUID | None = None,
+    search: str | None = None,
+    sort_by: Literal["issue_date", "due_date", "amount", "balance_due", "client"] = "issue_date",
+    sort_dir: Literal["asc", "desc"] = "desc",
+) -> Response:
+    """Exporta las facturas filtradas a Excel (.xlsx) o CSV (.csv)."""
+    q = _apply_invoice_filters(
+        db.query(Invoice),
+        client_id=client_id,
+        status=status,
+        overdue=overdue,
+        period=period,
+        date_from=date_from,
+        date_to=date_to,
+        router_id=router_id,
+        site_id=site_id,
+        search=search,
+        need_client_join=(sort_by == "client"),
+    )
+    rows = (
+        q.options(joinedload(Invoice.client).joinedload(Client.router), joinedload(Invoice.plan))
+        .order_by(*_invoice_order_by(sort_by, sort_dir))
+        .all()
+    )
+
+    tag = period.replace("/", "-") if period else datetime.now().strftime("%Y-%m-%d")
+    if format == "csv":
+        content = _export_invoices_csv(rows)
+        return Response(
+            content=content,
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="facturas_{tag}.csv"'},
+        )
+
+    cfg = db.query(SystemSettings).first()
+    sym = cfg.loc_currency_symbol if (cfg and cfg.loc_currency_symbol) else "$"
+    parts = []
+    if period:
+        parts.append(f"Periodo: {period}")
+    if status:
+        parts.append(f"Estado: {STATUS_LABELS_ES.get(status, status)}")
+    if overdue:
+        parts.append("Solo vencidas")
+    if search:
+        parts.append(f"Búsqueda: {search}")
+    filter_label = " · ".join(parts) if parts else "Todos los registros"
+
+    content = _export_invoices_xlsx(rows, sym, filter_label)
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="facturas_{tag}.xlsx"'},
+    )
 
 
 @router.get("/{invoice_id}", response_model=InvoiceResponse)

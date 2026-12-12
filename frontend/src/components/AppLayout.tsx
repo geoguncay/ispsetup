@@ -57,8 +57,8 @@ const navItems: NavItem[] = [
     icon: Receipt,
     roles: ['admin', 'technician'],
     items: [
-      { to: '/invoices', icon: Receipt, label: 'Facturas' },
       { to: '/payments', icon: DollarSign, label: 'Pagos' },
+      { to: '/invoices', icon: Receipt, label: 'Facturas' },
     ]
   },
   {
