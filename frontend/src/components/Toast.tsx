@@ -12,19 +12,19 @@ export interface ToastProps {
 
 const ICONS = {
   success: CheckCircle2,
-  error:   XCircle,
+  error: XCircle,
   warning: AlertCircle,
 }
 
 const STYLES = {
   success: 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400',
-  error:   'bg-rose-500/10 border-rose-500/30 text-rose-400',
+  error: 'bg-rose-500/10 border-rose-500/30 text-rose-400',
   warning: 'bg-amber-500/10 border-amber-500/30 text-amber-400',
 }
 
 const BAR_STYLES = {
   success: 'bg-emerald-500',
-  error:   'bg-rose-500',
+  error: 'bg-rose-500',
   warning: 'bg-amber-500',
 }
 

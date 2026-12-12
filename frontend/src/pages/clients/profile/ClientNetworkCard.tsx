@@ -1,5 +1,8 @@
 import { useState } from 'react'
-import { Wifi, Eye, EyeOff, AlertTriangle } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
+import { Wifi, Eye, EyeOff, AlertTriangle, Radio } from 'lucide-react'
+import { getDeviceModulesSettings } from '@/services/systemSettings'
 import { InfoRow } from './InfoRow'
 import { ConnectionDot } from '../ConnectionDot'
 import {
@@ -81,6 +84,11 @@ function ConnectionRows({ status, expectedMac, registeredIp }: { status: ClientC
 export function ClientNetworkCard({ client }: { client: any }) {
   const [showPassword, setShowPassword] = useState(false)
   const password: string | undefined = client.pppoe_secret?.ppp_password
+  const { data: deviceModules } = useQuery({
+    queryKey: ['device-modules-settings'],
+    queryFn: getDeviceModulesSettings,
+    staleTime: 60 * 1000,
+  })
 
   return (
     <div className="glass-card p-5 space-y-4">
@@ -94,6 +102,31 @@ export function ClientNetworkCard({ client }: { client: any }) {
         />
         <InfoRow label="Asignación de IP" value={client.access_method === 'static' ? 'IP Estática' : 'PPPoE'} />
         <InfoRow label="Router" value={client.router_name ?? '—'} />
+        {(client.medium === 'radio' || client.access_point_name) && (
+          <InfoRow
+            label="Punto de acceso (AP)"
+            value={
+              client.access_point_id && client.access_point_name ? (
+                deviceModules?.devices_aps_enabled ? (
+                  <Link
+                    to={`/access-points/${client.access_point_id}`}
+                    className="inline-flex items-center gap-1 text-orange-400 hover:underline font-semibold"
+                  >
+                    <Radio className="w-3 h-3" />
+                    {client.access_point_name}
+                  </Link>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-foreground">
+                    <Radio className="w-3 h-3 text-orange-400" />
+                    {client.access_point_name}
+                  </span>
+                )
+              ) : (
+                '—'
+              )
+            }
+          />
+        )}
         <ConnectionRows status={client.connection_status ?? null} expectedMac={client.static_ip?.mac} registeredIp={client.static_ip?.ip} />
         <InfoRow
           label="Sitio / Ubicación"

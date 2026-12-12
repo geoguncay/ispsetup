@@ -7,6 +7,7 @@ export interface FormRouter {
   ip?: string
   latitude?: number | null
   longitude?: number | null
+  site_id?: string | null
   site_name?: string | null
 }
 
@@ -104,6 +105,7 @@ export const clientSchema = z.object({
   latitude: z.coerce.number().optional().nullable(),
   longitude: z.coerce.number().optional().nullable(),
   router_id: z.string().min(1, 'Debe seleccionar un router'),
+  access_point_id: z.string().optional().nullable(),
   // '' = cliente nuevo sin elegir (bloquea guardar); 'unspecified' = cliente antiguo (solo avisa)
   medium: z.enum(['radio', 'fiber', 'unspecified']).or(z.literal('')),
   access_method: z.enum(['static', 'pppoe']),
@@ -233,6 +235,8 @@ export interface FormClient {
   access_method: 'static' | 'pppoe'
   medium?: 'radio' | 'fiber' | 'unspecified'
   router_id: string
+  access_point_id?: string | null
+  access_point_name?: string | null
   latitude?: number | null
   longitude?: number | null
   created_at?: string | null
@@ -265,7 +269,7 @@ export type StepId = 1 | 2 | 3 | 4 | 5
 /** Campos del formulario que valida cada paso (para marcar la pestaña con error y saltar a ella). */
 export const STEP_FIELDS: Record<StepId, string[]> = {
   1: ['last_name', 'first_name', 'document_type', 'cedula', 'phone', 'address', 'email', 'created_at', 'latitude', 'longitude'],
-  2: ['medium', 'router_id', 'access_method', 'ip', 'mac', 'notes_ip', 'ppp_username', 'ppp_password', 'profile_id'],
+  2: ['medium', 'router_id', 'access_point_id', 'access_method', 'ip', 'mac', 'notes_ip', 'ppp_username', 'ppp_password', 'profile_id'],
   3: [],
   4: ['plan_id', 'dia_pago', 'custom_service_ids'],
   5: ['billing_start', 'billing_period_start_day', 'invoice_advance_days', 'billing_type'],

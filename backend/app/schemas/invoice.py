@@ -4,6 +4,7 @@ Schemas Pydantic v2 para Invoice (Facturas)
 import uuid
 from datetime import datetime
 from typing import Any
+
 from pydantic import BaseModel, Field, model_validator
 
 
@@ -61,6 +62,13 @@ class InvoiceAllocationResponse(BaseModel):
     status: str | None = None
 
 
+class InvoiceCreditNoteResponse(BaseModel):
+    id: uuid.UUID
+    amount: float
+    description: str | None = None
+    created_at: datetime | None = None
+
+
 class InvoiceResponse(BaseModel):
     model_config = {"from_attributes": True}
 
@@ -76,6 +84,7 @@ class InvoiceResponse(BaseModel):
     concept: str | None = None
     client_name: str | None = None
     client_cedula: str | None = None
+    router_name: str | None = None
     plan_name: str | None = None
     payment_id: uuid.UUID | None = None
     amount_paid: float = 0.0
@@ -86,6 +95,7 @@ class InvoiceResponse(BaseModel):
     cancel_reason: str | None = None
     items: list[InvoiceItemResponse] = []
     allocations: list[InvoiceAllocationResponse] = []
+    credit_notes: list[InvoiceCreditNoteResponse] = []
     # Saldo a favor aplicado a esta factura.
     credit_applied: float = 0.0
 
@@ -94,6 +104,7 @@ class InvoiceResponse(BaseModel):
     def resolve_orm_fields(cls, data: Any) -> Any:
         if not isinstance(data, dict) and hasattr(data, "client_id"):
             client = getattr(data, "client", None)
+            router = getattr(client, "router", None) if client else None
             plan = getattr(data, "plan", None)
             payments = getattr(data, "payments", [])
             allocations = [
@@ -105,10 +116,21 @@ class InvoiceResponse(BaseModel):
                 payment_id = allocations[0].payment_id
             else:
                 payment_id = completed_payments[0].id if completed_payments else None
+            movements = getattr(data, "credit_movements", []) or []
             credit_applied = -sum(
-                float(m.amount) for m in getattr(data, "credit_movements", []) or []
+                float(m.amount) for m in movements
                 if m.kind in ("applied", "unapplied")
             )
+            credit_notes = [
+                {
+                    "id": m.id,
+                    "amount": abs(float(m.amount)),
+                    "description": m.description,
+                    "created_at": m.created_at,
+                }
+                for m in movements
+                if m.kind == "credit_note" and getattr(m, "voided_at", None) is None
+            ]
 
             return {
                 "id": getattr(data, "id", None),
@@ -123,6 +145,7 @@ class InvoiceResponse(BaseModel):
                 "concept": getattr(data, "concept", None),
                 "client_name": client.full_name if client else None,
                 "client_cedula": client.cedula if client else None,
+                "router_name": router.name if router else None,
                 "plan_name": plan.name if plan else None,
                 "payment_id": payment_id,
                 "amount_paid": float(getattr(data, "amount_paid", 0) or 0),
@@ -140,6 +163,31 @@ class InvoiceResponse(BaseModel):
                     }
                     for a in allocations
                 ],
+                "credit_notes": credit_notes,
                 "credit_applied": round(credit_applied, 2),
             }
         return data
+
+
+class InvoiceSummaryStats(BaseModel):
+    total_count: int = 0
+    billable_count: int = 0
+    total_billed: float = 0.0
+    total_collected: float = 0.0
+    total_pending: float = 0.0
+    total_overdue: float = 0.0
+    count_all: int = 0
+    count_pending: int = 0
+    count_partial: int = 0
+    count_overdue: int = 0
+    count_paid: int = 0
+    count_cancelled: int = 0
+
+
+class InvoiceListResponse(BaseModel):
+    items: list[InvoiceResponse]
+    total: int
+    page: int
+    page_size: int
+    summary: InvoiceSummaryStats
+    periods: list[str]

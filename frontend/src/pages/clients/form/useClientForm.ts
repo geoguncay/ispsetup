@@ -3,6 +3,7 @@ import { useForm, Resolver } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
+import { listAccessPoints, type AccessPointDevice } from '@/services/accessPoints'
 import { EQUIPMENT_KITS, newKitItem } from './equipmentKits'
 import { getBillingDueDateSettings, getCatalogSettings } from '@/services/systemSettings'
 import {
@@ -63,6 +64,7 @@ export function useClientForm({ open, client, onSuccess }: UseClientFormArgs) {
   const lngVal = watch('longitude')
   const watchDocType = watch('document_type')
   const watchCedula = watch('cedula')
+  const watchMedium = watch('medium')
 
   useEffect(() => {
     if (watchCedula) {
@@ -77,6 +79,17 @@ export function useClientForm({ open, client, onSuccess }: UseClientFormArgs) {
       const { data } = await api.get('/routers')
       return data
     },
+    enabled: open,
+  })
+
+  // Obtener APs activos al abrir el modal para tenerlos listos al seleccionar Radioenlace
+  const {
+    data: accessPoints = [],
+    isLoading: loadingAccessPoints,
+    isError: accessPointsError,
+  } = useQuery<AccessPointDevice[]>({
+    queryKey: ['access-points-form'],
+    queryFn: () => listAccessPoints(),
     enabled: open,
   })
 
@@ -481,6 +494,7 @@ export function useClientForm({ open, client, onSuccess }: UseClientFormArgs) {
           latitude: client.latitude,
           longitude: client.longitude,
           router_id: client.router_id,
+          access_point_id: client.access_point_id ?? '',
           access_method: client.access_method,
           medium: (client.medium as 'radio' | 'fiber' | 'unspecified') ?? 'unspecified',
           plan_id: client.plan_activo?.id ?? '',
@@ -541,6 +555,7 @@ export function useClientForm({ open, client, onSuccess }: UseClientFormArgs) {
           latitude: null,
           longitude: null,
           router_id: '',
+          access_point_id: '',
           access_method: 'static',
           medium: '',
           plan_id: '',
@@ -601,6 +616,7 @@ export function useClientForm({ open, client, onSuccess }: UseClientFormArgs) {
       delete payload.dia_pago
 
       if (!payload.plan_id) delete payload.plan_id
+      payload.access_point_id = payload.medium === 'radio' ? (payload.access_point_id || null) : null
       if (payload.latitude === 0 || isNaN(Number(payload.latitude))) payload.latitude = null
       if (payload.longitude === 0 || isNaN(Number(payload.longitude))) payload.longitude = null
 
@@ -656,6 +672,9 @@ export function useClientForm({ open, client, onSuccess }: UseClientFormArgs) {
       }
     },
     onSuccess: (_result, data) => {
+      queryClient.invalidateQueries({ queryKey: ['access-points'] })
+      queryClient.invalidateQueries({ queryKey: ['access-point'] })
+      queryClient.invalidateQueries({ queryKey: ['map-links'] })
       if (keepOpenRef.current && !isEdit) {
         keepOpenRef.current = false
         queryClient.invalidateQueries({ queryKey: ['clients'] })
@@ -698,7 +717,6 @@ export function useClientForm({ open, client, onSuccess }: UseClientFormArgs) {
 
   // Kit sugerido: al elegir el medio se ofrece su equipo principal (antena u ONU) como fila opcional.
   // Solo si el cliente aún no tiene equipos reales; una fila sin artículo elegido no se guarda.
-  const watchMedium = watch('medium')
   useEffect(() => {
     if (!open) return
     setSelectedInventoryItems((prev) => {
@@ -770,6 +788,10 @@ export function useClientForm({ open, client, onSuccess }: UseClientFormArgs) {
     watchDocType,
     watchCedula,
     routers,
+    accessPoints,
+    loadingAccessPoints,
+    accessPointsError,
+    watchMedium,
     plans,
     inventoryItems,
     customServices,

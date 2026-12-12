@@ -7,9 +7,12 @@ Formas de crear el admin:
   2. Seed por .env (app/core/seed.py), solo si ADMIN_SEED_PASSWORD está definida
   3. POST /api/auth/setup — automatización; requiere ADMIN_SEED_KEY
 """
+from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
 from fastapi import APIRouter, HTTPException, Request, status
 from jose import JWTError
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy import func, text
 from sqlalchemy.exc import IntegrityError
 
@@ -24,11 +27,19 @@ from app.core.security import (
     verify_password,
 )
 from app.models.company import Company
+from app.models.system_settings import SystemSettings
 from app.models.user import User
 from app.schemas.user import LoginRequest, RefreshRequest, TokenResponse, UserRead
 from app.services.audit_service import AuditAction, audit_detail, log_event
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+DEFAULT_PAYMENT_METHODS: list[dict] = [
+    {"value": "cash", "label": "Efectivo", "isSystem": True},
+    {"value": "transfer", "label": "Transferencia", "isSystem": True},
+    {"value": "card", "label": "Tarjeta", "isSystem": True},
+    {"value": "deposit", "label": "Depósito", "isSystem": True},
+]
 
 
 # ── Schemas exclusivos de /setup ─────────────────────────────────────────────
@@ -50,10 +61,55 @@ class SetupRequest(BaseModel):
 
 
 class FirstRunRequest(BaseModel):
+    # Paso 1 — Administrador (obligatorio)
     name: str = Field(min_length=2, max_length=120)
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
+
+    # Paso 2 — Empresa (opcional)
     company_name: str | None = Field(default=None, max_length=120)
+    company_ruc: str | None = Field(default=None, max_length=20)
+    company_phone: str | None = Field(default=None, max_length=40)
+    company_address: str | None = Field(default=None, max_length=255)
+    company_email: EmailStr | None = None
+
+    # Paso 2 — Localización (opcional)
+    loc_timezone: str | None = Field(default=None, max_length=60)
+    loc_locale: Literal["es", "en"] | None = None
+    loc_currency_code: str | None = Field(default=None, max_length=10)
+    loc_currency_symbol: str | None = Field(default=None, max_length=5)
+    loc_date_format: Literal["DD/MM/YYYY", "MM/DD/YYYY", "YYYY-MM-DD"] | None = None
+    loc_time_format: Literal["24H", "12H"] | None = None
+
+    # Paso 3 — Facturación y suspensión (opcional)
+    fiscal_tax_name: str | None = Field(default=None, max_length=20)
+    fiscal_tax_rate: float | None = Field(default=None, ge=0, le=100)
+    fiscal_invoice_prefix: str | None = Field(default=None, max_length=20)
+    billing_generation_mode: Literal["fixed_day", "cutoff_date", "billing_start"] | None = None
+    billing_default_payment_day: int | None = Field(default=None, ge=1, le=28)
+    billing_default_grace_days: int | None = Field(default=None, ge=0, le=90)
+    suspension_automatic: bool | None = None
+
+    @field_validator("company_email", mode="before")
+    @classmethod
+    def _empty_email_to_none(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("loc_timezone")
+    @classmethod
+    def _validate_timezone(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        tz = value.strip()
+        if not tz:
+            return None
+        try:
+            ZoneInfo(tz)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError(f"Zona horaria inválida: {tz}") from exc
+        return tz
 
 
 class SetupStatus(BaseModel):
@@ -189,10 +245,69 @@ def setup_status(db: DBSession) -> SetupStatus:
     return SetupStatus(needs_setup=(db.query(func.count(User.id)).scalar() or 0) == 0)
 
 
+def _apply_first_run_company(db: DBSession, payload: FirstRunRequest) -> Company:
+    company = db.query(Company).first()
+    if not company:
+        company = Company(name="Mi ISP", ruc="", address="", phone="", website="")
+        db.add(company)
+    if payload.company_name and payload.company_name.strip():
+        company.name = payload.company_name.strip()
+    if payload.company_ruc is not None and payload.company_ruc.strip():
+        company.ruc = payload.company_ruc.strip()
+    if payload.company_phone is not None and payload.company_phone.strip():
+        company.phone = payload.company_phone.strip()
+    if payload.company_address is not None and payload.company_address.strip():
+        company.address = payload.company_address.strip()
+    if payload.company_email is not None:
+        company.email = str(payload.company_email)
+    return company
+
+
+def _apply_first_run_settings(db: DBSession, payload: FirstRunRequest) -> SystemSettings:
+    cfg = db.query(SystemSettings).first()
+    if not cfg:
+        cfg = SystemSettings()
+        db.add(cfg)
+
+    if not cfg.payment_methods:
+        cfg.payment_methods = [dict(m) for m in DEFAULT_PAYMENT_METHODS]
+
+    if payload.loc_timezone:
+        cfg.loc_timezone = payload.loc_timezone
+    if payload.loc_locale:
+        cfg.loc_locale = payload.loc_locale
+    if payload.loc_currency_code and payload.loc_currency_code.strip():
+        cfg.loc_currency_code = payload.loc_currency_code.strip().upper()
+    if payload.loc_currency_symbol and payload.loc_currency_symbol.strip():
+        cfg.loc_currency_symbol = payload.loc_currency_symbol.strip()
+    if payload.loc_date_format:
+        cfg.loc_date_format = payload.loc_date_format
+    if payload.loc_time_format:
+        cfg.loc_time_format = payload.loc_time_format
+
+    if payload.fiscal_tax_name and payload.fiscal_tax_name.strip():
+        cfg.fiscal_tax_name = payload.fiscal_tax_name.strip()
+    if payload.fiscal_tax_rate is not None:
+        cfg.fiscal_tax_rate = payload.fiscal_tax_rate
+    if payload.fiscal_invoice_prefix and payload.fiscal_invoice_prefix.strip():
+        cfg.fiscal_invoice_prefix = payload.fiscal_invoice_prefix.strip()
+    if payload.billing_generation_mode:
+        cfg.billing_generation_mode = payload.billing_generation_mode
+    if payload.billing_default_payment_day is not None:
+        cfg.billing_default_payment_day = payload.billing_default_payment_day
+    if payload.billing_default_grace_days is not None:
+        cfg.billing_default_grace_days = payload.billing_default_grace_days
+    if payload.suspension_automatic is not None:
+        cfg.suspension_automatic = payload.suspension_automatic
+
+    return cfg
+
+
 @router.post("/first-run", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
 async def first_run(payload: FirstRunRequest, db: DBSession, request: Request) -> TokenResponse:
     """
-    Sign-up del primer arranque: crea el administrador inicial y abre sesión.
+    Sign-up del primer arranque: crea el administrador inicial, aplica la configuración
+    inicial de empresa/localización/facturación y abre sesión.
     Público, pero responde 409 en cuanto exista cualquier usuario.
     """
     already = HTTPException(
@@ -214,18 +329,14 @@ async def first_run(payload: FirstRunRequest, db: DBSession, request: Request) -
         active=True,
     )
     db.add(admin)
-    if payload.company_name and payload.company_name.strip():
-        company = db.query(Company).first()
-        if company:
-            company.name = payload.company_name.strip()
-        else:
-            db.add(Company(name=payload.company_name.strip(), ruc="", address="", phone="", website=""))
+    company = _apply_first_run_company(db, payload)
+    cfg = _apply_first_run_settings(db, payload)
     try:
         db.commit()
         db.refresh(admin)
     except IntegrityError:
         db.rollback()
-        raise already
+        raise already from None
 
     user_id = str(admin.id)
     access_token = create_access_token({"sub": user_id, "role": admin.role})
@@ -236,7 +347,14 @@ async def first_run(payload: FirstRunRequest, db: DBSession, request: Request) -
         db, AuditAction.USER_CREATE,
         entity_type="User", entity_id=admin.id, entity_name=admin.name,
         user_id=admin.id, user_name=admin.name,
-        detail=audit_detail("Administrador inicial creado (primer arranque)", email=admin.email, role=admin.role),
+        detail=audit_detail(
+            "Administrador inicial creado (primer arranque)",
+            email=admin.email,
+            role=admin.role,
+            company_name=company.name,
+            timezone=cfg.loc_timezone,
+            currency=cfg.loc_currency_code,
+        ),
         ip_address=request.client.host if request.client else None,
     )
     return TokenResponse(access_token=access_token, refresh_token=refresh_token)

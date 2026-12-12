@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Database, Loader2, Server, Trash2, X } from 'lucide-react'
 
-export type DeviceKind = 'router' | 'balanceador'
+export type DeviceKind = 'router' | 'balanceador' | 'ap'
 
 export interface DeviceDeletionOptions {
   cleanupRouterOs: boolean
@@ -23,12 +23,16 @@ const TEXTS: Record<DeviceKind, { cleanup: string; history: string }> = {
       'Quita el balanceo (marcas, rutas, tablas y Netwatch) y deja internet por el proveedor principal. Se conservan la LAN, el NAT y los bloqueos de DNS.',
     history: 'Elimina definitivamente el balanceador, su historial, eventos de puertos, estadísticas y auditorías.',
   },
+  ap: {
+    cleanup: '',
+    history: 'Elimina definitivamente el punto de acceso, sus enlaces en el mapa de radio, muestras SNMP y registro de caídas.',
+  },
 }
 
-const CHOICES: Array<{ value: Choice; title: string; icon: typeof Server; danger: boolean }> = [
-  { value: 'preserve_all', title: 'Solo desactivar', icon: Server, danger: false },
+const CHOICES: Array<{ value: Choice; title: string; icon: typeof Server; danger: boolean; apSupported?: boolean }> = [
+  { value: 'preserve_all', title: 'Solo desactivar', icon: Server, danger: false, apSupported: true },
   { value: 'remove_routeros', title: 'Eliminar la configuración en RouterOS y conservar los datos', icon: Server, danger: false },
-  { value: 'remove_history', title: 'Eliminar los datos históricos y conservar la configuración en RouterOS', icon: Database, danger: true },
+  { value: 'remove_history', title: 'Eliminar los datos históricos y conservar la configuración en RouterOS', icon: Database, danger: true, apSupported: true },
   { value: 'remove_all', title: 'Eliminar los datos históricos y la configuración en RouterOS', icon: Trash2, danger: true },
 ]
 
@@ -69,7 +73,9 @@ export function DeviceDeleteDialog({ kind, name, active, pending, error, onClose
         </div>
 
         <div className="space-y-3 overflow-y-auto p-5">
-          {CHOICES.filter((option) => active || option.value !== 'preserve_all').map(({ value, title, icon: Icon, danger }) => (
+          {CHOICES.filter((option) => (active || option.value !== 'preserve_all') && (kind !== 'ap' || option.apSupported)).map(({ value, title, icon: Icon, danger }) => {
+            const label = kind === 'ap' && value === 'remove_history' ? 'Eliminar definitivamente' : title
+            return (
             <label
               key={value}
               className={`flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition-colors ${choice === value ? (danger ? 'border-destructive bg-destructive/10' : 'border-brand-500 bg-brand-500/10') : 'border-border hover:border-border/80'}`}
@@ -77,11 +83,12 @@ export function DeviceDeleteDialog({ kind, name, active, pending, error, onClose
               <input type="radio" name="device-deletion" checked={choice === value} onChange={() => setChoice(value)} className="mt-1" />
               <Icon className={`mt-0.5 h-5 w-5 shrink-0 ${danger ? 'text-destructive' : 'text-brand-400'}`} />
               <span>
-                <span className="block text-sm font-semibold text-foreground">{title}</span>
+                <span className="block text-sm font-semibold text-foreground">{label}</span>
                 <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">{description(value)}</span>
               </span>
             </label>
-          ))}
+            )
+          })}
 
           {cleansDevice && kind === 'balanceador' && (
             <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-400">

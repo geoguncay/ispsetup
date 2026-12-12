@@ -4,6 +4,7 @@ Endpoints de la topología del mapa de radio: puntos de acceso (AP) y enlaces ed
 import uuid
 
 from fastapi import APIRouter, HTTPException, status
+from sqlalchemy.orm import selectinload
 
 from app.core.deps import AdminOnly, AdminOrTechnician, DBSession
 from app.models.client import Client
@@ -19,9 +20,36 @@ router = APIRouter(prefix="/map", tags=["map"])
 _NODE_MODELS = {"router": Router, "ap": MapAccessPoint, "client": Client}
 
 
+def _ap_to_map_read(ap: MapAccessPoint) -> AccessPointRead:
+    return AccessPointRead(
+        id=ap.id,
+        name=ap.name,
+        latitude=ap.latitude,
+        longitude=ap.longitude,
+        role="station" if ap.role == "station" else "ap",
+        link_mode="ptp" if ap.link_mode == "ptp" else "ptmp",
+        ip=ap.ip,
+        frequency_mhz=ap.frequency_mhz,
+        channel_width_mhz=ap.channel_width_mhz,
+        rotation_deg=ap.rotation_deg or 0,
+        status=ap.snmp_status.status if ap.snmp_status else None,
+    )
+
+
 @router.get("/access-points", response_model=list[AccessPointRead])
-def list_access_points(db: DBSession, _: AdminOrTechnician) -> list:
-    return db.query(MapAccessPoint).order_by(MapAccessPoint.name).all()
+def list_access_points(db: DBSession, _: AdminOrTechnician) -> list[AccessPointRead]:
+    aps = (
+        db.query(MapAccessPoint)
+        .options(selectinload(MapAccessPoint.snmp_status))
+        .filter(
+            MapAccessPoint.active.is_(True),
+            MapAccessPoint.latitude.isnot(None),
+            MapAccessPoint.longitude.isnot(None),
+        )
+        .order_by(MapAccessPoint.name)
+        .all()
+    )
+    return [_ap_to_map_read(ap) for ap in aps]
 
 
 def _check_node(db, ref: NodeRef) -> None:
@@ -35,6 +63,7 @@ def create_access_point(payload: AccessPointCreate, db: DBSession, _: AdminOrTec
         _check_node(db, payload.connect_to)
     ap = MapAccessPoint(
         name=payload.name.strip(), latitude=payload.latitude, longitude=payload.longitude,
+        link_mode="ptmp",
         ip=(payload.ip or "").strip() or None, frequency_mhz=payload.frequency_mhz,
         channel_width_mhz=payload.channel_width_mhz, rotation_deg=payload.rotation_deg or 0,
     )
@@ -55,12 +84,12 @@ def create_ptp(payload: PtpCreate, db: DBSession, _: AdminOrTechnician) -> dict:
         _check_node(db, payload.connect_to)
     ap = MapAccessPoint(
         name=payload.ap.name.strip(), latitude=payload.ap.latitude, longitude=payload.ap.longitude,
-        role="ap", ip=(payload.ap.ip or "").strip() or None, frequency_mhz=payload.frequency_mhz,
+        role="ap", link_mode="ptp", ip=(payload.ap.ip or "").strip() or None, frequency_mhz=payload.frequency_mhz,
         channel_width_mhz=payload.channel_width_mhz,
     )
     station = MapAccessPoint(
         name=payload.station.name.strip(), latitude=payload.station.latitude, longitude=payload.station.longitude,
-        role="station", ip=(payload.station.ip or "").strip() or None, frequency_mhz=payload.frequency_mhz,
+        role="station", link_mode="ptp", ip=(payload.station.ip or "").strip() or None, frequency_mhz=payload.frequency_mhz,
         channel_width_mhz=payload.channel_width_mhz,
     )
     db.add_all([ap, station])
@@ -138,11 +167,27 @@ def _validate_endpoints(db, link_id: uuid.UUID | None, st: str, sid: uuid.UUID, 
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Ya existe un enlace entre esos nodos")
 
 
+def _sync_client_ap_from_link(db, st: str, sid: uuid.UUID, tt: str, tid: uuid.UUID, *, clear: bool = False) -> None:
+    """Mantiene `Client.access_point_id` alineado con los enlaces `ap <-> client` editados en el mapa."""
+    if {st, tt} != {"ap", "client"}:
+        return
+    ap_id, client_id = (sid, tid) if st == "ap" else (tid, sid)
+    client = db.get(Client, client_id)
+    if not client:
+        return
+    if clear:
+        if client.access_point_id == ap_id:
+            client.access_point_id = None
+    else:
+        client.access_point_id = ap_id
+
+
 @router.post("/links", response_model=LinkRead, status_code=status.HTTP_201_CREATED)
 def create_link(payload: LinkCreate, db: DBSession, _: AdminOrTechnician) -> MapLink:
     _validate_endpoints(db, None, payload.source_type, payload.source_id, payload.target_type, payload.target_id)
     link = MapLink(**payload.model_dump())
     db.add(link)
+    _sync_client_ap_from_link(db, link.source_type, link.source_id, link.target_type, link.target_id)
     db.commit()
     db.refresh(link)
     return link
@@ -155,14 +200,17 @@ def update_link(link_id: uuid.UUID, payload: LinkUpdate, db: DBSession, _: Admin
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Enlace no encontrado")
     if (payload.source_type is None) != (payload.source_id is None) or (payload.target_type is None) != (payload.target_id is None):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="El tipo y el id del nodo van juntos")
+    old = (link.source_type, link.source_id, link.target_type, link.target_id)
     st = payload.source_type or link.source_type
     sid = payload.source_id or link.source_id
     tt = payload.target_type or link.target_type
     tid = payload.target_id or link.target_id
     _validate_endpoints(db, link.id, st, sid, tt, tid)
+    _sync_client_ap_from_link(db, *old, clear=True)
     link.source_type, link.source_id, link.target_type, link.target_id = st, sid, tt, tid
     if payload.kind is not None:
         link.kind = payload.kind
+    _sync_client_ap_from_link(db, st, sid, tt, tid)
     db.commit()
     db.refresh(link)
     return link
@@ -173,6 +221,7 @@ def delete_link(link_id: uuid.UUID, db: DBSession, _: AdminOrTechnician) -> None
     link = db.get(MapLink, link_id)
     if not link:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Enlace no encontrado")
+    _sync_client_ap_from_link(db, link.source_type, link.source_id, link.target_type, link.target_id, clear=True)
     db.delete(link)
     db.commit()
 

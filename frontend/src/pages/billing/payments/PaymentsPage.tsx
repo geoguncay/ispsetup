@@ -1,45 +1,128 @@
 /**
- * PaymentsPage — Pagos recibidos por periodo (día, semana, mes, trimestre,
- * semestre, año o rango personalizado) con totales por método de pago.
+ * PaymentsPage — Pagos y Cierre de Caja con estética alineada a Reportes:
+ * cobro rápido de ventanilla, métodos dinámicos, desglose por cobrador,
+ * trazabilidad de facturas/saldo a favor, anulación y exportación PDF/Excel/CSV.
  */
-import { useState } from 'react'
-import { useQuery, keepPreviousData } from '@tanstack/react-query'
+import { useEffect, useMemo, useState } from 'react'
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import {
-  DollarSign, RefreshCw, Calendar, ArrowUpRight, CreditCard, Wallet, Download, Clock, Landmark, User, FileText,
-  ChevronLeft, ChevronRight, Search
+  ArrowUpRight,
+  Ban,
+  ChevronLeft,
+  ChevronRight,
+  CreditCard,
+  DollarSign,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  Landmark,
+  Loader2,
+  PlusCircle,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Sparkles,
+  User,
+  Users,
+  Wallet,
 } from 'lucide-react'
 import api from '@/services/api'
-import { useDateFormat, useTimeFormat } from '@/hooks/useDateFormat'
+import { useAuthStore } from '@/stores/authStore'
+import { useCurrencySymbol, useDateFormat, useTimeFormat } from '@/hooks/useDateFormat'
+import { usePaymentMethods } from '@/hooks/usePaymentMethods'
+import { useToast } from '@/hooks/useToast'
+import { ToastContainer } from '@/components/Toast'
 import { formatDate, formatTime } from '@/lib/utils'
+import { KpiCard, ReportHeader } from '@/pages/reports/shared'
+import { formatCurrency } from '@/pages/billing/invoices/types'
+import {
+  BillingConfirmDialog,
+  type BillingConfirmRequest,
+} from '@/pages/clients/profile/billing/BillingConfirmDialog'
+import { QuickPaymentDialog } from './QuickPaymentDialog'
 
 type Period = 'day' | 'week' | 'month' | 'quarter' | 'semester' | 'year' | 'custom'
 
-const PERIODS: { id: Period; label: string; title: string }[] = [
-  { id: 'day', label: 'Hoy', title: 'Pagos del día' },
-  { id: 'week', label: 'Semana', title: 'Pagos de la semana' },
-  { id: 'month', label: 'Mes', title: 'Pagos del mes' },
-  { id: 'quarter', label: 'Trimestre', title: 'Pagos del trimestre' },
-  { id: 'semester', label: 'Semestre', title: 'Pagos del semestre' },
-  { id: 'year', label: 'Año', title: 'Pagos del año' },
-  { id: 'custom', label: 'Personalizado', title: 'Pagos del rango' },
+const PERIODS: { id: Period; label: string }[] = [
+  { id: 'day', label: 'Hoy' },
+  { id: 'week', label: 'Semana' },
+  { id: 'month', label: 'Mes' },
+  { id: 'quarter', label: 'Trimestre' },
+  { id: 'semester', label: 'Semestre' },
+  { id: 'year', label: 'Año' },
+  { id: 'custom', label: 'Personalizado' },
 ]
 
-const PAGE_SIZE = 25
+interface PaymentAllocation {
+  invoice_id: string
+  period?: string | null
+  amount: number
+}
+
+interface PaymentTransaction {
+  id: string
+  client_id: string
+  invoice_id: string | null
+  user_id: string | null
+  amount: number
+  payment_date: string
+  method: string
+  status: string
+  notes: string | null
+  client_name: string | null
+  client_cedula: string | null
+  user_name: string | null
+  allocations: PaymentAllocation[]
+  credit_amount: number
+}
+
+interface CollectorSummary {
+  user_id: string | null
+  user_name: string
+  total: number
+  count: number
+}
 
 interface PaymentsResult {
   date_from?: string
   date_to?: string
   total_collected: number
   count: number
+  voided_count: number
+  voided_total: number
   breakdown: Record<string, number>
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  transactions: any[]
+  collectors: CollectorSummary[]
+  transactions: PaymentTransaction[]
 }
-const EMPTY_RESULT: PaymentsResult = { total_collected: 0, count: 0, breakdown: {}, transactions: [] }
-const MONTHS_PER_PERIOD: Partial<Record<Period, number>> = { month: 1, quarter: 3, semester: 6, year: 12 }
 
-/** "AAAA-MM-DD" en hora local (sin pasar por UTC). */
+const EMPTY_RESULT: PaymentsResult = {
+  total_collected: 0,
+  count: 0,
+  voided_count: 0,
+  voided_total: 0,
+  breakdown: {},
+  collectors: [],
+  transactions: [],
+}
+
+const MONTHS_PER_PERIOD: Partial<Record<Period, number>> = {
+  month: 1,
+  quarter: 3,
+  semester: 6,
+  year: 12,
+}
+
+const METHOD_ACCENTS: Record<
+  string,
+  { accent: string; icon: React.ComponentType<{ className?: string }> }
+> = {
+  cash: { accent: 'text-emerald-400', icon: Wallet },
+  transfer: { accent: 'text-brand-300', icon: Landmark },
+  card: { accent: 'text-purple-400', icon: CreditCard },
+  deposit: { accent: 'text-cyan-400', icon: ArrowUpRight },
+}
+
 function toISODate(d: Date): string {
   const m = String(d.getMonth() + 1).padStart(2, '0')
   const day = String(d.getDate()).padStart(2, '0')
@@ -51,7 +134,6 @@ function parseISODate(iso: string): Date {
   return new Date(y, m - 1, d)
 }
 
-/** Desplaza la fecha de referencia un periodo hacia atrás (-1) o adelante (+1). */
 function shiftRef(period: Period, ref: Date, dir: -1 | 1): Date {
   if (period === 'day') return new Date(ref.getFullYear(), ref.getMonth(), ref.getDate() + dir)
   if (period === 'week') return new Date(ref.getFullYear(), ref.getMonth(), ref.getDate() + 7 * dir)
@@ -59,43 +141,102 @@ function shiftRef(period: Period, ref: Date, dir: -1 | 1): Date {
   return new Date(ref.getFullYear(), ref.getMonth() + months * dir, 1)
 }
 
+function extractFilename(header: string | undefined, fallback: string): string {
+  if (!header) return fallback
+  const match = header.match(/filename="?([^";]+)"?/i)
+  return match?.[1] ?? fallback
+}
+
+function triggerBlobDownload(blob: Blob, filename: string) {
+  const url = window.URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.setAttribute('download', filename)
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.URL.revokeObjectURL(url)
+}
+
 export function PaymentsPage() {
-  const [receiptLoadingMap, setReceiptLoadingMap] = useState<Record<string, boolean>>({})
+  const queryClient = useQueryClient()
+  const { user } = useAuthStore()
+  const isAdmin = user?.role === 'admin'
   const dateFormat = useDateFormat()
   const timeFormat = useTimeFormat()
+  const currencySymbol = useCurrencySymbol()
+  const { methods, labelFor } = usePaymentMethods()
+  const { toasts, addToast, removeToast } = useToast()
+  const money = (v: number) => formatCurrency(v, currencySymbol)
 
+  // Filtros
   const [period, setPeriod] = useState<Period>('day')
   const [refDate, setRefDate] = useState<Date>(() => new Date())
   const [customFrom, setCustomFrom] = useState(() => toISODate(new Date()))
   const [customTo, setCustomTo] = useState(() => toISODate(new Date()))
   const [method, setMethod] = useState('')
+  const [collectorId, setCollectorId] = useState('')
+  const [includeVoided, setIncludeVoided] = useState(false)
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(25)
+
+  // UI interactiva
+  const [quickPayOpen, setQuickPayOpen] = useState(false)
+  const [confirmRequest, setConfirmRequest] = useState<BillingConfirmRequest | null>(null)
+  const [receiptLoadingMap, setReceiptLoadingMap] = useState<Record<string, boolean>>({})
+  const [exporting, setExporting] = useState<'pdf' | 'xlsx' | 'csv' | null>(null)
+
+  // Debounce búsqueda
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setSearch(searchInput.trim())
+      setPage(1)
+    }, 300)
+    return () => window.clearTimeout(t)
+  }, [searchInput])
 
   const isCustom = period === 'custom'
   const customInvalid = isCustom && (!customFrom || !customTo || customFrom > customTo)
   const todayISO = toISODate(new Date())
   const atPresent = !isCustom && toISODate(shiftRef(period, refDate, 1)) > todayISO
 
-  const { data: cashData = EMPTY_RESULT, isLoading, isFetching, refetch } = useQuery({
-    queryKey: ['payments', period, toISODate(refDate), customFrom, customTo, method, search, page],
+  const queryParams = useMemo(() => {
+    const params: Record<string, string | number | boolean> = { period }
+    if (isCustom) {
+      params.date_from = customFrom
+      params.date_to = customTo
+    } else {
+      params.date = toISODate(refDate)
+    }
+    if (method) params.method = method
+    if (collectorId) params.user_id = collectorId
+    if (search) params.search = search
+    if (includeVoided) params.include_voided = true
+    return params
+  }, [period, isCustom, customFrom, customTo, refDate, method, collectorId, search, includeVoided])
+
+  const {
+    data: cashData = EMPTY_RESULT,
+    isLoading,
+  } = useQuery({
+    queryKey: ['payments', queryParams, page, pageSize],
     enabled: !customInvalid,
     placeholderData: keepPreviousData,
     queryFn: async (): Promise<PaymentsResult> => {
-      const params: Record<string, string | number> = { period, page, page_size: PAGE_SIZE }
-      if (isCustom) {
-        params.date_from = customFrom
-        params.date_to = customTo
-      } else {
-        params.date = toISODate(refDate)
-      }
-      if (method) params.method = method
-      if (search) params.search = search
-      const { data } = await api.get('/payments', { params })
+      const { data } = await api.get('/payments', {
+        params: { ...queryParams, page, page_size: pageSize },
+      })
       return data
     },
   })
+
+  const refreshPayments = () => {
+    queryClient.invalidateQueries({ queryKey: ['payments'] })
+    queryClient.invalidateQueries({ queryKey: ['invoices-list'] })
+    queryClient.invalidateQueries({ queryKey: ['invoices'] })
+  }
 
   const changePeriod = (next: Period) => {
     setPeriod(next)
@@ -108,294 +249,599 @@ export function PaymentsPage() {
     setPage(1)
   }
 
-  // Descargar Recibo PDF
+  const hasExtraFilters = Boolean(method || collectorId || search || includeVoided)
+  const resetExtraFilters = () => {
+    setMethod('')
+    setCollectorId('')
+    setSearchInput('')
+    setSearch('')
+    setIncludeVoided(false)
+    setPage(1)
+  }
+
   const handleDownloadReceipt = async (paymentId: string) => {
-    setReceiptLoadingMap(prev => ({ ...prev, [paymentId]: true }))
+    setReceiptLoadingMap((prev) => ({ ...prev, [paymentId]: true }))
     try {
       const response = await api.get(`/payments/${paymentId}/receipt`, { responseType: 'blob' })
-      const blob = new Blob([response.data], { type: 'application/pdf' })
-      const url = window.URL.createObjectURL(blob)
-
-      const link = document.createElement('a')
-      link.href = url
-      link.setAttribute('download', `recibo_${paymentId.substring(0, 8).toUpperCase()}.pdf`)
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
-      window.URL.revokeObjectURL(url)
-    } catch (err) {
-      console.error(err)
-      alert('Error al descargar el comprobante en PDF')
+      const fallback = `recibo_${paymentId.slice(0, 8).toUpperCase()}.pdf`
+      const filename = extractFilename(response.headers['content-disposition'], fallback)
+      triggerBlobDownload(new Blob([response.data], { type: 'application/pdf' }), filename)
+    } catch {
+      addToast('Error al descargar el comprobante en PDF.', 'error')
     } finally {
-      setReceiptLoadingMap(prev => ({ ...prev, [paymentId]: false }))
+      setReceiptLoadingMap((prev) => ({ ...prev, [paymentId]: false }))
     }
   }
 
-  const { total_collected, breakdown, transactions } = cashData
-  const count: number = cashData.count ?? 0
-  const totalPages = Math.max(1, Math.ceil(count / PAGE_SIZE))
-  const periodTitle = PERIODS.find(p => p.id === period)?.title ?? 'Pagos'
+  const handleExport = async (format: 'pdf' | 'xlsx' | 'csv') => {
+    setExporting(format)
+    try {
+      const response = await api.get('/payments/export', {
+        params: { ...queryParams, format },
+        responseType: 'blob',
+      })
+      const mimeMap = {
+        pdf: 'application/pdf',
+        xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        csv: 'text/csv; charset=utf-8',
+      }
+      const fallback = format === 'csv' ? 'pagos.csv' : `cierre_caja.${format}`
+      const filename = extractFilename(response.headers['content-disposition'], fallback)
+      triggerBlobDownload(new Blob([response.data], { type: mimeMap[format] }), filename)
+      addToast(
+        `Archivo ${format === 'pdf' ? 'PDF' : format === 'xlsx' ? 'Excel' : 'CSV'} descargado correctamente.`,
+        'success',
+      )
+    } catch {
+      addToast('No se pudo exportar el cierre de caja.', 'error')
+    } finally {
+      setExporting(null)
+    }
+  }
+
+  const requestVoidPayment = (tx: PaymentTransaction) => {
+    setConfirmRequest({
+      title: `¿Anular pago de ${money(tx.amount)}?`,
+      message: `El pago de ${tx.client_name ?? 'este cliente'} dejará de contar en Caja y sus facturas volverán a reflejar el saldo pendiente. Si el pago generó saldo a favor ya utilizado, la anulación será rechazada.`,
+      confirmLabel: 'Anular pago',
+      run: async () => {
+        await api.post(`/payments/${tx.id}/void`)
+        refreshPayments()
+      },
+      successMessage: 'Pago anulado correctamente.',
+    })
+  }
+
+  const { total_collected, count, voided_count, voided_total, breakdown, collectors, transactions } = cashData
+  const listTotal = includeVoided ? count + voided_count : count
+  const totalPages = Math.max(1, Math.ceil(listTotal / pageSize))
+  const startRow = listTotal === 0 ? 0 : (page - 1) * pageSize + 1
+  const endRow = Math.min(page * pageSize, listTotal)
   const rangeLabel = cashData.date_from
-    ? (cashData.date_from === cashData.date_to
-        ? formatDate(parseISODate(cashData.date_from), dateFormat)
-        : `${formatDate(parseISODate(cashData.date_from), dateFormat)} – ${formatDate(parseISODate(cashData.date_to), dateFormat)}`)
+    ? cashData.date_from === cashData.date_to
+      ? formatDate(parseISODate(cashData.date_from), dateFormat)
+      : `${formatDate(parseISODate(cashData.date_from), dateFormat)} — ${formatDate(parseISODate(cashData.date_to ?? cashData.date_from), dateFormat)}`
     : ''
 
-  const cashTotal = breakdown.cash ?? 0
-  const transferTotal = breakdown.transfer ?? 0
-  const cardTotal = breakdown.card ?? 0
-  const depositTotal = breakdown.deposit ?? 0
+  const breakdownCards = useMemo(() => {
+    const standardOrder = ['cash', 'transfer', 'card', 'deposit']
+    const extras = Object.entries(breakdown)
+      .filter(([key, val]) => !standardOrder.includes(key) && val > 0)
+      .sort((a, b) => b[1] - a[1])
+      .map(([key]) => key)
+    const keys = [...standardOrder, ...extras]
+    return keys.map((key) => ({
+      key,
+      label: labelFor(key),
+      total: Number(breakdown[key] ?? 0),
+      style: METHOD_ACCENTS[key] ?? { accent: 'text-sky-400', icon: Sparkles },
+    }))
+  }, [breakdown, labelFor])
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="sm:text-2xl font-bold text-foreground flex items-center gap-2">
-            <Wallet className="w-6 h-6 text-cyan-400 animate-pulse" />
-            <span>Pagos</span>
-          </h1>
-        </div>
-      </div>
-
-      {/* Selector de periodo */}
-      <div className="glass-card p-4 space-y-3">
-        <div className="flex flex-wrap gap-2">
-          {PERIODS.map(p => (
+    <div className="space-y-4">
+      <ReportHeader
+        title="Pagos y Caja"
+        description="Cobro rápido de ventanilla, desglose por método y cobrador, y cierre de caja descargable."
+        icon={DollarSign}
+        periodLabel={rangeLabel || undefined}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
             <button
-              key={p.id}
-              onClick={() => changePeriod(p.id)}
-              className={`px-3 py-1.5 rounded-md text-xs font-semibold border transition-all cursor-pointer ${
-                period === p.id
-                  ? 'bg-primary/20 text-primary border-primary/40'
-                  : 'bg-secondary/30 text-muted-foreground border-border hover:text-foreground'
-              }`}
+              type="button"
+              disabled={exporting !== null || customInvalid}
+              onClick={() => handleExport('pdf')}
+              className="btn-secondary !py-1.5 !px-3 text-xs disabled:opacity-50"
+              title="Descargar Cierre de Caja en PDF"
             >
-              {p.label}
+              {exporting === 'pdf' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+              <span>PDF</span>
             </button>
-          ))}
-        </div>
+            <button
+              type="button"
+              disabled={exporting !== null || customInvalid}
+              onClick={() => handleExport('xlsx')}
+              className="btn-secondary !py-1.5 !px-3 text-xs disabled:opacity-50"
+              title="Descargar Excel con Pagos y Resumen de Caja"
+            >
+              {exporting === 'xlsx' ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />}
+              <span>Excel</span>
+            </button>
+            <button
+              type="button"
+              disabled={exporting !== null || customInvalid}
+              onClick={() => handleExport('csv')}
+              className="btn-secondary !py-1.5 !px-3 text-xs disabled:opacity-50"
+            >
+              {exporting === 'csv' ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileText className="w-4 h-4" />}
+              <span>CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setQuickPayOpen(true)}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs py-1.5 px-3.5 rounded-lg inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <PlusCircle className="w-4 h-4" />
+              <span>Registrar cobro</span>
+            </button>
+          </div>
+        }
+      />
 
-        <div className="flex flex-wrap items-center gap-3">
-          {isCustom ? (
-            <div className="flex items-center gap-2 text-xs">
-              <input type="date" value={customFrom} max={todayISO}
-                onChange={e => { setCustomFrom(e.target.value); setPage(1) }}
-                className="input-field font-sans text-xs cursor-pointer" />
-              <span className="text-muted-foreground">a</span>
-              <input type="date" value={customTo} max={todayISO}
-                onChange={e => { setCustomTo(e.target.value); setPage(1) }}
-                className="input-field font-sans text-xs cursor-pointer" />
-              {customInvalid && <span className="text-red-400">Rango de fechas inválido</span>}
-            </div>
-          ) : (
-            <div className="flex items-center gap-2">
-              <button onClick={() => goTo(-1)} aria-label="Periodo anterior"
-                className="p-1.5 rounded-md border border-border bg-secondary/30 hover:bg-secondary/60 cursor-pointer">
-                <ChevronLeft className="w-4 h-4" />
+      {/* ── Filtros (estilo Reportes) ── */}
+      <div className="glass-card p-4 space-y-3">
+        {/* Fila 1: Periodo + navegación */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {PERIODS.map((p) => {
+              const active = period === p.id
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => changePeriod(p.id)}
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-brand-500/20 text-brand-300 border-brand-500/40'
+                      : 'bg-secondary/20 text-muted-foreground border-border/50 hover:text-foreground hover:bg-secondary/40'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              )
+            })}
+          </div>
+
+          {!isCustom && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => goTo(-1)}
+                aria-label="Periodo anterior"
+                className="p-1.5 rounded-md border border-border/60 bg-secondary/20 hover:bg-secondary/50 text-foreground cursor-pointer"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
               </button>
-              <span className="text-sm font-semibold text-foreground min-w-[11rem] text-center">{rangeLabel || '…'}</span>
-              <button onClick={() => goTo(1)} disabled={atPresent} aria-label="Periodo siguiente"
-                className="p-1.5 rounded-md border border-border bg-secondary/30 hover:bg-secondary/60 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
-                <ChevronRight className="w-4 h-4" />
+              <span className="text-xs font-medium text-foreground min-w-[9.5rem] text-center font-mono">
+                {rangeLabel || '…'}
+              </span>
+              <button
+                type="button"
+                onClick={() => goTo(1)}
+                disabled={atPresent}
+                aria-label="Periodo siguiente"
+                className="p-1.5 rounded-md border border-border/60 bg-secondary/20 hover:bg-secondary/50 text-foreground cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
               </button>
             </div>
           )}
+        </div>
 
-          <select value={method} onChange={e => { setMethod(e.target.value); setPage(1) }}
-            className="input-field text-xs w-auto cursor-pointer">
-            <option value="">Todos los métodos</option>
-            <option value="cash">Efectivo</option>
-            <option value="transfer">Transferencia</option>
-            <option value="card">Tarjeta</option>
-            <option value="deposit">Depósito</option>
-          </select>
+        {/* Fila 2: Campos etiquetados compactos */}
+        <div className="flex flex-wrap items-end gap-2 pt-1 border-t border-border/40">
+          {isCustom && (
+            <>
+              <div className="flex flex-col gap-1">
+                <label className="text-[10px] uppercase tracking-wider text-muted-foreground">Desde</label>
+                <input
+                  type="date"
+                  value={customFrom}
+                  max={todayISO}
+                  onChange={(e) => { setCustomFrom(e.target.value); setPage(1) }}
+                  className="input-field !py-1.5 text-xs"
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-[10px] uppercase tracking-wider text-muted-foreground">Hasta</label>
+                <input
+                  type="date"
+                  value={customTo}
+                  max={todayISO}
+                  onChange={(e) => { setCustomTo(e.target.value); setPage(1) }}
+                  className="input-field !py-1.5 text-xs"
+                />
+              </div>
+            </>
+          )}
 
-          <form
-            onSubmit={e => { e.preventDefault(); setSearch(searchInput.trim()); setPage(1) }}
-            className="relative"
+          <div className="flex flex-col gap-1 flex-1 min-w-[200px]">
+            <label className="text-[10px] uppercase tracking-wider text-muted-foreground">Buscar</label>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Cliente, cédula o referencia..."
+                className="input-field !py-1.5 !pl-8 text-xs w-full"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <label className="text-[10px] uppercase tracking-wider text-muted-foreground">Método</label>
+            <select
+              value={method}
+              onChange={(e) => { setMethod(e.target.value); setPage(1) }}
+              className="input-field !py-1.5 text-xs max-w-[160px]"
+            >
+              <option value="">Todos</option>
+              {methods.map((m) => (
+                <option key={m.value} value={m.value}>{m.label}</option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <label className="text-[10px] uppercase tracking-wider text-muted-foreground">Cobrador</label>
+            <select
+              value={collectorId}
+              onChange={(e) => { setCollectorId(e.target.value); setPage(1) }}
+              className="input-field !py-1.5 text-xs max-w-[180px]"
+            >
+              <option value="">Todos</option>
+              {collectors
+                .filter((c) => Boolean(c.user_id))
+                .map((c) => (
+                  <option key={c.user_id!} value={c.user_id!}>
+                    {c.user_name} ({money(c.total)})
+                  </option>
+                ))}
+            </select>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => { setIncludeVoided((v) => !v); setPage(1) }}
+            className={`px-2.5 py-1.5 rounded-md text-xs font-medium border transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+              includeVoided
+                ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                : 'bg-secondary/20 text-muted-foreground border-border/50 hover:text-foreground hover:bg-secondary/40'
+            }`}
           >
-            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-            <input
-              value={searchInput}
-              onChange={e => {
-                setSearchInput(e.target.value)
-                if (e.target.value === '' && search) { setSearch(''); setPage(1) }
-              }}
-              placeholder="Buscar cliente…"
-              className="input-field text-xs pl-8 w-48"
-            />
-          </form>
+            <Ban className="w-3.5 h-3.5" />
+            <span>Anulados{voided_count > 0 ? ` (${voided_count})` : ''}</span>
+          </button>
+
+          {hasExtraFilters && (
+            <button
+              type="button"
+              onClick={resetExtraFilters}
+              className="btn-secondary !py-1.5 !px-2.5 text-xs"
+              title="Limpiar filtros"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
+
+        {customInvalid && (
+          <p className="text-xs text-red-400">La fecha «Desde» no puede ser posterior a «Hasta».</p>
+        )}
       </div>
 
-      {/* Grid de Totales en Glassmorphism */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-        {/* TOTAL GENERAL */}
-        <div className="glass-card p-5 border border-primary/20 relative overflow-hidden bg-primary/5">
-          <div className="flex justify-between items-start">
-            <div className="space-y-1">
-              <span className="text-xs font-semibold text-primary block">Total Recaudado</span>
-              <p className="text-2xl font-black text-foreground font-mono">${Number(total_collected).toFixed(2)}</p>
-            </div>
-            <div className="p-2 bg-primary/20 rounded-lg text-primary">
-              <DollarSign className="w-5 h-5" />
-            </div>
-          </div>
-          <div className="mt-4 flex items-center text-[10px] text-muted-foreground gap-1">
-            <Clock className="w-3.5 h-3.5" /> {rangeLabel} · {count} {count === 1 ? 'pago' : 'pagos'}
-          </div>
-        </div>
+      {/* ── KPIs (estilo KpiCard de Reportes) ── */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        <KpiCard
+          label="Total Recaudado"
+          value={money(Number(total_collected))}
+          icon={DollarSign}
+          accent="text-emerald-400"
+          sublabel={
+            voided_count > 0
+              ? `${count} pago${count === 1 ? '' : 's'} · ${voided_count} anulado${voided_count === 1 ? '' : 's'} (${money(voided_total)})`
+              : `${count} ${count === 1 ? 'pago vigente' : 'pagos vigentes'}`
+          }
+        />
 
-        {/* EFECTIVO */}
-        <div className="glass-card p-5 relative overflow-hidden">
-          <div className="flex justify-between items-start">
-            <div className="space-y-1">
-              <span className="text-xs font-semibold text-muted-foreground block">Efectivo</span>
-              <p className="text-2xl font-black text-emerald-400 font-mono">${Number(cashTotal).toFixed(2)}</p>
-            </div>
-            <div className="p-2 bg-emerald-500/10 rounded-lg text-emerald-400">
-              <Wallet className="w-5 h-5" />
-            </div>
-          </div>
-        </div>
-
-        {/* TRANSFERENCIA */}
-        <div className="glass-card p-5 relative overflow-hidden">
-          <div className="flex justify-between items-start">
-            <div className="space-y-1">
-              <span className="text-xs font-semibold text-muted-foreground block">Transferencia Bancaria</span>
-              <p className="text-2xl font-black text-brand-300 font-mono">${Number(transferTotal).toFixed(2)}</p>
-            </div>
-            <div className="p-2 bg-brand-500/10 rounded-lg text-brand-400">
-              <Landmark className="w-5 h-5" />
-            </div>
-          </div>
-        </div>
-
-        {/* TARJETA */}
-        <div className="glass-card p-5 relative overflow-hidden">
-          <div className="flex justify-between items-start">
-            <div className="space-y-1">
-              <span className="text-xs font-semibold text-muted-foreground block">Tarjeta Crédito / Débito</span>
-              <p className="text-2xl font-black text-purple-400 font-mono">${Number(cardTotal).toFixed(2)}</p>
-            </div>
-            <div className="p-2 bg-purple-500/10 rounded-lg text-purple-400">
-              <CreditCard className="w-5 h-5" />
-            </div>
-          </div>
-        </div>
-
-        {/* DEPOSITOS */}
-        <div className="glass-card p-5 relative overflow-hidden">
-          <div className="flex justify-between items-start">
-            <div className="space-y-1">
-              <span className="text-xs font-semibold text-muted-foreground block">Depósitos en Cuenta</span>
-              <p className="text-2xl font-black text-cyan-400 font-mono">${Number(depositTotal).toFixed(2)}</p>
-            </div>
-            <div className="p-2 bg-cyan-500/10 rounded-lg text-cyan-400">
-              <ArrowUpRight className="w-5 h-5" />
-            </div>
-          </div>
-        </div>
+        {breakdownCards.map((card) => {
+          const Icon = card.style.icon
+          const isActive = method === card.key
+          return (
+            <button
+              key={card.key}
+              type="button"
+              onClick={() => { setMethod(isActive ? '' : card.key); setPage(1) }}
+              className={`glass-card p-4 flex flex-col justify-between text-left transition-all cursor-pointer hover:border-brand-500/40 ${
+                isActive ? 'ring-1 ring-brand-400/60 border-brand-500/50 bg-brand-500/5' : ''
+              }`}
+            >
+              <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-muted-foreground min-w-0">
+                <Icon className="w-3.5 h-3.5 flex-shrink-0" />
+                <span className="truncate">{card.label}</span>
+              </div>
+              <div className={`text-lg sm:text-xl font-bold mt-1.5 font-mono ${card.style.accent}`}>
+                {money(card.total)}
+              </div>
+              <p className="text-[11px] text-muted-foreground mt-1 truncate">
+                {total_collected > 0
+                  ? `${((card.total / total_collected) * 100).toFixed(1)}% del total`
+                  : '0.0% del total'}
+              </p>
+            </button>
+          )
+        })}
       </div>
 
-      {/* Ledger del Historial de Cobros de Hoy */}
-      <div className="space-y-4">
-        <h3 className="text-sm font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-2">
-          <Calendar className="w-4 h-4" /> {periodTitle}
-        </h3>
+      {/* ── Resumen por cobrador ── */}
+      {collectors.length > 0 && (
+        <div className="glass-card px-4 py-2.5 flex flex-wrap items-center gap-2">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground inline-flex items-center gap-1.5 mr-1">
+            <Users className="w-3.5 h-3.5 text-brand-400" />
+            Por cobrador:
+          </span>
+          {collectors.map((col) => {
+            const clickable = Boolean(col.user_id)
+            const active = clickable && collectorId === col.user_id
+            return (
+              <button
+                key={col.user_id ?? 'system'}
+                type="button"
+                disabled={!clickable}
+                onClick={() => {
+                  if (!col.user_id) return
+                  setCollectorId(active ? '' : col.user_id)
+                  setPage(1)
+                }}
+                className={`inline-flex items-center gap-2 px-2.5 py-1 rounded-md text-xs border transition-colors ${
+                  active
+                    ? 'bg-brand-500/20 border-brand-500/40 text-brand-300'
+                    : clickable
+                      ? 'bg-secondary/20 border-border/50 text-muted-foreground hover:text-foreground hover:bg-secondary/40 cursor-pointer'
+                      : 'bg-secondary/10 border-border/40 text-muted-foreground cursor-default'
+                }`}
+              >
+                <span className="font-medium text-foreground">{col.user_name}</span>
+                <span className="font-mono font-bold text-emerald-400">{money(col.total)}</span>
+                <span className="text-[10px] text-muted-foreground">({col.count})</span>
+              </button>
+            )
+          })}
+        </div>
+      )}
 
-        {isLoading ? (
-          <div className="text-center py-20 glass-card flex flex-col items-center justify-center gap-3 text-muted-foreground">
-            <RefreshCw className="w-8 h-8 animate-spin text-primary" />
-            <span className="text-sm font-medium">Consultando pagos...</span>
-          </div>
-        ) : transactions.length === 0 ? (
-          <div className="text-center py-16 glass-card text-muted-foreground text-sm flex flex-col items-center gap-2">
-            <DollarSign className="w-12 h-12 text-muted-foreground/30" />
-            No hay pagos registrados en este periodo.
-          </div>
-        ) : (
-          <div className="glass-card overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Fecha</th>
-                    <th>Cliente</th>
-                    <th>Factura Relacionada</th>
-                    <th>Método</th>
-                    <th>Cobrado Por</th>
-                    <th>Referencia / Notas</th>
-                    <th>Monto</th>
-                    <th className="text-right">Comprobante</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {transactions.map((tx) => (
-                    <tr key={tx.id} className="hover:bg-secondary/20 transition-all text-sm">
-                      <td className="font-mono text-xs text-muted-foreground">
-                        {formatDate(tx.payment_date, dateFormat)} {formatTime(tx.payment_date, timeFormat)}
+      {/* ── Tabla de pagos ── */}
+      {isLoading ? (
+        <div className="glass-card p-12 flex items-center justify-center gap-2 text-muted-foreground text-sm">
+          <Loader2 className="w-5 h-5 animate-spin text-brand-400" />
+          <span>Consultando pagos...</span>
+        </div>
+      ) : transactions.length === 0 ? (
+        <div className="glass-card p-12 text-center text-muted-foreground text-sm flex flex-col items-center gap-2">
+          <DollarSign className="w-10 h-10 text-muted-foreground/30" />
+          <p>No hay pagos registrados con los filtros seleccionados.</p>
+          {hasExtraFilters && (
+            <button type="button" onClick={resetExtraFilters} className="mt-1 btn-secondary !py-1.5 text-xs">
+              Limpiar filtros
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="glass-card overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Fecha</th>
+                  <th>Cliente</th>
+                  <th>Aplicación</th>
+                  <th>Método</th>
+                  <th className="hidden lg:table-cell">Cobrado por</th>
+                  <th className="hidden xl:table-cell">Referencia / Notas</th>
+                  <th className="text-right">Monto</th>
+                  <th className="text-right">Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                {transactions.map((tx) => {
+                  const isVoided = tx.status === 'cancelled'
+                  return (
+                    <tr
+                      key={tx.id}
+                      className={`hover:bg-secondary/20 transition-colors text-sm ${
+                        isVoided ? 'opacity-60' : ''
+                      }`}
+                    >
+                      <td className="font-mono text-xs text-muted-foreground whitespace-nowrap">
+                        {formatDate(tx.payment_date, dateFormat)}{' '}
+                        {formatTime(tx.payment_date, timeFormat)}
                       </td>
+
                       <td>
                         <Link
-                          to={`/clients/${tx.client_id}`}
-                          className="font-bold text-foreground hover:text-primary transition-colors flex items-center gap-1.5"
+                          to={`/clients/${tx.client_id}?tab=billing`}
+                          className="font-semibold text-foreground hover:text-primary transition-colors flex items-center gap-1.5"
                         >
                           <User className="w-3.5 h-3.5 text-muted-foreground flex-shrink-0" />
-                          <span>{tx.client_name ?? 'Cliente N/A'}</span>
+                          <span className="truncate max-w-[180px]">{tx.client_name ?? 'Cliente N/A'}</span>
                         </Link>
+                        {tx.client_cedula && (
+                          <span className="text-[11px] font-mono text-muted-foreground block mt-0.5">
+                            {tx.client_cedula}
+                          </span>
+                        )}
                       </td>
+
                       <td>
-                        <span className="text-xs bg-secondary/50 px-2 py-0.5 rounded border border-border text-foreground font-medium flex items-center gap-1.5 w-fit">
-                          <FileText className="w-3 h-3 text-muted-foreground" />
-                          <span>{tx.invoice_id ? 'Factura Mensual' : 'Abono'}</span>
-                        </span>
-                      </td>
-                      <td className="capitalize font-medium text-foreground text-xs">{tx.method.replace("_", " ")}</td>
-                      <td className="text-xs font-medium text-foreground">
-                        <span className="text-muted-foreground">{tx.user_name ?? 'Sistema'}</span>
-                      </td>
-                      <td className="text-xs text-muted-foreground truncate max-w-xs">{tx.notes ?? '-'}</td>
-                      <td className="font-black text-brand-300 font-mono text-base">${Number(tx.amount).toFixed(2)}</td>
-                      <td className="text-right">
-                        <button
-                          disabled={receiptLoadingMap[tx.id]}
-                          onClick={() => handleDownloadReceipt(tx.id)}
-                          className="bg-primary/20 hover:bg-primary/30 text-primary border border-primary/30 font-semibold text-xs px-2.5 py-1.5 rounded-md inline-flex items-center gap-1.5 cursor-pointer transition-all disabled:opacity-50"
-                        >
-                          {receiptLoadingMap[tx.id] ? (
-                            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <div className="flex flex-wrap items-center gap-1">
+                          {tx.allocations && tx.allocations.length > 0 ? (
+                            tx.allocations.map((alloc) => (
+                              <span
+                                key={`${alloc.invoice_id}-${alloc.amount}`}
+                                className="text-[11px] bg-secondary/60 px-2 py-0.5 rounded border border-border text-foreground font-mono inline-flex items-center gap-1"
+                                title={`Aplicado ${money(alloc.amount)}`}
+                              >
+                                <FileText className="w-3 h-3 text-muted-foreground" />
+                                {alloc.period ?? 'Factura'}
+                              </span>
+                            ))
                           ) : (
-                            <Download className="w-3.5 h-3.5" />
+                            <span className="text-[11px] bg-secondary/50 px-2 py-0.5 rounded border border-border text-muted-foreground">
+                              {tx.invoice_id ? 'Factura' : 'Abono a cuenta'}
+                            </span>
                           )}
-                          <span>Comprobante PDF</span>
-                        </button>
+                          {tx.credit_amount > 0 && (
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30 font-mono font-semibold">
+                              +{money(tx.credit_amount)} a favor
+                            </span>
+                          )}
+                        </div>
+                      </td>
+
+                      <td className="font-medium text-foreground text-xs whitespace-nowrap">
+                        {labelFor(tx.method)}
+                      </td>
+
+                      <td className="hidden lg:table-cell text-xs text-muted-foreground whitespace-nowrap">
+                        {tx.user_name ?? 'Sistema'}
+                      </td>
+
+                      <td className="hidden xl:table-cell text-xs text-muted-foreground truncate max-w-[220px]">
+                        {tx.notes || '—'}
+                      </td>
+
+                      <td className="text-right whitespace-nowrap">
+                        <div className="inline-flex flex-col items-end">
+                          <span
+                            className={`font-bold font-mono text-sm ${
+                              isVoided ? 'line-through text-muted-foreground' : 'text-emerald-400'
+                            }`}
+                          >
+                            {money(Number(tx.amount))}
+                          </span>
+                          {isVoided && (
+                            <span className="text-[9px] px-1.5 py-0 rounded-full bg-rose-500/15 text-rose-400 border border-rose-500/30 font-bold uppercase">
+                              Anulado
+                            </span>
+                          )}
+                        </div>
+                      </td>
+
+                      <td className="text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            disabled={receiptLoadingMap[tx.id]}
+                            onClick={() => handleDownloadReceipt(tx.id)}
+                            title="Descargar recibo PDF"
+                            className="bg-primary/15 hover:bg-primary/25 text-primary border border-primary/30 font-semibold text-xs px-2.5 py-1.5 rounded-md inline-flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50"
+                          >
+                            {receiptLoadingMap[tx.id] ? (
+                              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Download className="w-3.5 h-3.5" />
+                            )}
+                            <span className="hidden sm:inline">Recibo</span>
+                          </button>
+
+                          {isAdmin && !isVoided && (
+                            <button
+                              type="button"
+                              onClick={() => requestVoidPayment(tx)}
+                              title="Anular pago"
+                              className="p-1.5 rounded-md bg-secondary/60 hover:bg-rose-500/15 text-muted-foreground hover:text-rose-400 border border-border hover:border-rose-500/30 transition-colors cursor-pointer"
+                            >
+                              <Ban className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Paginación */}
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-t border-border text-xs text-muted-foreground">
+            <div className="flex items-center gap-3">
+              <span>
+                Mostrando <strong className="text-foreground">{startRow}–{endRow}</strong> de{' '}
+                <strong className="text-foreground">{listTotal}</strong> registro{listTotal === 1 ? '' : 's'}
+              </span>
+              <select
+                value={pageSize}
+                onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1) }}
+                aria-label="Filas por página"
+                className="bg-secondary/40 border border-border rounded-md px-2 py-1 text-xs text-foreground"
+              >
+                <option value={25}>25 / pág.</option>
+                <option value={50}>50 / pág.</option>
+                <option value={100}>100 / pág.</option>
+              </select>
             </div>
+
             {totalPages > 1 && (
-              <div className="flex items-center justify-between px-4 py-3 border-t border-border text-xs text-muted-foreground">
-                <span>Página {page} de {totalPages} · {count} pagos</span>
-                <div className="flex gap-2">
-                  <button disabled={page <= 1} onClick={() => setPage(p => p - 1)}
-                    className="px-2.5 py-1 rounded-md border border-border bg-secondary/30 hover:bg-secondary/60 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
-                    Anterior
-                  </button>
-                  <button disabled={page >= totalPages} onClick={() => setPage(p => p + 1)}
-                    className="px-2.5 py-1 rounded-md border border-border bg-secondary/30 hover:bg-secondary/60 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
-                    Siguiente
-                  </button>
-                </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-border bg-secondary/30 hover:bg-secondary/60 text-foreground disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  Anterior
+                </button>
+                <span className="font-mono text-foreground">{page} / {totalPages}</span>
+                <button
+                  type="button"
+                  disabled={page >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-border bg-secondary/30 hover:bg-secondary/60 text-foreground disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  Siguiente
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
               </div>
             )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
+
+      {/* Modales */}
+      <QuickPaymentDialog
+        isOpen={quickPayOpen}
+        onClose={() => setQuickPayOpen(false)}
+        onSuccess={(payment) => {
+          refreshPayments()
+          const creditPart = payment.credit_amount && payment.credit_amount > 0
+            ? ` · ${money(payment.credit_amount)} a favor`
+            : ''
+          addToast(
+            `Cobro de ${money(payment.amount)} registrado${payment.client_name ? ` para ${payment.client_name}` : ''}${creditPart}.`,
+            'success',
+          )
+        }}
+      />
+
+      <BillingConfirmDialog
+        request={confirmRequest}
+        onClose={() => setConfirmRequest(null)}
+        onDone={(msg) => addToast(msg, 'success')}
+      />
+
+      <ToastContainer toasts={toasts} onClose={removeToast} />
     </div>
   )
 }

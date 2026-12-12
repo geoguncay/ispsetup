@@ -48,10 +48,12 @@ class AccessPointRead(BaseModel):
     latitude: float
     longitude: float
     role: ApRole = "ap"
+    link_mode: Literal["ptmp", "ptp"] = "ptmp"
     ip: str | None = None
     frequency_mhz: int | None = None
     channel_width_mhz: int | None = None
     rotation_deg: int = 0
+    status: str | None = None
 
 
 class PtpEnd(BaseModel):

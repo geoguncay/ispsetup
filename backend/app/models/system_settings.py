@@ -4,7 +4,7 @@ Modelo SQLAlchemy: SystemSettings (singleton — siempre un único registro).
 import uuid
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Integer, Numeric, String, Text, Uuid, false, func
+from sqlalchemy import JSON, Boolean, DateTime, Integer, Numeric, String, Text, Uuid, false, func, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -64,6 +64,11 @@ class SystemSettings(Base):
 
     # ISPSETUP (IP alcanzable desde los routers para Traffic Flow)
     ispsetup_server_ip: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    # ── Módulos opcionales en Dispositivos ──
+    # Controlan qué secciones aparecen en Dispositivos y si corren sus tareas de monitoreo.
+    devices_aps_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    devices_load_balancers_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
 
     # ── SNMP de los equipos de clientes (worker cpe_snmp) ──
     snmp_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")

@@ -8,6 +8,7 @@ import { createPortal } from 'react-dom'
 import { X, Loader2, DollarSign, FileText, CheckCircle } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
+import { usePaymentMethods } from '@/hooks/usePaymentMethods'
 
 interface PaymentRegisterDialogProps {
   isOpen: boolean
@@ -42,13 +43,13 @@ export function PaymentRegisterDialog({
   onSuccess,
 }: PaymentRegisterDialogProps) {
   const queryClient = useQueryClient()
+  const { methods } = usePaymentMethods()
 
   const [amount, setAmount] = useState<string>('')
   const [method, setMethod] = useState<string>('cash')
   const [notes, setNotes] = useState<string>('')
   const [paymentDate, setPaymentDate] = useState<string>('')
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
-  const [methods, setMethods] = useState<{ value: string; label: string }[]>([])
 
   // Sincronizar monto por defecto cuando se abre con una factura
   useEffect(() => {
@@ -57,34 +58,11 @@ export function PaymentRegisterDialog({
         ? String(invoice.balance_due ?? invoice.amount)
         : account && account.openBalance > 0 ? account.openBalance.toFixed(2) : '')
       setPaymentDate(new Date().toISOString().split('T')[0])
-
-      const saved = localStorage.getItem('isp_payment_methods')
-      let loadedMethods = [
-        { value: 'cash', label: 'Efectivo' },
-        { value: 'transfer', label: 'Transferencia' },
-        { value: 'card', label: 'Tarjeta' },
-        { value: 'deposit', label: 'Depósito' }
-      ]
-      if (saved) {
-        try {
-          loadedMethods = JSON.parse(saved)
-        } catch (e) {
-          // ignore
-        }
-      } else {
-        localStorage.setItem('isp_payment_methods', JSON.stringify(loadedMethods))
-      }
-      setMethods(loadedMethods)
-
-      if (loadedMethods.length > 0) {
-        setMethod(loadedMethods[0].value)
-      } else {
-        setMethod('cash')
-      }
+      setMethod(methods[0]?.value ?? 'cash')
       setNotes('')
       setErrorMsg(null)
     }
-  }, [invoice, account, isOpen])
+  }, [invoice, account, isOpen, methods])
 
   const registerMutation = useMutation({
     mutationFn: async () => {
@@ -104,6 +82,7 @@ export function PaymentRegisterDialog({
     onSuccess: (data) => {
       // Invalidar cache de queries afectadas para recargar datos reales
       queryClient.invalidateQueries({ queryKey: ['invoices'] })
+      queryClient.invalidateQueries({ queryKey: ['invoices-list'] })
       queryClient.invalidateQueries({ queryKey: ['client-invoices'] })
       queryClient.invalidateQueries({ queryKey: ['client-payments'] })
       queryClient.invalidateQueries({ queryKey: ['payments'] })

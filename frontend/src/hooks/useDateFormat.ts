@@ -23,3 +23,14 @@ export function useTimeFormat(): TimeFormat {
 
   return (data?.loc_time_format as TimeFormat) || '24H'
 }
+
+/** Símbolo de moneda configurado en Ajustes › Sistema › Localización (con fallback $). */
+export function useCurrencySymbol(): string {
+  const { data } = useQuery({
+    queryKey: ['localization-settings'],
+    queryFn: getLocalizationSettings,
+    staleTime: 10 * 60 * 1000,
+  })
+
+  return data?.loc_currency_symbol || '$'
+}

@@ -9,18 +9,26 @@ import { DeviceDeleteDialog, type DeviceDeletionOptions, type DeviceKind } from 
 interface Device {
   id: string
   name: string
-  ip: string
+  ip: string | null
   active: boolean
   site_name?: string | null
   status?: 'online' | 'offline' | 'tunnel_down' | 'degraded' | 'unknown' | null
   kind: DeviceKind
+  link_mode?: 'ptmp' | 'ptp'
 }
 
-const PATHS: Record<DeviceKind, string> = { router: '/routers', balanceador: '/load-balancers' }
+const PATHS: Record<DeviceKind, string> = {
+  router: '/routers',
+  balanceador: '/load-balancers',
+  ap: '/access-points',
+}
 
-async function fetchDevices(): Promise<Device[]> {
+async function fetchDevices(includeLoadBalancers: boolean, includeAps: boolean): Promise<Device[]> {
+  const kinds: DeviceKind[] = ['router']
+  if (includeLoadBalancers) kinds.push('balanceador')
+  if (includeAps) kinds.push('ap')
   const lists = await Promise.all(
-    (Object.keys(PATHS) as DeviceKind[]).map(async (kind) => {
+    kinds.map(async (kind) => {
       const { data } = await api.get(PATHS[kind], { params: { include_inactive: true } })
       return (data as Omit<Device, 'kind'>[]).map((device) => ({ ...device, kind }))
     }),
@@ -29,18 +37,24 @@ async function fetchDevices(): Promise<Device[]> {
   return lists.flat().sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name))
 }
 
-export function DeviceList() {
+export function DeviceList({
+  includeLoadBalancers = true,
+  includeAps = false,
+}: {
+  includeLoadBalancers?: boolean
+  includeAps?: boolean
+}) {
   const queryClient = useQueryClient()
   const [target, setTarget] = useState<Device | null>(null)
 
   const { data: devices = [], isLoading, isError } = useQuery({
-    queryKey: ['settings-devices'],
-    queryFn: fetchDevices,
+    queryKey: ['settings-devices', includeLoadBalancers, includeAps],
+    queryFn: () => fetchDevices(includeLoadBalancers, includeAps),
     refetchInterval: 15_000,
   })
 
   const refresh = () => {
-    for (const key of ['settings-devices', 'routers', 'load-balancers']) {
+    for (const key of ['settings-devices', 'routers', 'load-balancers', 'access-points', 'map-access-points', 'map-links']) {
       queryClient.invalidateQueries({ queryKey: [key] })
     }
   }
@@ -115,8 +129,16 @@ export function DeviceList() {
               {devices.map((device) => (
                 <tr key={device.id}>
                   <td className="font-semibold text-foreground">{device.name}</td>
-                  <td>{device.kind === 'router' ? 'Router' : 'Balanceador'}</td>
-                  <td className="font-mono text-xs text-muted-foreground">{device.ip}</td>
+                  <td>
+                    {device.kind === 'router'
+                      ? 'Router'
+                      : device.kind === 'balanceador'
+                        ? 'Balanceador'
+                        : device.link_mode === 'ptp'
+                          ? 'AP (PtP)'
+                          : 'AP (PtMP)'}
+                  </td>
+                  <td className="font-mono text-xs text-muted-foreground">{device.ip || '—'}</td>
                   <td className="text-muted-foreground">{device.site_name || '—'}</td>
                   <td>
                     <span className={`inline-block rounded-full border px-2 py-0.5 text-xs ${device.active ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400' : 'border-border bg-secondary/40 text-muted-foreground'}`}>

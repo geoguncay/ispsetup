@@ -66,6 +66,7 @@ class ClientBase(BaseModel):
     latitude: float | None = None
     longitude: float | None = None
     router_id: uuid.UUID
+    access_point_id: uuid.UUID | None = None
     # Método de aprovisionamiento en el router: "static" o "pppoe". No es el medio físico.
     access_method: str = Field(default="static")
     # Medio físico de acceso: "radio" | "fiber" | "unspecified".
@@ -128,6 +129,7 @@ class ClientUpdate(BaseModel):
     latitude: float | None = None
     longitude: float | None = None
     router_id: uuid.UUID | None = None
+    access_point_id: uuid.UUID | None = None
     access_method: str | None = None
     medium: str | None = None
     active: bool | None = None
@@ -283,6 +285,7 @@ class ClientResponse(ClientBase):
     # Campos enriquecidos
     plan_activo: PlanResponse | None = None
     router_name: str | None = None
+    access_point_name: str | None = None
     static_ip: StaticIPResponse | None = None
     pppoe_secret: PPPoESecretRead | None = None
     site_id: uuid.UUID | None = None

@@ -47,6 +47,8 @@ TASK_POLICY: dict[str, TaskPolicy] = {
     "app.workers.client_presence.check_client_presence": TaskPolicy(QUEUE_POLL, 50, 60, expires=60),
     # SNMP de las antenas/CPE: tick cada minuto; la ronda corre según el intervalo de Ajustes.
     "app.workers.cpe_snmp.poll_cpe_snmp": TaskPolicy(QUEUE_POLL, 100, 120, expires=60),
+    # SNMP de los puntos de acceso (APs PtP/PtMP): tick cada minuto si el módulo está activo.
+    "app.workers.ap_snmp.poll_ap_snmp": TaskPolicy(QUEUE_POLL, 100, 120, expires=60),
     # Resúmenes y reactivaciones/aplazos (cada 1–5 min).
     "app.workers.lb_traffic.rollup_lb_samples": TaskPolicy(QUEUE_DEFAULT, 240, 270, expires=300),
     "app.workers.suspension.process_scheduled_reactivations": TaskPolicy(QUEUE_DEFAULT, 50, 60, expires=60),

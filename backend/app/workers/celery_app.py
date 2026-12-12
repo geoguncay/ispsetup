@@ -26,6 +26,7 @@ celery_app = Celery(
         "app.workers.router_resources",
         "app.workers.client_presence",
         "app.workers.cpe_snmp",
+        "app.workers.ap_snmp",
         "app.workers.client_history",
     ],
 )
@@ -84,6 +85,11 @@ celery_app.conf.update(
         # solo corre cuando toca según el intervalo de Ajustes (snmp_interval_minutes).
         "poll-cpe-snmp": {
             "task": "app.workers.cpe_snmp.poll_cpe_snmp",
+            "schedule": 60.0,  # segundos
+        },
+        # Monitoreo SNMP de los puntos de acceso (APs PtP y PtMP) cuando el módulo está activo.
+        "poll-ap-snmp": {
+            "task": "app.workers.ap_snmp.poll_ap_snmp",
             "schedule": 60.0,  # segundos
         },
         # Historial de presencia de clientes: resumen por hora y día, y retención del detalle

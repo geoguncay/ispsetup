@@ -8,7 +8,7 @@ import { Navigate } from 'react-router-dom'
 import { useToast } from '@/hooks/useToast'
 import { ToastContainer } from '@/components/Toast'
 import { CompanySettingsTab } from '@/pages/settings/CompanySettingsTab'
-import { RouterSettingsTab } from '@/pages/settings/RouterSettingsTab'
+import { RouterSettingsTab } from '@/pages/settings/DeviceSettingsTab'
 import { BillingAndCollectionsTab } from '@/pages/settings/BillingAndCollectionsTab'
 import { SecurityAndAccessTab } from '@/pages/settings/SecurityAndAccessTab'
 import { Notifications } from '@/pages/settings/Notifications'
@@ -21,7 +21,7 @@ type NavItem = { id: TabType; icon: React.ComponentType<{ className?: string }>;
 type StatusMessage = { type: 'success' | 'error'; text: string } | null
 
 const NAV_ITEMS: NavItem[] = [
-  { id: 'company', icon: Building, label: 'Datos de la Empresa' },
+  { id: 'company', icon: Building, label: 'Empresa' },
   { id: 'router', icon: Router, label: 'Dispositivos' },
   { id: 'billing_collections', icon: Receipt, label: 'Facturación' },
   { id: 'security_access', icon: Shield, label: 'Seguridad' },

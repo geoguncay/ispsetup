@@ -124,7 +124,7 @@ export function LoginPage() {
             </h1>
             <p className="mt-4 text-muted-foreground text-sm">
               Administra tu red, clientes y servicios desde un solo lugar.
-            </p>  
+            </p>
           </div>
         </div>
 
@@ -145,10 +145,10 @@ export function LoginPage() {
                 <Wifi className="w-4 h-4 text-white" />
               )}
             </div>
-          <div>
-            <p className="font-bold text-foreground">{companyName}</p>
-            <p className="text-xs text-white text-muted-foreground">ISP<span className="font-bold text-red-500">SETUP</span></p>
-          </div>
+            <div>
+              <p className="font-bold text-foreground">{companyName}</p>
+              <p className="text-xs text-white text-muted-foreground">ISP<span className="font-bold text-red-500">SETUP</span></p>
+            </div>
           </div>
           <h2 className="text-2xl font-bold text-foreground mb-1">Iniciar sesión</h2>
           <p className="text-muted-foreground text-sm mb-8">

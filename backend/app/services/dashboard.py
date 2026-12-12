@@ -10,8 +10,9 @@ from collections import Counter
 from datetime import datetime, timedelta
 
 from sqlalchemy import case, func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
+from app.models.ap_monitoring import AccessPointSnmpStatus
 from app.models.audit_log import AuditLog
 from app.models.client import Client
 from app.models.inventory import InventoryItem
@@ -21,6 +22,7 @@ from app.models.map_topology import MapAccessPoint, MapLink
 from app.models.payment import ClientPayment
 from app.models.router import Router
 from app.models.suspension_log import SuspensionLog
+from app.models.system_settings import SystemSettings
 from app.services.audit_service import AuditAction
 from app.schemas.dashboard import (
     ActivityFeed,
@@ -154,7 +156,10 @@ def get_finance_summary(db: Session, now: datetime) -> FinanceSummary:
 
 def get_network_summary(db: Session) -> NetworkSummary:
     roles = dict(
-        db.query(MapAccessPoint.role, func.count(MapAccessPoint.id)).group_by(MapAccessPoint.role).all()
+        db.query(MapAccessPoint.role, func.count(MapAccessPoint.id))
+        .filter(MapAccessPoint.active.is_(True))
+        .group_by(MapAccessPoint.role)
+        .all()
     )
     kinds = dict(db.query(MapLink.kind, func.count(MapLink.id)).group_by(MapLink.kind).all())
     radio_clients = int(db.query(func.count(Client.id)).filter(Client.medium == "radio").scalar() or 0)
@@ -186,10 +191,19 @@ def get_map_points(
             id=lb.id, name=lb.name, latitude=lb.latitude, longitude=lb.longitude,
             kind="load_balancer", status=lb_status.get(str(lb.id), "unknown"),
         ))
-    for ap in db.query(MapAccessPoint):
+    for ap in (
+        db.query(MapAccessPoint)
+        .options(selectinload(MapAccessPoint.snmp_status))
+        .filter(
+            MapAccessPoint.active.is_(True),
+            MapAccessPoint.latitude.isnot(None),
+            MapAccessPoint.longitude.isnot(None),
+        )
+    ):
         points.append(MapPoint(
             id=ap.id, name=ap.name, latitude=ap.latitude, longitude=ap.longitude,
             kind="station" if ap.role == "station" else "ap",
+            status=ap.snmp_status.status if ap.snmp_status else None,
         ))
     return points
 
@@ -212,12 +226,26 @@ def build_alerts(
             detail=f"{infra_routers.offline} sin respuesta, {infra_routers.tunnel_down} con túnel caído",
             link="/routers",
         ))
+    cfg = db.query(SystemSettings).first()
+    lbs_enabled = True if cfg is None else bool(cfg.devices_load_balancers_enabled)
     lbs_down = infra_lbs.offline + infra_lbs.tunnel_down
-    if lbs_down:
+    if lbs_enabled and lbs_down:
         alerts.append(DashboardAlert(
             code="load_balancers_down", severity="critical", title="Balanceadores sin conexión",
             count=lbs_down, link="/load-balancers",
         ))
+    if cfg and cfg.devices_aps_enabled:
+        aps_down = (
+            db.query(func.count(AccessPointSnmpStatus.ap_id))
+            .join(MapAccessPoint, MapAccessPoint.id == AccessPointSnmpStatus.ap_id)
+            .filter(MapAccessPoint.active.is_(True), AccessPointSnmpStatus.status == "offline")
+            .scalar()
+        )
+        if aps_down:
+            alerts.append(DashboardAlert(
+                code="aps_down", severity="warning", title="APs sin conexión",
+                count=int(aps_down), link="/access-points",
+            ))
     if finance and finance.overdue_invoices:
         alerts.append(DashboardAlert(
             code="overdue_invoices", severity="warning", title="Facturas vencidas",

@@ -21,6 +21,8 @@ from app.core import database as db_module
 from app.core.database import Base
 from app.core.deps import get_db
 from app.core.security import hash_password
+from app.models.company import Company
+from app.models.system_settings import SystemSettings
 from app.models.user import User  # noqa: F401 — necesario para que Base conozca el modelo
 
 # ── Engine SQLite con StaticPool (misma conexión en todos los threads) ────────
@@ -302,5 +304,83 @@ def test_first_run_short_password(client: TestClient):
     r = client.post(
         "/api/auth/first-run",
         json={"name": "Dueño", "email": "owner@isp.com", "password": "short"},
+    )
+    assert r.status_code == 422
+
+
+def test_first_run_full_initial_configuration(client: TestClient):
+    db = TestingSessionLocal()
+    db.query(User).delete()
+    db.query(Company).delete()
+    db.query(SystemSettings).delete()
+    db.commit()
+    db.close()
+
+    r = client.post(
+        "/api/auth/first-run",
+        json={
+            "name": "Carlos Admin",
+            "email": "carlos@fibra.ec",
+            "password": "PasswordSegura123",
+            "company_name": "Fibra Norte S.A.",
+            "company_ruc": "1790012345001",
+            "company_phone": "+593 99 123 4567",
+            "company_address": "Av. Amazonas 123, Quito",
+            "company_email": "contacto@fibra.ec",
+            "loc_timezone": "America/Guayaquil",
+            "loc_locale": "es",
+            "loc_currency_code": "usd",
+            "loc_currency_symbol": "$",
+            "loc_date_format": "DD/MM/YYYY",
+            "loc_time_format": "24H",
+            "fiscal_tax_name": "IVA",
+            "fiscal_tax_rate": 15,
+            "fiscal_invoice_prefix": "FNE-",
+            "billing_generation_mode": "cutoff_date",
+            "billing_default_payment_day": 1,
+            "billing_default_grace_days": 5,
+            "suspension_automatic": False,
+        },
+    )
+    assert r.status_code == 201
+    token = r.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    comp = client.get("/api/company", headers=headers)
+    assert comp.status_code == 200
+    c = comp.json()
+    assert c["name"] == "Fibra Norte S.A."
+    assert c["ruc"] == "1790012345001"
+    assert c["phone"] == "+593 99 123 4567"
+    assert c["address"] == "Av. Amazonas 123, Quito"
+    assert c["email"] == "contacto@fibra.ec"
+
+    sys_cfg = client.get("/api/settings/system", headers=headers)
+    assert sys_cfg.status_code == 200
+    s = sys_cfg.json()
+    assert s["localization"]["loc_timezone"] == "America/Guayaquil"
+    assert s["localization"]["loc_currency_code"] == "USD"
+    assert s["localization"]["loc_currency_symbol"] == "$"
+    assert s["fiscal"]["fiscal_tax_name"] == "IVA"
+    assert s["fiscal"]["fiscal_tax_rate"] == 15.0
+    assert s["fiscal"]["fiscal_invoice_prefix"] == "FNE-"
+    assert s["billing"]["billing_generation_mode"] == "cutoff_date"
+    assert s["billing"]["billing_default_payment_day"] == 1
+    assert s["billing"]["billing_default_grace_days"] == 5
+    assert s["suspension"]["suspension_automatic"] is False
+    method_values = [m["value"] for m in s["catalogs"]["payment_methods"]]
+    assert method_values == ["cash", "transfer", "card", "deposit"]
+
+
+def test_first_run_invalid_timezone(client: TestClient):
+    _empty_users()
+    r = client.post(
+        "/api/auth/first-run",
+        json={
+            "name": "Dueño",
+            "email": "owner@isp.com",
+            "password": "PasswordSegura123",
+            "loc_timezone": "Mars/Olympus_Mons",
+        },
     )
     assert r.status_code == 422

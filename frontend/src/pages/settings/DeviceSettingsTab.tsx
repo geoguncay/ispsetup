@@ -2,14 +2,35 @@ import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Loader2, MapPin, Plus, Edit2, Trash2,
+  Loader2, MapPin, Plus, Edit2, Trash2, Radio, Shuffle,
 } from 'lucide-react'
 import api from '@/services/api'
+import {
+  getDeviceModulesSettings,
+  updateDeviceModulesSettings,
+  type DeviceModulesSettings,
+} from '@/services/systemSettings'
 import { SiteFormModal, type SiteItem } from '@/components/SiteFormModal'
 import { DeviceList } from './DeviceList'
 
 export function RouterSettingsTab() {
   const queryClient = useQueryClient()
+
+  // ── Módulos opcionales en Dispositivos (Balanceadores y APs) ─────────────
+  const { data: deviceModules, isLoading: loadingModules } = useQuery({
+    queryKey: ['device-modules-settings'],
+    queryFn: getDeviceModulesSettings,
+  })
+  const toggleModuleMutation = useMutation({
+    mutationFn: (patch: Partial<DeviceModulesSettings>) => updateDeviceModulesSettings(patch),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(['device-modules-settings'], updated)
+      queryClient.invalidateQueries({ queryKey: ['system-settings'] })
+      queryClient.invalidateQueries({ queryKey: ['settings-devices'] })
+    },
+  })
+  const lbEnabled = deviceModules?.devices_load_balancers_enabled ?? true
+  const apsEnabled = Boolean(deviceModules?.devices_aps_enabled)
 
   // ── Sitios ───────────────────────────────────────────────────────────────
   const [confirmDeleteSite, setConfirmDeleteSite] = useState<{ id: string; name: string } | null>(null)
@@ -29,7 +50,75 @@ export function RouterSettingsTab() {
   return (
     <div className="space-y-4">
 
-      <DeviceList />
+      {/* ── Sección: Módulos de Dispositivos (Balanceadores y APs) ────── */}
+      <div className="md:flex gap-4 glass-card p-6 divide-y divide-border/50">
+        {/* Balanceadores */}
+        <div className="flex flex-row sm:items-center justify-between gap-4 pb-5">
+          <div className="space-y-1">
+            <h3 className="text-lg font-semibold text-foreground flex items-center gap-2">
+              <Shuffle className="w-5 h-5 text-amber-400" />
+              Balanceadores de carga
+            </h3>
+            <p className="text-muted-foreground text-xs max-w-2xl">
+              Activa el apartado <strong>Balanceadores</strong> dentro de <strong>Dispositivos</strong> para
+              gestionar, configurar balanceo (PCC / Failover) y monitorear tus balanceadores MikroTik.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={lbEnabled}
+            aria-label="Activar apartado Balanceadores en Dispositivos"
+            disabled={loadingModules || toggleModuleMutation.isPending}
+            onClick={() => toggleModuleMutation.mutate({ devices_load_balancers_enabled: !lbEnabled })}
+            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none disabled:opacity-50 ${lbEnabled ? 'bg-brand-500' : 'bg-secondary'
+              }`}
+          >
+            <span
+              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${lbEnabled ? 'translate-x-5' : 'translate-x-0'
+                }`}
+            />
+          </button>
+        </div>
+
+        {/* Puntos de acceso (APs) */}
+        <div className="flex flex-row sm:items-center justify-between gap-4 pt-5">
+          <div className="space-y-1">
+            <h3 className="text-lg font-semibold text-foreground flex items-center gap-2">
+              <Radio className="w-5 h-5 text-brand-400" />
+              Puntos de acceso (APs)
+            </h3>
+            <p className="text-muted-foreground text-xs max-w-2xl">
+              Activa el apartado <strong>APs</strong> dentro de <strong>Dispositivos</strong> para agregar,
+              monitorear por SNMP y llevar control de tus sectores PtMP y enlaces PtP. Los equipos con coordenadas
+              se sincronizan automáticamente con <strong>Mapas → Radio</strong>.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={apsEnabled}
+            aria-label="Activar apartado APs en Dispositivos"
+            disabled={loadingModules || toggleModuleMutation.isPending}
+            onClick={() => toggleModuleMutation.mutate({ devices_aps_enabled: !apsEnabled })}
+            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none disabled:opacity-50 ${apsEnabled ? 'bg-brand-500' : 'bg-secondary'
+              }`}
+          >
+            <span
+              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${apsEnabled ? 'translate-x-5' : 'translate-x-0'
+                }`}
+            />
+          </button>
+        </div>
+
+        {toggleModuleMutation.isError && (
+          <p role="alert" className="text-xs text-destructive pt-3">
+            No se pudo actualizar la configuración de módulos de dispositivos.
+          </p>
+        )}
+      </div>
+
+      <DeviceList includeLoadBalancers={lbEnabled} includeAps={apsEnabled} />
 
       {/* ── Sección: Sitios ───────────────────────────────────────────── */}
       <div className="glass-card p-6 space-y-5">

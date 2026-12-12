@@ -1,13 +1,65 @@
-import { Wifi, Wand2, Copy, Check } from 'lucide-react'
-import { useState } from 'react'
+import { Wifi, Wand2, Copy, Check, Radio, Loader2 } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import type { ClientFormCtx } from '../useClientForm'
 import { generatePassword, suggestPppoeUsername } from '../credentials'
+import type { AccessPointDevice } from '@/services/accessPoints'
+import { RouterStatusBadge } from '@/pages/devices/shared/RouterStatusBadge'
 
+function formatApOptionLabel(ap: AccessPointDevice): string {
+  const m = ap.monitoring
+  const freq = m?.frequency_mhz ?? ap.frequency_mhz
+  const ssid = m?.ssid_detected ?? ap.ssid
+  const stations = m?.connected_stations
+  const parts = [
+    ap.link_mode === 'ptp' ? `${ap.name} (PtP)` : ap.name,
+    ap.site_name,
+    ssid,
+    freq ? `${freq} MHz` : null,
+    stations != null ? `${stations} est.` : null,
+  ].filter(Boolean)
+  return parts.join(' · ')
+}
 
-/** Paso 2: medio, router y método de IP (estática o PPPoE). */
+/** Paso 2: medio, AP (dinámico si es radioenlace), router y método de IP (estática o PPPoE). */
 export function StepConnection({ ctx }: { ctx: ClientFormCtx }) {
-  const { errors, register, routers, setValue, watch } = ctx
+  const {
+    errors, register, routers, accessPoints, loadingAccessPoints, accessPointsError,
+    watchMedium, setValue, watch,
+  } = ctx
   const [copied, setCopied] = useState(false)
+
+  const medium = watchMedium ?? watch('medium') ?? ''
+  const selectedRouterId = watch('router_id') ?? ''
+  const selectedApId = watch('access_point_id') ?? ''
+  const accessMethod = watch('access_method')
+
+  const selectedRouter = routers.find((r) => r.id === selectedRouterId)
+
+  // APs elegibles: sectores PtMP primero, luego APs PtP (excluye estaciones receptoras salvo que ya esté asignada).
+  const { matchingAps, otherAps } = useMemo(() => {
+    const eligible = accessPoints
+      .filter((ap) => ap.role !== 'station' || ap.id === selectedApId)
+      .sort((a, b) => {
+        if (a.link_mode !== b.link_mode) return a.link_mode === 'ptmp' ? -1 : 1
+        return a.name.localeCompare(b.name)
+      })
+    if (!selectedRouterId) {
+      return { matchingAps: eligible, otherAps: [] as AccessPointDevice[] }
+    }
+    const routerSiteId = selectedRouter?.site_id ?? null
+    const matched: AccessPointDevice[] = []
+    const rest: AccessPointDevice[] = []
+    for (const ap of eligible) {
+      const sameRouter = ap.router_id === selectedRouterId
+      const sameSite = Boolean(routerSiteId && ap.site_id && ap.site_id === routerSiteId)
+      if (sameRouter || sameSite) matched.push(ap)
+      else rest.push(ap)
+    }
+    return { matchingAps: matched, otherAps: rest }
+  }, [accessPoints, selectedRouterId, selectedRouter?.site_id, selectedApId])
+
+  const totalEligibleAps = matchingAps.length + otherAps.length
+  const selectedAp = accessPoints.find((ap) => ap.id === selectedApId) ?? null
 
   const fillUsername = () => {
     const suggestion = suggestPppoeUsername(watch('first_name') ?? '', watch('last_name') ?? '')
@@ -24,6 +76,7 @@ export function StepConnection({ ctx }: { ctx: ClientFormCtx }) {
       // Sin permiso de portapapeles: no hay nada que hacer.
     }
   }
+
   return (
     <div className="space-y-5 max-w-3xl mx-auto py-4 animate-fade-in">
       <div className="flex items-center gap-2 text-brand-400 text-xs font-semibold uppercase tracking-wider">
@@ -31,23 +84,120 @@ export function StepConnection({ ctx }: { ctx: ClientFormCtx }) {
       </div>
 
       <div className="glass-card p-6 border border-border/60 space-y-4 bg-secondary/10">
-        {/* Medio físico, Router y Método de asignación de IP */}
-        <div>
-          <label className="block text-sm font-medium text-foreground mb-1.5">Medio de conexión *</label>
-          <select {...register('medium')} className="input-field cursor-pointer font-sans">
-            <option value="" disabled>Seleccione el medio…</option>
-            <option value="radio">Radioenlace (WISP)</option>
-            <option value="fiber">Fibra óptica (GPON)</option>
-            <option value="unspecified" hidden>Sin especificar</option>
-          </select>
-          {errors.medium && <p className="text-xs text-destructive mt-1">{errors.medium.message}</p>}
-          {watch('medium') === 'unspecified' && !errors.medium && (
-            <p className="text-xs text-amber-500 mt-1">
-              Medio sin especificar — selecciona radioenlace o fibra para completar el registro.
-            </p>
+        {/* Fila 1: Medio de conexión + Selector dinámico de AP cuando es Radioenlace */}
+        <div className={`grid grid-cols-1 gap-4 font-sans ${medium === 'radio' ? 'sm:grid-cols-2' : ''}`}>
+          <div>
+            <label className="block text-sm font-medium text-foreground mb-1.5">Medio de conexión *</label>
+            <select
+              name="medium"
+              value={medium}
+              onChange={(e) => {
+                const next = e.target.value as 'radio' | 'fiber' | 'unspecified' | ''
+                setValue('medium', next, { shouldDirty: true, shouldValidate: true })
+                if (next !== 'radio') {
+                  setValue('access_point_id', '', { shouldDirty: true })
+                }
+              }}
+              className="input-field cursor-pointer font-sans"
+            >
+              <option value="" disabled>Seleccione el medio…</option>
+              <option value="radio">Radioenlace (WISP)</option>
+              <option value="fiber">Fibra óptica (GPON)</option>
+              <option value="unspecified" hidden>Sin especificar</option>
+            </select>
+            {errors.medium && <p className="text-xs text-destructive mt-1">{errors.medium.message}</p>}
+            {medium === 'unspecified' && !errors.medium && (
+              <p className="text-xs text-amber-500 mt-1">
+                Medio sin especificar — selecciona radioenlace o fibra para completar el registro.
+              </p>
+            )}
+          </div>
+
+          {medium === 'radio' && (
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+                  <Radio className="w-4 h-4 text-orange-400" />
+                  Punto de acceso (AP)
+                </label>
+                {loadingAccessPoints ? (
+                  <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                    <Loader2 className="w-3 h-3 animate-spin" /> Cargando…
+                  </span>
+                ) : (
+                  <span className="text-[11px] text-muted-foreground">
+                    {totalEligibleAps} {totalEligibleAps === 1 ? 'disponible' : 'disponibles'}
+                  </span>
+                )}
+              </div>
+
+              {accessPointsError ? (
+                <p className="text-xs text-destructive py-2">
+                  No se pudo cargar la lista de APs.
+                </p>
+              ) : !loadingAccessPoints && totalEligibleAps === 0 ? (
+                <p className="text-xs text-muted-foreground py-2">
+                  No hay APs registrados. Agrégalos en <strong>Dispositivos → APs</strong> o <strong>Mapas → Radio</strong>.
+                </p>
+              ) : (
+                <select
+                  name="access_point_id"
+                  value={selectedApId}
+                  onChange={(e) => {
+                    const apId = e.target.value
+                    setValue('access_point_id', apId, { shouldDirty: true, shouldValidate: true })
+                    const chosen = accessPoints.find((a) => a.id === apId)
+                    if (chosen?.router_id && !selectedRouterId) {
+                      setValue('router_id', chosen.router_id, { shouldDirty: true, shouldValidate: true })
+                    }
+                  }}
+                  className="input-field cursor-pointer font-sans"
+                >
+                  <option value="">Sin AP asignado</option>
+                  {selectedRouterId && matchingAps.length > 0 && otherAps.length > 0 ? (
+                    <>
+                      <optgroup label={`APs de ${selectedRouter?.name ?? 'este router / sitio'}`}>
+                        {matchingAps.map((ap) => (
+                          <option key={ap.id} value={ap.id}>{formatApOptionLabel(ap)}</option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="Otros APs disponibles">
+                        {otherAps.map((ap) => (
+                          <option key={ap.id} value={ap.id}>{formatApOptionLabel(ap)}</option>
+                        ))}
+                      </optgroup>
+                    </>
+                  ) : (
+                    [...matchingAps, ...otherAps].map((ap) => (
+                      <option key={ap.id} value={ap.id}>{formatApOptionLabel(ap)}</option>
+                    ))
+                  )}
+                </select>
+              )}
+
+              {selectedAp && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground mt-1.5">
+                  <RouterStatusBadge status={selectedAp.status ?? 'unknown'} size="sm" />
+                  {(selectedAp.monitoring?.ssid_detected ?? selectedAp.ssid) && (
+                    <span>
+                      SSID: <strong className="text-foreground font-mono">{selectedAp.monitoring?.ssid_detected ?? selectedAp.ssid}</strong>
+                    </span>
+                  )}
+                  {(selectedAp.monitoring?.frequency_mhz ?? selectedAp.frequency_mhz) && (
+                    <span className="font-mono">
+                      {selectedAp.monitoring?.frequency_mhz ?? selectedAp.frequency_mhz} MHz
+                    </span>
+                  )}
+                  {selectedAp.monitoring?.connected_stations != null && (
+                    <span>{selectedAp.monitoring.connected_stations} est.</span>
+                  )}
+                </div>
+              )}
+            </div>
           )}
         </div>
 
+        {/* Fila 2: Router y Método de asignación de IP */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 font-sans">
           <div>
             <label className="block text-sm font-medium text-foreground mb-1.5">Router *</label>
@@ -73,7 +223,7 @@ export function StepConnection({ ctx }: { ctx: ClientFormCtx }) {
         </div>
 
         {/* Campos condicionales para IP Estática */}
-        {watch('access_method') === 'static' && (
+        {accessMethod === 'static' && (
           <div className="space-y-4 border-l-2 border-brand-500 pl-4 py-1.5 mt-2 bg-brand-500/5 rounded-r-lg pr-3">
             <div>
               <label className="block text-sm font-medium text-foreground mb-1.5">Dirección IP *</label>
@@ -98,7 +248,7 @@ export function StepConnection({ ctx }: { ctx: ClientFormCtx }) {
         )}
 
         {/* Campos condicionales para PPPoE */}
-        {watch('access_method') === 'pppoe' && (
+        {accessMethod === 'pppoe' && (
           <div className="space-y-4 border-l-2 border-brand-500 pl-4 py-1.5 mt-2 bg-brand-500/5 rounded-r-lg pr-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>

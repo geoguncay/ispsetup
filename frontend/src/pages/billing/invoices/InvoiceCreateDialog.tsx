@@ -12,6 +12,7 @@ import { computeSuggestedDueDate, formatDateInput, resolveDueTimeSuffix } from '
 interface InvoiceCreateDialogProps {
   isOpen: boolean
   onClose: () => void
+  initialTab?: 'manual' | 'mensual'
   preselectedClientId?: string
   preselectedClientName?: string
   preselectedClientCedula?: string
@@ -34,6 +35,7 @@ interface FormCustomService {
 export function InvoiceCreateDialog({
   isOpen,
   onClose,
+  initialTab = 'manual',
   preselectedClientId,
   preselectedClientName,
   preselectedClientCedula,
@@ -42,7 +44,7 @@ export function InvoiceCreateDialog({
   const queryClient = useQueryClient()
 
   // Tab state
-  const [activeTab, setActiveTab] = useState<'manual' | 'mensual'>('manual')
+  const [activeTab, setActiveTab] = useState<'manual' | 'mensual'>(initialTab)
 
   // Form states
   const [clientId, setClientId] = useState('')
@@ -69,7 +71,7 @@ export function InvoiceCreateDialog({
       setErrorMsg(null)
       setGenSuccessMsg(null)
       setGenerating(false)
-      setActiveTab('manual')
+      setActiveTab(initialTab)
       setSelectedPlanId('')
       setBaseSelection('')
       setAmount('')
@@ -89,7 +91,7 @@ export function InvoiceCreateDialog({
         setClientSearch('')
       }
     }
-  }, [isOpen, preselectedClientId, preselectedClientName])
+  }, [isOpen, initialTab, preselectedClientId, preselectedClientName])
 
   // Reglas de vencimiento configuradas en Ajustes > Facturación (mismas que usa la facturación automática)
   const { data: dueDateSettings } = useQuery({

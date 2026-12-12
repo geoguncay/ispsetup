@@ -13,6 +13,8 @@ from app.schemas.client_health import ClientHealthConfig, parse_config
 from app.schemas.system_settings import (
     CollectionSettings,
     CollectionSettingsRead,
+    DeviceModulesSettings,
+    DeviceModulesSettingsRead,
     SnmpSettings,
     SnmpSettingsRead,
     SnmpTestRequest,
@@ -145,6 +147,44 @@ def get_fiscal_settings(db: DBSession, _: CurrentUser) -> FiscalSettingsRead:
     return FiscalSettingsRead.model_validate(cfg)
 
 
+def _to_devices_read(cfg: SystemSettings) -> DeviceModulesSettingsRead:
+    return DeviceModulesSettingsRead(
+        devices_aps_enabled=bool(cfg.devices_aps_enabled),
+        devices_load_balancers_enabled=bool(cfg.devices_load_balancers_enabled),
+    )
+
+
+@router.get("/devices", response_model=DeviceModulesSettingsRead)
+def get_device_modules_settings(db: DBSession, _: CurrentUser) -> DeviceModulesSettingsRead:
+    """Módulos opcionales visibles en Dispositivos (APs y Balanceadores), accesible para cualquier usuario autenticado."""
+    cfg = _get_or_create(db)
+    return _to_devices_read(cfg)
+
+
+@router.put("/system/devices", response_model=DeviceModulesSettingsRead)
+def update_device_modules_settings(
+    payload: DeviceModulesSettings, db: DBSession, current_user: AdminOnly
+) -> DeviceModulesSettingsRead:
+    cfg = _get_or_create(db)
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        if value is not None:
+            setattr(cfg, field, value)
+    db.commit()
+    db.refresh(cfg)
+    log_event(
+        db, AuditAction.UPDATE_DEVICES_SETTINGS,
+        entity_type="SystemSettings",
+        user_id=current_user.id, user_name=current_user.name,
+        detail=audit_detail(
+            "Módulos de dispositivos actualizados",
+            fields_changed=sorted(payload.model_fields_set),
+            devices_aps_enabled=bool(cfg.devices_aps_enabled),
+            devices_load_balancers_enabled=bool(cfg.devices_load_balancers_enabled),
+        ),
+    )
+    return _to_devices_read(cfg)
+
+
 @router.get("/system", response_model=SystemSettingsRead)
 def get_system_settings(db: DBSession, _: AdminOnly) -> SystemSettingsRead:
     cfg = _get_or_create(db)
@@ -157,6 +197,7 @@ def get_system_settings(db: DBSession, _: AdminOnly) -> SystemSettingsRead:
         integrations=_to_integrations_read(cfg),
         ispsetup=_to_ispsetup_read(cfg),
         snmp=_to_snmp_read(cfg),
+        devices=_to_devices_read(cfg),
         billing=BillingSettingsRead.model_validate(cfg),
         suspension=_to_suspension_read(cfg),
         catalogs=_to_catalogs_read(cfg),

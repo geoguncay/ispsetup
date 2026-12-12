@@ -15,7 +15,7 @@ from sqlalchemy import text
 
 
 from app.api import client_billing
-from app.api import auth, routers_api, load_balancers_api, users, company, clients, plans, traffic_api, custom_services, sites_api, invoices, payments, suppliers_api, inventory_api, system_settings_api, audit_logs_api, zerotier_api, reports_api, map_topology_api, dashboard_api
+from app.api import auth, routers_api, load_balancers_api, access_points_api, users, company, clients, plans, traffic_api, custom_services, sites_api, invoices, payments, suppliers_api, inventory_api, system_settings_api, audit_logs_api, zerotier_api, reports_api, map_topology_api, dashboard_api
 from app.core.config import settings
 from app.core.logging_config import configure_logging
 from app.core.database import engine
@@ -87,6 +87,7 @@ app.include_router(auth.router, prefix="/api")
 app.include_router(users.router, prefix="/api")
 app.include_router(routers_api.router, prefix="/api")
 app.include_router(load_balancers_api.router, prefix="/api")
+app.include_router(access_points_api.router, prefix="/api")
 app.include_router(company.router, prefix="/api")
 app.include_router(clients.router, prefix="/api")
 app.include_router(client_billing.router, prefix="/api")
