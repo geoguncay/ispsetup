@@ -34,3 +34,4 @@ from app.models.router_sync_queue import RouterSyncQueue
 from app.models.router_resource_sample import RouterResourceSample
 from app.models.client_import_job import ClientImportJob
 from app.models.map_topology import MapAccessPoint, MapLink
+from app.models.ap_monitoring import AccessPointOutage, AccessPointSnmpSample, AccessPointSnmpStatus

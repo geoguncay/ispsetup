@@ -46,6 +46,13 @@ class AuditAction:
     TEST_LOAD_BALANCER_CONNECTION = "TEST_LOAD_BALANCER_CONNECTION"
     APPLY_LOAD_BALANCER_SCRIPT = "APPLY_LOAD_BALANCER_SCRIPT"
 
+    # Puntos de acceso (APs PtP / PtMP)
+    CREATE_ACCESS_POINT = "CREATE_ACCESS_POINT"
+    UPDATE_ACCESS_POINT = "UPDATE_ACCESS_POINT"
+    DELETE_ACCESS_POINT = "DELETE_ACCESS_POINT"
+    AP_ONLINE = "AP_ONLINE"
+    AP_OFFLINE = "AP_OFFLINE"
+
     # Clientes
     CREATE_CLIENT = "CREATE_CLIENT"
     UPDATE_CLIENT = "UPDATE_CLIENT"
@@ -124,6 +131,7 @@ class AuditAction:
     UPDATE_MIKROTIK_API_SETTINGS = "UPDATE_MIKROTIK_API_SETTINGS"
     UPDATE_ISPSETUP_SETTINGS = "UPDATE_ISPSETUP_SETTINGS"
     UPDATE_SNMP_SETTINGS = "UPDATE_SNMP_SETTINGS"
+    UPDATE_DEVICES_SETTINGS = "UPDATE_DEVICES_SETTINGS"
 
     # ZeroTier
     UPDATE_ZEROTIER_SETTINGS = "UPDATE_ZEROTIER_SETTINGS"
@@ -159,6 +167,11 @@ ACTION_DEFAULTS: dict[str, tuple[str, str, str]] = {
     AuditAction.DELETE_LOAD_BALANCER: ("LoadBalancer", "Balanceador de carga", "Balanceador de carga eliminado"),
     AuditAction.TEST_LOAD_BALANCER_CONNECTION: ("LoadBalancer", "Balanceador de carga", "Prueba de conexión ejecutada"),
     AuditAction.APPLY_LOAD_BALANCER_SCRIPT: ("LoadBalancer", "Balanceador de carga", "Script de balanceo ejecutado"),
+    AuditAction.CREATE_ACCESS_POINT: ("AccessPoint", "Punto de acceso", "Punto de acceso creado"),
+    AuditAction.UPDATE_ACCESS_POINT: ("AccessPoint", "Punto de acceso", "Punto de acceso actualizado"),
+    AuditAction.DELETE_ACCESS_POINT: ("AccessPoint", "Punto de acceso", "Punto de acceso eliminado"),
+    AuditAction.AP_ONLINE: ("AccessPoint", "Punto de acceso", "Punto de acceso en línea"),
+    AuditAction.AP_OFFLINE: ("AccessPoint", "Punto de acceso", "Punto de acceso fuera de línea"),
     AuditAction.CREATE_CLIENT: ("Client", "Cliente", "Cliente creado"),
     AuditAction.UPDATE_CLIENT: ("Client", "Cliente", "Cliente actualizado"),
     AuditAction.DELETE_CLIENT: ("Client", "Cliente", "Cliente eliminado"),
@@ -226,6 +239,7 @@ ACTION_DEFAULTS: dict[str, tuple[str, str, str]] = {
     AuditAction.UPDATE_MIKROTIK_API_SETTINGS: ("SystemSettings", "API MikroTik", "Credenciales API MikroTik actualizadas"),
     AuditAction.UPDATE_ISPSETUP_SETTINGS: ("SystemSettings", "Ajustes de ISPSETUP", "Ajustes de ISPSETUP actualizados"),
     AuditAction.UPDATE_SNMP_SETTINGS: ("SystemSettings", "Ajustes de SNMP", "Ajustes de SNMP actualizados"),
+    AuditAction.UPDATE_DEVICES_SETTINGS: ("SystemSettings", "Ajustes de dispositivos", "Módulos de dispositivos actualizados"),
     AuditAction.UPDATE_ZEROTIER_SETTINGS: ("SystemSettings", "Ajustes de ZeroTier", "Ajustes de ZeroTier actualizados"),
     AuditAction.AUTHORIZE_ZT_MEMBER: ("ZeroTierMember", "Miembro de ZeroTier", "Miembro de ZeroTier autorizado"),
 }

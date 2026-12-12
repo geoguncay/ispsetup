@@ -38,6 +38,7 @@ def apply_client_filters(
     query: Query,
     *,
     router_id: uuid.UUID | None = None,
+    access_point_id: uuid.UUID | None = None,
     plan_id: uuid.UUID | None = None,
     site_id: uuid.UUID | None = None,
     active: bool | None = None,
@@ -48,6 +49,8 @@ def apply_client_filters(
     """Filtros de la lista de clientes (los mismos para listar y exportar)."""
     if router_id:
         query = query.filter(Client.router_id == router_id)
+    if access_point_id:
+        query = query.filter(Client.access_point_id == access_point_id)
     if site_id:
         query = query.join(Router, Client.router_id == Router.id).filter(Router.site_id == site_id)
     if active is not None:

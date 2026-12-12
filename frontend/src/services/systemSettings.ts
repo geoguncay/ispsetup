@@ -62,6 +62,11 @@ export interface SnmpSettingsRead {
   snmp_interval_minutes: number
 }
 
+export interface DeviceModulesSettings {
+  devices_aps_enabled: boolean
+  devices_load_balancers_enabled: boolean
+}
+
 export interface SnmpSettingsWrite {
   snmp_enabled?: boolean
   /** Ausente: se conserva la guardada; '' la borra. */
@@ -131,6 +136,7 @@ export interface SystemSettingsRead {
   integrations: IntegrationSettingsRead
   ispsetup: NmsSettingsRead
   snmp: SnmpSettingsRead
+  devices: DeviceModulesSettings
   billing: BillingSettings
   suspension: SuspensionSettings
   catalogs: CatalogSettings
@@ -231,6 +237,17 @@ export async function updateNms(payload: Partial<NmsSettingsRead>) {
 export async function updateSnmp(payload: SnmpSettingsWrite) {
   const { data } = await api.put('/settings/system/snmp', payload)
   return data as SnmpSettingsRead
+}
+
+/** Módulos opcionales en Dispositivos (accesible para cualquier usuario autenticado). */
+export async function getDeviceModulesSettings(): Promise<DeviceModulesSettings> {
+  const { data } = await api.get('/settings/devices')
+  return data
+}
+
+export async function updateDeviceModulesSettings(payload: Partial<DeviceModulesSettings>): Promise<DeviceModulesSettings> {
+  const { data } = await api.put('/settings/system/devices', payload)
+  return data
 }
 
 export async function testSnmpDevice(payload: { ip: string; community?: string }) {

@@ -35,6 +35,10 @@ class Client(Base):
     router_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(native_uuid=False), ForeignKey("routers.id"), nullable=False
     )
+    # Punto de acceso (AP) asignado cuando el cliente es de radioenlace (sincronizado con MapLink).
+    access_point_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(native_uuid=False), ForeignKey("map_access_points.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     # Ruta de aprovisionamiento en el router MikroTik (NO es el medio físico; ver `medium`):
     #   "static" -> firewall address-list + /queue/simple ; "pppoe" -> /ppp/profile + /ppp/secret
     access_method: Mapped[str] = mapped_column("access_method", String(20), nullable=False, default="static")
@@ -82,6 +86,7 @@ class Client(Base):
 
     # Relaciones
     router = relationship("Router")
+    access_point = relationship("MapAccessPoint")
     pending_plan = relationship("Plan", foreign_keys=[pending_plan_id])
     client_plans = relationship("ClientPlan", back_populates="client", cascade="all, delete-orphan")
     static_ip = relationship("StaticIP", back_populates="client", uselist=False, cascade="all, delete-orphan")
@@ -103,6 +108,10 @@ class Client(Base):
     @property
     def site_name(self) -> str | None:
         return self.router.site.name if (self.router and self.router.site) else None
+
+    @property
+    def access_point_name(self) -> str | None:
+        return self.access_point.name if self.access_point else None
 
     def __repr__(self) -> str:
         return f"<Client id={self.id} name={self.full_name} cedula={self.cedula}>"

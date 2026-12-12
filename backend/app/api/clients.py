@@ -28,6 +28,7 @@ from app.models.invoice import Invoice
 from app.models.custom_service import CustomService
 from app.models.inventory import InventoryItem
 from app.models.client_inventory import ClientInventoryItem
+from app.models.map_topology import MapAccessPoint, MapLink
 from app.models.system_settings import SystemSettings
 from app.services.billing_cycle import (
     advance_period,
@@ -126,6 +127,8 @@ def _enrich_client(client: Client, db: Session) -> dict:
         data["site_id"] = None
         data["site_name"] = None
 
+    data["access_point_name"] = client.access_point_name
+
     # Static IP
     if client.static_ip:
         data["static_ip"] = client.static_ip
@@ -197,11 +200,51 @@ def _connection_status(client: Client) -> dict | None:
     return data
 
 
+def _validate_access_point(db: Session, ap_id: uuid.UUID | None) -> uuid.UUID | None:
+    if ap_id is None:
+        return None
+    ap = db.get(MapAccessPoint, ap_id)
+    if not ap or not ap.active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="El punto de acceso (AP) especificado no existe o está inactivo.",
+        )
+    return ap.id
+
+
+def _sync_client_ap_link(db: Session, client_id: uuid.UUID, ap_id: uuid.UUID | None) -> None:
+    """Mantiene sincronizado el enlace en MapLink (ap -> client) con `Client.access_point_id`."""
+    existing_links = (
+        db.query(MapLink)
+        .filter(
+            ((MapLink.source_type == "ap") & (MapLink.target_type == "client") & (MapLink.target_id == client_id))
+            | ((MapLink.target_type == "ap") & (MapLink.source_type == "client") & (MapLink.source_id == client_id))
+        )
+        .all()
+    )
+    already_linked = False
+    for link in existing_links:
+        link_ap_id = link.source_id if link.source_type == "ap" else link.target_id
+        if ap_id is not None and link_ap_id == ap_id and not already_linked:
+            already_linked = True
+        else:
+            db.delete(link)
+    if ap_id is not None and not already_linked:
+        db.add(MapLink(
+            kind="ap",
+            source_type="ap",
+            source_id=ap_id,
+            target_type="client",
+            target_id=client_id,
+        ))
+
+
 @router.get("", response_model=ClientListResponse)
 def list_clients(
     db: DBSession,
     _: AdminOrTechnician,
     router_id: uuid.UUID | None = None,
+    access_point_id: uuid.UUID | None = None,
     plan_id: uuid.UUID | None = None,
     site_id: uuid.UUID | None = None,
     active: bool | None = None,
@@ -215,14 +258,14 @@ def list_clients(
     limit: int = 10,
 ) -> ClientListResponse:
     """
-    Lista clientes con filtros dinámicos (router, plan, estado, tipo de conexión, búsqueda por texto, sitio)
+    Lista clientes con filtros dinámicos (router, AP, plan, estado, tipo de conexión, búsqueda por texto, sitio)
     y paginación.
     """
     from app.services.client_export import apply_client_filters
 
     query = apply_client_filters(
-        db.query(Client), router_id=router_id, plan_id=plan_id, site_id=site_id, active=active,
-        access_method=access_method, medium=medium, search=search,
+        db.query(Client), router_id=router_id, access_point_id=access_point_id, plan_id=plan_id, site_id=site_id,
+        active=active, access_method=access_method, medium=medium, search=search,
     )
 
     # Salud: último puntaje guardado. health_level = good | fair | poor | unknown (sin datos de red)
@@ -296,7 +339,10 @@ def list_clients(
     query = query.order_by(order.nulls_last() if sort_by == "health" else order)
 
     total = query.count()
-    items = query.options(selectinload(Client.connection_status)).offset(skip).limit(limit).all()
+    items = query.options(
+        selectinload(Client.connection_status),
+        selectinload(Client.access_point),
+    ).offset(skip).limit(limit).all()
 
     healths = latest_health(db, [c.id for c in items])
     enriched_items = [_enrich_client(item, db) for item in items]
@@ -413,6 +459,8 @@ def create_client(payload: ClientCreate, db: DBSession, current_user: AdminOrTec
                 detail=f"No se pudo configurar el perfil PPPoE en el router MikroTik. Error: {str(e)}"
             )
 
+    resolved_ap_id = _validate_access_point(db, payload.access_point_id) if payload.medium == "radio" else None
+
     client = Client(
         full_name=name,
         last_name=last_name,
@@ -423,6 +471,7 @@ def create_client(payload: ClientCreate, db: DBSession, current_user: AdminOrTec
         latitude=payload.latitude,
         longitude=payload.longitude,
         router_id=payload.router_id,
+        access_point_id=resolved_ap_id,
         access_method=payload.access_method,
         medium=payload.medium,
         active=True,
@@ -443,6 +492,8 @@ def create_client(payload: ClientCreate, db: DBSession, current_user: AdminOrTec
         client.created_at = payload.created_at
     db.add(client)
     db.flush()  # Generar ID del cliente antes de asociar el plan e IP / secreto
+    if resolved_ap_id is not None:
+        _sync_client_ap_link(db, client.id, resolved_ap_id)
 
     # Registrar equipos asignados del inventario
     if payload.inventory_items:
@@ -939,9 +990,22 @@ def update_client(
                 logger.warning(f"No se pudo deshabilitar/desconectar la sesión PPPoE en MikroTik: {e}")
 
     # Actualizar campos básicos
+    new_medium = update_data.get("medium", client.medium)
+    sync_ap = False
+    if new_medium != "radio":
+        if client.access_point_id is not None or "access_point_id" in update_data:
+            update_data["access_point_id"] = None
+            sync_ap = True
+    elif "access_point_id" in update_data:
+        update_data["access_point_id"] = _validate_access_point(db, update_data["access_point_id"])
+        sync_ap = True
+
     for field, value in update_data.items():
         if field not in ("ip", "mac", "notes_ip", "ppp_username", "ppp_password", "profile_id", "custom_service_ids", "inventory_items"):
             setattr(client, field, value)
+
+    if sync_ap:
+        _sync_client_ap_link(db, client.id, client.access_point_id)
 
     if "last_name" in update_data or "first_name" in update_data:
         client.full_name = f"{client.last_name} {client.first_name}".strip()

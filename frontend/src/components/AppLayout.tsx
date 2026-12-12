@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { useAuthStore } from '@/stores/authStore'
 import api from '@/services/api'
+import { getDeviceModulesSettings } from '@/services/systemSettings'
 import { getLogoUrl } from '@/lib/utils'
 import { usePageBranding } from '@/hooks/usePageBranding'
 import { useDashboardSummary } from '@/pages/dashboard/useDashboardData'
@@ -40,7 +41,6 @@ const navItems: NavItem[] = [
     roles: ['admin', 'technician'],
     items: [
       { to: '/routers', icon: Router, label: 'Routers' },
-      { to: '/load-balancers', icon: Shuffle, label: 'Balanceadores' },
     ]
   },
   {
@@ -270,6 +270,12 @@ export function AppLayout() {
     staleTime: 5 * 60 * 1000,
   })
 
+  const { data: deviceModules } = useQuery({
+    queryKey: ['device-modules-settings'],
+    queryFn: getDeviceModulesSettings,
+    staleTime: 60 * 1000,
+  })
+
   usePageBranding(company)
 
   const handleLogout = useCallback(async () => {
@@ -307,9 +313,21 @@ export function AppLayout() {
     }
   }, [user, handleLogout])
 
-  const visibleNavItems = navItems.filter(
-    (item) => !item.roles || (user && item.roles.includes(user.role))
-  )
+  const visibleNavItems = navItems
+    .filter((item) => !item.roles || (user && item.roles.includes(user.role)))
+    .map((item) => {
+      if ('items' in item && item.label === 'Dispositivos') {
+        const dynamicItems = [...item.items]
+        if (deviceModules?.devices_load_balancers_enabled) {
+          dynamicItems.push({ to: '/load-balancers', icon: Shuffle, label: 'Balanceadores' })
+        }
+        if (deviceModules?.devices_aps_enabled) {
+          dynamicItems.push({ to: '/access-points', icon: Radio, label: 'APs' })
+        }
+        return { ...item, items: dynamicItems }
+      }
+      return item
+    })
 
   const sidebarProps: Omit<SidebarProps, 'mobile'> = {
     setSidebarOpen,

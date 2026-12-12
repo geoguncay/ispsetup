@@ -18,6 +18,7 @@ from app.core.redis import LB_INTERFACES_PREFIX, LB_INTERFACES_TTL, new_cache_cl
 from app.models.load_balancer import LoadBalancer
 from app.models.load_balancer_interface_sample import LoadBalancerInterfaceSample
 from app.models.load_balancer_port_event import LoadBalancerPortEvent
+from app.models.system_settings import SystemSettings
 from app.services.load_balancer.stats import purge_old_data, rollup_load_balancer
 from app.services.router.router_pool import router_pool
 from app.workers.celery_app import celery_app
@@ -222,6 +223,9 @@ def poll_lb_interfaces():
     now = datetime.now(timezone.utc)
 
     try:
+        cfg = db.query(SystemSettings).first()
+        if cfg is not None and not cfg.devices_load_balancers_enabled:
+            return
         ensure_partition_exists(db, now)
 
         load_balancers = db.query(LoadBalancer).filter(LoadBalancer.active == True).all()

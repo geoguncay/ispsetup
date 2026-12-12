@@ -129,6 +129,19 @@ class NmsSettingsRead(BaseModel):
     ispsetup_server_ip: str | None
 
 
+# ── Módulos opcionales de Dispositivos ──────────────────────────────────────
+class DeviceModulesSettings(BaseModel):
+    devices_aps_enabled: bool | None = None
+    devices_load_balancers_enabled: bool | None = None
+
+
+class DeviceModulesSettingsRead(BaseModel):
+    model_config = {"from_attributes": True}
+
+    devices_aps_enabled: bool
+    devices_load_balancers_enabled: bool
+
+
 # ── SNMP de los equipos de clientes ─────────────────────────────────────────
 class SnmpSettings(BaseModel):
     snmp_enabled: bool | None = None
@@ -239,6 +252,7 @@ class SystemSettingsRead(BaseModel):
     integrations: IntegrationSettingsRead
     ispsetup: NmsSettingsRead
     snmp: SnmpSettingsRead
+    devices: DeviceModulesSettingsRead
     billing: BillingSettingsRead
     suspension: SuspensionSettingsRead
     catalogs: CatalogSettingsRead

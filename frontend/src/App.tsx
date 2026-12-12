@@ -14,6 +14,8 @@ import { DashboardPage } from '@/pages/dashboard/DashboardPage'
 import { Router } from '@/pages/devices/routers/RouterPage'
 import { LoadBalancerPage } from '@/pages/devices/load-balancers/LoadBalancerPage'
 import { LoadBalancerProfilePage } from '@/pages/devices/load-balancers/profile/LoadBalancerProfilePage'
+import { AccessPointsPage } from '@/pages/devices/access-points/AccessPointsPage'
+import { AccessPointProfilePage } from '@/pages/devices/access-points/profile/AccessPointProfilePage'
 import { ProfilePage } from '@/pages/ProfilePage'
 import { ClientsPage } from '@/pages/clients/ClientsPage'
 import { ClientProfilePage } from '@/pages/clients/profile/ClientProfilePage'
@@ -93,6 +95,8 @@ function AppContent() {
           <Route path="/routers/:id" element={<RouterProfilePage />} />
           <Route path="/load-balancers" element={<LoadBalancerPage />} />
           <Route path="/load-balancers/:id" element={<LoadBalancerProfilePage />} />
+          <Route path="/access-points" element={<AccessPointsPage />} />
+          <Route path="/access-points/:id" element={<AccessPointProfilePage />} />
           <Route path="/traffic" element={<Navigate to="/reports/consumption" replace />} />
           <Route path="/clients" element={<ClientsPage />} />
           <Route path="/clients/:id" element={<ClientProfilePage />} />

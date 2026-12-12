@@ -7,6 +7,7 @@ import logging
 from app.core.database import SessionLocal
 from app.core.redis import new_cache_client
 from app.models.load_balancer import LoadBalancer
+from app.models.system_settings import SystemSettings
 from app.services.load_balancer.health import check_load_balancer_health
 from app.workers.celery_app import celery_app
 from app.workers.locks import single_instance
@@ -23,6 +24,9 @@ def check_all_load_balancers(self):
     """
     db = SessionLocal()
     try:
+        cfg = db.query(SystemSettings).first()
+        if cfg is not None and not cfg.devices_load_balancers_enabled:
+            return
         load_balancers = db.query(LoadBalancer).filter(LoadBalancer.active == True).all()
         logger.info(f"Health check: revisando {len(load_balancers)} balanceadores activos")
 

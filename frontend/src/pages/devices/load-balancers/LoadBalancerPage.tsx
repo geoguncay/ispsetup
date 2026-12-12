@@ -4,8 +4,9 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
-import { RefreshCw, Shuffle, PlusCircle} from 'lucide-react'
+import { RefreshCw, Shuffle, PlusCircle, Settings } from 'lucide-react'
 import api from '@/services/api'
+import { getDeviceModulesSettings } from '@/services/systemSettings'
 import { LoadBalancerFormDialog } from '@/pages/devices/load-balancers/LoadBalancerFormDialog'
 import { RouterStatusBadge } from '@/pages/devices/shared/RouterStatusBadge'
 import { useAuthStore } from '@/stores/authStore'
@@ -51,9 +52,16 @@ export function LoadBalancerPage() {
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   const [deleteErrorMessage, setDeleteErrorMessage] = useState<string | null>(null)
 
+  const { data: deviceModules, isLoading: loadingModules } = useQuery({
+    queryKey: ['device-modules-settings'],
+    queryFn: getDeviceModulesSettings,
+  })
+  const lbEnabled = deviceModules?.devices_load_balancers_enabled === true
+
   const { data: loadBalancers = [], isLoading } = useQuery({
     queryKey: ['load-balancers'],
     queryFn: fetchLoadBalancers,
+    enabled: lbEnabled,
     refetchInterval: 15_000,
   })
 
@@ -78,6 +86,36 @@ export function LoadBalancerPage() {
   const openEditDialog = (lb: LoadBalancer) => {
     setEditingLoadBalancer(lb)
     setDialogOpen(true)
+  }
+
+  if (loadingModules) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="flex items-center gap-3 text-muted-foreground">
+          <RefreshCw className="w-5 h-5 animate-spin" />
+          <span>Cargando...</span>
+        </div>
+      </div>
+    )
+  }
+
+  if (!lbEnabled) {
+    return (
+      <div className="glass-card p-12 text-center max-w-lg mx-auto mt-12 animate-fade-in">
+        <Shuffle className="w-12 h-12 text-muted-foreground mx-auto mb-4 opacity-50" />
+        <h2 className="text-lg font-semibold text-foreground mb-2">Módulo de Balanceadores desactivado</h2>
+        <p className="text-sm text-muted-foreground mb-6">
+          El apartado de Balanceadores de carga está oculto. Un administrador puede activarlo en{' '}
+          <strong>Ajustes → Dispositivos</strong>.
+        </p>
+        {isAdmin && (
+          <button onClick={() => navigate('/settings')} className="btn-primary mx-auto">
+            <Settings className="w-4 h-4" />
+            Ir a Ajustes
+          </button>
+        )}
+      </div>
+    )
   }
 
   if (isLoading) {

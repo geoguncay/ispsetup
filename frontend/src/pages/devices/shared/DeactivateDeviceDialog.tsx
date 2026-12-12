@@ -2,7 +2,7 @@ import { createPortal } from 'react-dom'
 
 interface DeactivateDeviceDialogProps {
   open: boolean
-  kind: 'router' | 'balanceador'
+  kind: 'router' | 'balanceador' | 'AP'
   error?: string | null
   isPending: boolean
   onCancel: () => void

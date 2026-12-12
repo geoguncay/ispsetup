@@ -23,6 +23,8 @@ export function useRadioTopology() {
     Promise.all([
       qc.invalidateQueries({ queryKey: AP_KEY }),
       qc.invalidateQueries({ queryKey: LINK_KEY }),
+      qc.invalidateQueries({ queryKey: ['access-points'] }),
+      qc.invalidateQueries({ queryKey: ['settings-devices'] }),
     ])
 
   const createAp = useMutation({

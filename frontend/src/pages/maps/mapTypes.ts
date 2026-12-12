@@ -35,11 +35,13 @@ export interface MapAccessPoint {
   longitude: number
   /** 'ap' = punto de acceso; 'station' = antena estación de un PtP. */
   role: 'ap' | 'station'
+  link_mode?: 'ptmp' | 'ptp'
   ip?: string | null
   frequency_mhz?: number | null
   channel_width_mhz?: number | null
   /** Orientación del icono en grados desde el norte (solo AP suelto). */
   rotation_deg?: number
+  status?: 'online' | 'offline' | 'degraded' | 'unknown' | null
 }
 
 export interface NodeRef {

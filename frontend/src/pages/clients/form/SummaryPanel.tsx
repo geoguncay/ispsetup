@@ -15,7 +15,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 /** Resumen del registro: se va llenando a medida que se completan los pasos. */
 export function SummaryPanel({ ctx }: { ctx: ClientFormCtx }) {
   const {
-    watch, watchCedula, routers, plans, selectedPlanId, selectedCustomServiceIds, selectedInventoryItems,
+    watch, watchCedula, routers, accessPoints, plans, selectedPlanId, selectedCustomServiceIds, selectedInventoryItems,
     activePlanPrice, recurringCustomServicesPrice, getSimulation,
   } = ctx
 
@@ -24,6 +24,7 @@ export function SummaryPanel({ ctx }: { ctx: ClientFormCtx }) {
   const name = `${watch('last_name') ?? ''} ${watch('first_name') ?? ''}`.trim()
   const medium = watch('medium')
   const router = routers.find((r) => r.id === watch('router_id'))
+  const ap = accessPoints.find((a) => a.id === watch('access_point_id'))
   const accessMethod = watch('access_method')
   const plan = plans.find((p) => p.id === selectedPlanId)
   const monthly = Number(activePlanPrice || 0) + recurringCustomServicesPrice
@@ -53,6 +54,7 @@ export function SummaryPanel({ ctx }: { ctx: ClientFormCtx }) {
         <h4 className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-1">Conexión</h4>
         <Row label="Medio">{MEDIUM_LABELS[medium] ?? empty}</Row>
         <Row label="Router">{router?.name ?? empty}</Row>
+        {medium === 'radio' && <Row label="Punto de acceso">{ap?.name ?? empty}</Row>}
         <Row label={accessMethod === 'pppoe' ? 'Usuario PPPoE' : 'IP'}>
           <span className="font-mono">{(accessMethod === 'pppoe' ? watch('ppp_username') : watch('ip')) || empty}</span>
         </Row>

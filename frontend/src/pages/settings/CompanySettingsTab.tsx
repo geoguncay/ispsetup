@@ -123,7 +123,7 @@ export function CompanySettingsTab({ setStatusMessage }: { setStatusMessage: Sta
       setValueCompany('logo_url', data.logo_url, { shouldDirty: true })
       queryClient.invalidateQueries({ queryKey: ['company'] })
       setStatusMessage({ type: 'success', text: 'Logo de la empresa subido correctamente' })
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } catch (err: any) {
       const errMsg = err?.response?.data?.detail || 'Error al subir el logo'
       setStatusMessage({ type: 'error', text: errMsg })
@@ -155,7 +155,7 @@ export function CompanySettingsTab({ setStatusMessage }: { setStatusMessage: Sta
       setValueCompany('login_bg_url', data.login_bg_url, { shouldDirty: true })
       queryClient.invalidateQueries({ queryKey: ['company'] })
       setStatusMessage({ type: 'success', text: 'Fondo de inicio de sesión subido correctamente' })
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } catch (err: any) {
       setStatusMessage({ type: 'error', text: err?.response?.data?.detail || 'Error al subir el fondo' })
     } finally {
@@ -168,7 +168,7 @@ export function CompanySettingsTab({ setStatusMessage }: { setStatusMessage: Sta
     <div className="glass-card p-6">
       <h2 className="text-base font-semibold text-foreground mb-4 flex items-center gap-2">
         <Building className="w-4 h-4 text-brand-400" />
-        Información Corporativa de la Empresa
+        Información de la Empresa
       </h2>
 
       {loadingCompany ? (
@@ -360,13 +360,13 @@ export function CompanySettingsTab({ setStatusMessage }: { setStatusMessage: Sta
                   )}
                 </div>
                 <input
-                    id="logo-file-input"
-                    type="file"
-                    accept="image/png, image/jpeg, image/jpg, image/webp, image/svg+xml"
-                    className="hidden"
-                    onChange={handleLogoUpload}
-                    disabled={uploadingLogo}
-                  />
+                  id="logo-file-input"
+                  type="file"
+                  accept="image/png, image/jpeg, image/jpg, image/webp, image/svg+xml"
+                  className="hidden"
+                  onChange={handleLogoUpload}
+                  disabled={uploadingLogo}
+                />
               </div>
             </div>
 
@@ -504,8 +504,8 @@ export function CompanySettingsTab({ setStatusMessage }: { setStatusMessage: Sta
                 )}
               </div>
             )}
-            
-            {/* Toggle: usar fondo en login */} 
+
+            {/* Toggle: usar fondo en login */}
             <label className="flex items-center gap-4 py-3 px-4 rounded-xl bg-secondary/20 border border-border/50 cursor-pointer select-none">
               <div className="relative flex-shrink-0">
                 <input

@@ -8,6 +8,9 @@ export const ACTION_LABELS: Record<string, string> = {
   LOAD_BALANCER_ONLINE: 'Balanceador en línea', LOAD_BALANCER_OFFLINE: 'Balanceador fuera de línea',
   CREATE_LOAD_BALANCER: 'Balanceador creado', UPDATE_LOAD_BALANCER: 'Balanceador actualizado', DELETE_LOAD_BALANCER: 'Balanceador eliminado',
   TEST_LOAD_BALANCER_CONNECTION: 'Conexión de balanceador probada', APPLY_LOAD_BALANCER_SCRIPT: 'Script de balanceo ejecutado',
+  CREATE_ACCESS_POINT: 'AP creado', UPDATE_ACCESS_POINT: 'AP actualizado', DELETE_ACCESS_POINT: 'AP eliminado',
+  AP_ONLINE: 'AP en línea', AP_OFFLINE: 'AP fuera de línea',
+  UPDATE_DEVICES_SETTINGS: 'Módulos de dispositivos actualizados',
   CREATE_CLIENT: 'Cliente creado', UPDATE_CLIENT: 'Cliente actualizado', DELETE_CLIENT: 'Cliente eliminado',
   SUSPEND_CLIENT: 'Cliente suspendido', ACTIVATE_CLIENT: 'Cliente activado', SYNC_CLIENT: 'Cliente sincronizado',
   IMPORT_CLIENT_FILE: 'Archivo de clientes importado', EXPORT_CLIENTS: 'Clientes exportados', BULK_CHANGE_PLAN: 'Cambio de plan masivo', BULK_MIGRATE_ROUTER: 'Clientes migrados de router', ROUTER_CLIENT_SYNC: 'Clientes sincronizados con el router', IMPORT_FULL_CLIENTS: 'Importación completa de clientes', CREATE_TICKET: 'Ticket creado', UPLOAD_CLIENT_DOCUMENT: 'Documento de cliente subido', DELETE_CLIENT_DOCUMENT: 'Documento de cliente eliminado', ASSIGN_PLAN: 'Plan asignado', TOGGLE_QUEUE: 'Estado de cola modificado',
@@ -33,7 +36,7 @@ export const ACTION_OPTIONS = Object.entries(ACTION_LABELS)
   .sort((a, b) => a.label.localeCompare(b.label, 'es'))
 
 export const ENTITY_OPTIONS = [
-  ['Router', 'Router'], ['LoadBalancer', 'Balanceador de carga'], ['Client', 'Cliente'], ['User', 'Usuario'], ['Plan', 'Plan'],
+  ['Router', 'Router'], ['LoadBalancer', 'Balanceador de carga'], ['AccessPoint', 'Punto de acceso'], ['Client', 'Cliente'], ['User', 'Usuario'], ['Plan', 'Plan'],
   ['Invoice', 'Factura'], ['InvoiceBatch', 'Facturación'], ['Payment', 'Pago'], ['Company', 'Empresa'],
   ['Site', 'Sitio'], ['Ticket', 'Ticket'], ['CustomService', 'Servicio'], ['Supplier', 'Proveedor'],
   ['ProductCategory', 'Categoría'], ['InventoryItem', 'Inventario'], ['InventoryImport', 'Importación de inventario'],
