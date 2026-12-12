@@ -60,6 +60,8 @@ class AuditAction:
     ROUTER_CLIENT_SYNC = "ROUTER_CLIENT_SYNC"
     IMPORT_FULL_CLIENTS = "IMPORT_FULL_CLIENTS"
     CREATE_TICKET = "CREATE_TICKET"
+    UPLOAD_CLIENT_DOCUMENT = "UPLOAD_CLIENT_DOCUMENT"
+    DELETE_CLIENT_DOCUMENT = "DELETE_CLIENT_DOCUMENT"
 
     # Planes y colas
     ASSIGN_PLAN = "ASSIGN_PLAN"
@@ -70,6 +72,15 @@ class AuditAction:
 
     # Pagos
     CREATE_PAYMENT = "CREATE_PAYMENT"
+    VOID_PAYMENT = "VOID_PAYMENT"
+    APPLY_CLIENT_CREDIT = "APPLY_CLIENT_CREDIT"
+    ADD_CLIENT_CREDIT = "ADD_CLIENT_CREDIT"
+    CREATE_CREDIT_NOTE = "CREATE_CREDIT_NOTE"
+    VOID_CLIENT_CREDIT = "VOID_CLIENT_CREDIT"
+    APPLY_LATE_FEE = "APPLY_LATE_FEE"
+    CREATE_PAYMENT_PROMISE = "CREATE_PAYMENT_PROMISE"
+    CANCEL_PAYMENT_PROMISE = "CANCEL_PAYMENT_PROMISE"
+    RESOLVE_PAYMENT_PROMISE = "RESOLVE_PAYMENT_PROMISE"
     CREATE_INVOICE = "CREATE_INVOICE"
     UPDATE_INVOICE = "UPDATE_INVOICE"
     VOID_INVOICE = "VOID_INVOICE"
@@ -112,6 +123,7 @@ class AuditAction:
     SYSTEM_BACKUP = "SYSTEM_BACKUP"
     UPDATE_MIKROTIK_API_SETTINGS = "UPDATE_MIKROTIK_API_SETTINGS"
     UPDATE_ISPSETUP_SETTINGS = "UPDATE_ISPSETUP_SETTINGS"
+    UPDATE_SNMP_SETTINGS = "UPDATE_SNMP_SETTINGS"
 
     # ZeroTier
     UPDATE_ZEROTIER_SETTINGS = "UPDATE_ZEROTIER_SETTINGS"
@@ -160,12 +172,23 @@ ACTION_DEFAULTS: dict[str, tuple[str, str, str]] = {
     AuditAction.ROUTER_CLIENT_SYNC: ("Router", "Router", "Clientes sincronizados con el router"),
     AuditAction.BULK_CHANGE_PLAN: ("ClientBulk", "Cambio de plan masivo", "Cambio de plan masivo"),
     AuditAction.CREATE_TICKET: ("Ticket", "Ticket", "Ticket creado"),
+    AuditAction.UPLOAD_CLIENT_DOCUMENT: ("Client", "Cliente", "Documento subido"),
+    AuditAction.DELETE_CLIENT_DOCUMENT: ("Client", "Cliente", "Documento eliminado"),
     AuditAction.ASSIGN_PLAN: ("Client", "Cliente", "Plan asignado"),
     AuditAction.TOGGLE_QUEUE: ("Client", "Cliente", "Estado de cola modificado"),
     AuditAction.CREATE_PLAN: ("Plan", "Plan", "Plan creado"),
     AuditAction.UPDATE_PLAN: ("Plan", "Plan", "Plan actualizado"),
     AuditAction.DELETE_PLAN: ("Plan", "Plan", "Plan eliminado"),
     AuditAction.CREATE_PAYMENT: ("Payment", "Pago", "Pago registrado"),
+    AuditAction.VOID_PAYMENT: ("Payment", "Pago", "Pago anulado"),
+    AuditAction.APPLY_CLIENT_CREDIT: ("Client", "Cliente", "Saldo a favor aplicado"),
+    AuditAction.ADD_CLIENT_CREDIT: ("Client", "Cliente", "Abono a favor registrado"),
+    AuditAction.CREATE_CREDIT_NOTE: ("Invoice", "Factura", "Nota de crédito emitida"),
+    AuditAction.VOID_CLIENT_CREDIT: ("Client", "Cliente", "Abono o nota de crédito anulado"),
+    AuditAction.APPLY_LATE_FEE: ("Invoice", "Factura", "Recargo por mora aplicado"),
+    AuditAction.CREATE_PAYMENT_PROMISE: ("Client", "Cliente", "Promesa de pago registrada"),
+    AuditAction.CANCEL_PAYMENT_PROMISE: ("Client", "Cliente", "Promesa de pago cancelada"),
+    AuditAction.RESOLVE_PAYMENT_PROMISE: ("Client", "Cliente", "Promesa de pago resuelta"),
     AuditAction.CREATE_INVOICE: ("Invoice", "Factura", "Factura creada"),
     AuditAction.UPDATE_INVOICE: ("Invoice", "Factura", "Factura editada"),
     AuditAction.VOID_INVOICE: ("Invoice", "Factura", "Factura anulada"),
@@ -202,6 +225,7 @@ ACTION_DEFAULTS: dict[str, tuple[str, str, str]] = {
     AuditAction.SYSTEM_BACKUP: ("SystemSettings", "Respaldo del sistema", "Respaldo generado"),
     AuditAction.UPDATE_MIKROTIK_API_SETTINGS: ("SystemSettings", "API MikroTik", "Credenciales API MikroTik actualizadas"),
     AuditAction.UPDATE_ISPSETUP_SETTINGS: ("SystemSettings", "Ajustes de ISPSETUP", "Ajustes de ISPSETUP actualizados"),
+    AuditAction.UPDATE_SNMP_SETTINGS: ("SystemSettings", "Ajustes de SNMP", "Ajustes de SNMP actualizados"),
     AuditAction.UPDATE_ZEROTIER_SETTINGS: ("SystemSettings", "Ajustes de ZeroTier", "Ajustes de ZeroTier actualizados"),
     AuditAction.AUTHORIZE_ZT_MEMBER: ("ZeroTierMember", "Miembro de ZeroTier", "Miembro de ZeroTier autorizado"),
 }

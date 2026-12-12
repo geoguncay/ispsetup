@@ -250,15 +250,16 @@ def test_immediate_plan_change_creates_adjustment_invoice(client: TestClient):
     db.close()
 
 
-def test_immediate_plan_change_adjustment_includes_tax_when_price_mode_excluded(client: TestClient):
+def test_immediate_plan_change_adjustment_includes_tax_when_plan_price_excludes_tax(client: TestClient):
     token = _login(client)
     db = TestingSessionLocal()
-    db.add(SystemSettings(fiscal_tax_rate=15.0, billing_price_mode="excluded"))
-    db.commit()
-
+    db.add(SystemSettings(fiscal_tax_rate=15.0))
     router = db.query(Router).first()
     old_plan = db.query(Plan).filter(Plan.name == "Plan Básico 10M").first()  # price = 20.00
     new_plan = db.query(Plan).filter(Plan.name == "Plan Fibra 50M").first()  # price = 40.00
+    old_plan.price_includes_tax = False
+    new_plan.price_includes_tax = False
+    db.commit()
     c = _make_client_with_active_plan(db, router.id, old_plan.id)
     client_id, new_plan_id = c.id, new_plan.id
     db.close()

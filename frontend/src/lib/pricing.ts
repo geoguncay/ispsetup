@@ -1,6 +1,6 @@
 /**
- * Cálculo de precio total según Ajustes > Facturación > Configuración de Facturación
- * (billing_price_mode): "included" el precio ya trae el IVA, "excluded" hay que sumarlo.
+ * Cálculo de precio total según el modo de precio de cada plan o servicio
+ * (price_includes_tax): "included" el precio ya trae el IVA, "excluded" hay que sumarlo.
  * Debe reflejar exactamente la misma lógica que `effective_price` en el backend
  * (app/services/billing_cycle.py) para que lo mostrado en el catálogo coincida con
  * lo que realmente se factura.

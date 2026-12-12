@@ -51,6 +51,7 @@ services:
     command: python -m app.run api
     volumes:
       - uploads:/app/static/uploads
+      - documents:/app/storage/documents
     healthcheck:
       test: ['CMD', 'python', '-c', "import urllib.request as u; u.urlopen('http://localhost:8000/api/ready', timeout=3)"]
       interval: 15s
@@ -167,4 +168,5 @@ volumes:
   redis_data:
   beat_data:
   uploads:
+  documents:
   backups:

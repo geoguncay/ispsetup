@@ -4,12 +4,14 @@
  */
 import { useEffect } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plug, MessageSquare, Save, Loader2 } from 'lucide-react'
+import { Plug, Save, Loader2 } from 'lucide-react'
 import { getSystemSettings, updateIntegrations, type IntegrationSettingsRead } from '@/services/systemSettings'
 import { saveButtonClass } from '@/lib/utils'
 import { useFormDirty } from '@/hooks/useFormDirty'
 import { ZeroTierSettingsSection } from '@/pages/settings/ZeroTierSettingsSection'
 import { IspsetupSettingsSection } from '@/pages/settings/IspsetupSettingsSection'
+import { SnmpSettingsSection } from '@/pages/settings/SnmpSettingsSection'
+import { ClientHealthSettingsSection } from '@/pages/settings/ClientHealthSettingsSection'
 
 type StatusSetter = (msg: { type: 'success' | 'error'; text: string } | null) => void
 
@@ -81,17 +83,6 @@ function IntegrationSettingsForm({
           </div>
         </form>
       </div>
-
-      <div className="glass-card p-6 space-y-2">
-        <h3 className="text-base font-semibold text-foreground flex items-center gap-2">
-          <MessageSquare className="w-5 h-5 text-brand-400" />
-          SMS (Twilio)
-        </h3>
-        <p className="text-muted-foreground text-xs">
-          Las credenciales de Twilio se configuran por variables de entorno del servidor. El envío de
-          SMS puede habilitarse o deshabilitarse desde la pestaña de Notificaciones.
-        </p>
-      </div>
     </div>
   )
 }
@@ -111,6 +102,8 @@ export function IntegrationsTab({ isAdmin, setStatusMessage }: { isAdmin: boolea
   return (
     <div className="space-y-6 animate-fade-in">
       <IspsetupSettingsSection setStatusMessage={setStatusMessage} />
+      <SnmpSettingsSection setStatusMessage={setStatusMessage} />
+      <ClientHealthSettingsSection setStatusMessage={setStatusMessage} />
       <ZeroTierSettingsSection setStatusMessage={setStatusMessage} />
 
       {isLoading || !data ? (

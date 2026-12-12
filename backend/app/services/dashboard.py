@@ -124,19 +124,20 @@ def get_finance_summary(db: Session, now: datetime) -> FinanceSummary:
     collected_month, _ = _sum_payments(db, this_month, next_month)
     collected_prev, _ = _sum_payments(db, prev_month, this_month)
 
-    def invoice_totals(status: str) -> tuple[int, float, int]:
+    def invoice_totals(*statuses: str) -> tuple[int, float, int]:
+        # Suma el saldo pendiente (monto - aplicado), no el monto: una factura parcial solo debe lo que falta.
         n, amount, clients = (
             db.query(
                 func.count(Invoice.id),
-                func.coalesce(func.sum(Invoice.amount), 0),
+                func.coalesce(func.sum(Invoice.amount - Invoice.amount_paid), 0),
                 func.count(func.distinct(Invoice.client_id)),
             )
-            .filter(Invoice.status == status)
+            .filter(Invoice.status.in_(statuses))
             .one()
         )
         return int(n), round(float(amount), 2), int(clients)
 
-    pending_n, pending_amount, _c = invoice_totals("pending")
+    pending_n, pending_amount, _c = invoice_totals("pending", "partial")
     overdue_n, overdue_amount, overdue_clients = invoice_totals("overdue")
 
     return FinanceSummary(

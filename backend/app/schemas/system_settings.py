@@ -44,11 +44,6 @@ class FiscalSettingsRead(BaseModel):
     fiscal_tax_name: str
     fiscal_invoice_prefix: str
     fiscal_invoice_next_number: int
-    # No es un campo "fiscal" en sentido estricto, pero se expone aquí para que
-    # cualquier usuario autenticado (no solo admin) pueda calcular el precio
-    # total de Planes/Servicios respetando si billing_price_mode es "included"
-    # (el precio ya trae el impuesto) o "excluded" (hay que sumarlo).
-    billing_price_mode: str
 
 
 # ── Notificaciones (SMTP — solo configuración, sin envío real aún) ──────────
@@ -60,7 +55,6 @@ class SmtpSettings(BaseModel):
     smtp_from_email: EmailStr | None = None
     smtp_from_name: str | None = Field(default=None, max_length=120)
     smtp_use_tls: bool | None = None
-    sms_notifications_enabled: bool | None = None
 
 
 class SmtpSettingsRead(BaseModel):
@@ -71,7 +65,6 @@ class SmtpSettingsRead(BaseModel):
     smtp_from_email: str | None
     smtp_from_name: str | None
     smtp_use_tls: bool
-    sms_notifications_enabled: bool
 
 
 # ── Seguridad ───────────────────────────────────────────────────────────────
@@ -136,24 +129,38 @@ class NmsSettingsRead(BaseModel):
     ispsetup_server_ip: str | None
 
 
+# ── SNMP de los equipos de clientes ─────────────────────────────────────────
+class SnmpSettings(BaseModel):
+    snmp_enabled: bool | None = None
+    # None/ausente: se conserva; "" la borra.
+    snmp_community: str | None = Field(default=None, max_length=64)
+    snmp_port: int | None = Field(default=None, ge=1, le=65535)
+    snmp_timeout_seconds: int | None = Field(default=None, ge=1, le=10)
+    snmp_interval_minutes: int | None = Field(default=None, ge=1, le=60)
+
+
+class SnmpSettingsRead(BaseModel):
+    snmp_enabled: bool
+    snmp_community_set: bool
+    snmp_port: int
+    snmp_timeout_seconds: int
+    snmp_interval_minutes: int
+
+
+class SnmpTestRequest(BaseModel):
+    ip: str = Field(max_length=45)
+    # Opcional: probar una community antes de guardarla.
+    community: str | None = Field(default=None, max_length=64)
+
+
 # ── Facturación (migrado desde localStorage isp_billing_*) ────────────────
 class BillingSettings(BaseModel):
     billing_generation_time: str | None = Field(default=None, max_length=5)
-    billing_cycle: str | None = Field(default=None, max_length=20)
-    billing_price_mode: str | None = Field(default=None, max_length=20)
-    billing_auto_approve_send: bool | None = None
-    billing_stop_suspended: bool | None = None
-    billing_notify_new_invoice: bool | None = None
-    billing_attach_pdf_receipt: bool | None = None
     billing_default_payment_day: int | None = Field(default=None, ge=1, le=28)
     billing_default_grace_days: int | None = Field(default=None, ge=0, le=90)
     billing_generation_mode: Literal["fixed_day", "cutoff_date", "billing_start"] | None = None
     billing_due_mode: Literal["fixed_term", "cutoff_date"] | None = None
     billing_due_time: Literal["start_of_day", "end_of_day"] | None = None
-    billing_advance_notice_enabled: bool | None = None
-    billing_advance_notice_days: int | None = Field(default=None, ge=0, le=90)
-    billing_payment_reminders: bool | None = None
-    billing_reminder_frequency_days: int | None = Field(default=None, ge=1, le=90)
 
 
 class BillingDueDateSettingsRead(BaseModel):
@@ -168,21 +175,11 @@ class BillingSettingsRead(BaseModel):
     model_config = {"from_attributes": True}
 
     billing_generation_time: str
-    billing_cycle: str
-    billing_price_mode: str
-    billing_auto_approve_send: bool
-    billing_stop_suspended: bool
-    billing_notify_new_invoice: bool
-    billing_attach_pdf_receipt: bool
     billing_default_payment_day: int
     billing_default_grace_days: int
     billing_generation_mode: str
     billing_due_mode: str
     billing_due_time: str
-    billing_advance_notice_enabled: bool
-    billing_advance_notice_days: int
-    billing_payment_reminders: bool
-    billing_reminder_frequency_days: int
 
 
 # ── Suspensión (migrado desde localStorage isp_suspension_*) ──────────────
@@ -191,8 +188,6 @@ class SuspensionSettings(BaseModel):
     suspension_hour: int | None = Field(default=None, ge=0, le=23)
     suspension_delay_days: int | None = Field(default=None, ge=0, le=90)
     suspension_allow_deferral: bool | None = None
-    suspension_notify_suspended: bool | None = None
-    suspension_notify_deferred: bool | None = None
     suspension_reasons: list[str] | None = None
 
 
@@ -201,9 +196,26 @@ class SuspensionSettingsRead(BaseModel):
     suspension_hour: int
     suspension_delay_days: int
     suspension_allow_deferral: bool
-    suspension_notify_suspended: bool
-    suspension_notify_deferred: bool
     suspension_reasons: list[str]
+
+
+# ── Cobranza: recargo por mora y promesas de pago ─────────────────────────
+class CollectionSettings(BaseModel):
+    late_fee_enabled: bool | None = None
+    late_fee_mode: Literal["fixed", "percent"] | None = None
+    late_fee_value: float | None = Field(default=None, ge=0, le=10000)
+    late_fee_after_days: int | None = Field(default=None, ge=0, le=180)
+    promise_max_days: int | None = Field(default=None, ge=1, le=60)
+
+
+class CollectionSettingsRead(BaseModel):
+    model_config = {"from_attributes": True}
+
+    late_fee_enabled: bool
+    late_fee_mode: Literal["fixed", "percent"]
+    late_fee_value: float
+    late_fee_after_days: int
+    promise_max_days: int
 
 
 # ── Catálogos generales ────────────────────────────────────────────────────
@@ -226,6 +238,7 @@ class SystemSettingsRead(BaseModel):
     maintenance: MaintenanceSettingsRead
     integrations: IntegrationSettingsRead
     ispsetup: NmsSettingsRead
+    snmp: SnmpSettingsRead
     billing: BillingSettingsRead
     suspension: SuspensionSettingsRead
     catalogs: CatalogSettingsRead

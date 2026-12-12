@@ -1,22 +1,57 @@
 /**
  * Ajustes de Sistema — contenedor de la pestaña "Facturación" en SettingsPage.
+ *
+ * Política global de cuándo se genera una factura y cuándo vence. Lo demás vive donde corresponde:
+ * el modo de precio (con o sin impuesto) en cada plan y servicio, y las políticas de automatización
+ * en cada cliente.
  */
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Receipt, Save, Loader2 } from 'lucide-react'
+import { Receipt, Save, Loader2, FilePlus2, CalendarClock, Info } from 'lucide-react'
 import { getSystemSettings, updateBilling, type BillingSettings } from '@/services/systemSettings'
 import { saveButtonClass } from '@/lib/utils'
 import { useFormDirty } from '@/hooks/useFormDirty'
 
 type StatusSetter = (msg: { type: 'success' | 'error'; text: string } | null) => void
+type GenerationMode = 'fixed_day' | 'cutoff_date' | 'billing_start'
+type DueMode = 'fixed_term' | 'cutoff_date'
+type DueTime = 'start_of_day' | 'end_of_day'
+
+const LABEL = 'text-xs font-semibold text-muted-foreground uppercase tracking-wider block'
+const HINT = 'text-[11px] text-muted-foreground block'
+
+/** Frase que resume la política configurada, para leerla de un vistazo. */
+function describePolicy(
+  generationMode: GenerationMode, day: number, time: string,
+  dueMode: DueMode, graceDays: number, dueTime: DueTime,
+): string {
+  const when =
+    generationMode === 'fixed_day'
+      ? `el día ${day} de cada mes`
+      : generationMode === 'cutoff_date'
+        ? 'el día de corte de cada cliente'
+        : 'el día en que cada cliente inició su facturación'
+  const due =
+    dueMode === 'fixed_term'
+      ? graceDays === 0 ? 'el mismo día de la emisión' : `${graceDays} día${graceDays === 1 ? '' : 's'} después`
+      : 'en la fecha de corte del cliente'
+  const hour = dueTime === 'end_of_day' ? '23:59' : '00:00'
+  return `Las facturas se generan ${when} a las ${time || '08:00'} y vencen ${due}, a las ${hour}.`
+}
 
 function BillingGeneralForm({
   data, onSaved, setStatusMessage,
 }: { data: BillingSettings; onSaved: () => void; setStatusMessage: StatusSetter }) {
   const { formRef, isDirty, snapshot, checkDirty } = useFormDirty()
   useEffect(() => { snapshot() }, [snapshot])
-  const [generationMode, setGenerationMode] = useState<'fixed_day' | 'cutoff_date' | 'billing_start'>(data.billing_generation_mode || 'fixed_day')
-  const [dueMode, setDueMode] = useState<'fixed_term' | 'cutoff_date'>(data.billing_due_mode || 'fixed_term')
+
+  // Estado controlado para poder resumir la política y ocultar los campos que no aplican.
+  const [generationMode, setGenerationMode] = useState<GenerationMode>(data.billing_generation_mode || 'fixed_day')
+  const [fixedDay, setFixedDay] = useState(String(data.billing_default_payment_day ?? 5))
+  const [generationTime, setGenerationTime] = useState(data.billing_generation_time || '08:00')
+  const [dueMode, setDueMode] = useState<DueMode>(data.billing_due_mode || 'fixed_term')
+  const [graceDays, setGraceDays] = useState(String(data.billing_default_grace_days ?? 10))
+  const [dueTime, setDueTime] = useState<DueTime>(data.billing_due_time || 'end_of_day')
 
   const mutation = useMutation({
     mutationFn: updateBilling,
@@ -32,336 +67,169 @@ function BillingGeneralForm({
   })
 
   return (
-    <div className="glass-card p-6 space-y-6">
+    <div className="space-y-5">
       <div>
         <h3 className="text-lg font-semibold text-foreground flex items-center gap-2">
           <Receipt className="w-5 h-5 text-brand-400" />
           Configuración de Facturación
         </h3>
+        <p className="text-xs text-muted-foreground mt-1">
+          Cuándo se genera cada factura y cuándo vence. El precio con o sin impuesto se define en cada plan y
+          servicio; aprobar facturas y detener la facturación de suspendidos, en cada cliente.
+        </p>
       </div>
 
       <form
         ref={formRef}
         onSubmit={(e) => {
           e.preventDefault()
-          const target = e.currentTarget as any
           mutation.mutate({
-            billing_generation_time: target.generationTime.value,
-            billing_cycle: target.billingCycle.value,
-            billing_price_mode: target.priceMode.value,
-            billing_generation_mode: target.generationMode.value,
-            ...(target.fixedDayGeneration ? { billing_default_payment_day: parseInt(target.fixedDayGeneration.value, 10) } : {}),
-            billing_auto_approve_send: target.autoApproveSend.checked,
-            billing_stop_suspended: target.stopSuspended.checked,
-            billing_notify_new_invoice: target.notifyNewInvoice.checked,
-            billing_attach_pdf_receipt: target.attachPdfReceipt.checked,
-            billing_due_mode: target.dueMode.value,
-            billing_due_time: target.dueTime.value,
-            ...(target.defaultGraceDays ? { billing_default_grace_days: parseInt(target.defaultGraceDays.value, 10) } : {}),
-            billing_advance_notice_enabled: target.advanceNoticeEnabled.checked,
-            billing_advance_notice_days: parseInt(target.advanceNoticeDays.value, 10),
-            billing_payment_reminders: target.paymentReminders.checked,
-            billing_reminder_frequency_days: parseInt(target.reminderFrequencyDays.value, 10),
+            billing_generation_time: generationTime,
+            billing_generation_mode: generationMode,
+            ...(generationMode === 'fixed_day' ? { billing_default_payment_day: parseInt(fixedDay, 10) } : {}),
+            billing_due_mode: dueMode,
+            billing_due_time: dueTime,
+            ...(dueMode === 'fixed_term' ? { billing_default_grace_days: parseInt(graceDays, 10) } : {}),
           })
         }}
         onChange={checkDirty}
-        className="space-y-6"
+        className="space-y-5"
       >
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block">
-              Ciclo de facturación por defecto
-            </label>
-            <select
-              name="billingCycle"
-              defaultValue={data.billing_cycle || 'monthly'}
-              className="input-field"
-            >
-              <option value="monthly">Mensual</option>
-              <option value="bimonthly">Bimestral</option>
-              <option value="quarterly">Trimestral</option>
-              <option value="biannual">Semestral</option>
-              <option value="annual">Anual</option>
-            </select>
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block">
-              Modo de precio
-            </label>
-            <select
-              name="priceMode"
-              defaultValue={data.billing_price_mode || 'included'}
-              className="input-field"
-            >
-              <option value="included">Precios incluyendo impuestos</option>
-              <option value="excluded">Precios excluyendo impuestos</option>
-            </select>
-          </div>
+        {/* Resumen de la política vigente */}
+        <div className="flex items-start gap-2 rounded-lg border border-brand-500/20 bg-brand-500/10 p-3 text-xs text-brand-300">
+          <Info className="w-4 h-4 shrink-0 mt-px" />
+          <span>
+            {describePolicy(
+              generationMode, parseInt(fixedDay, 10) || 5, generationTime,
+              dueMode, parseInt(graceDays, 10) || 0, dueTime,
+            )}
+          </span>
         </div>
 
-        <hr className="border-border/50" />
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          {/* Generación */}
+          <section className="glass-card p-5 space-y-4 border border-border/60">
+            <h4 className="text-xs font-bold text-brand-400 uppercase tracking-wider flex items-center gap-1.5">
+              <FilePlus2 className="w-4 h-4" /> Generación de facturas
+            </h4>
 
-        <div className="space-y-4">
-          <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-            Generación de Facturas
-          </h4>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="space-y-1.5">
-              <label htmlFor="generationMode" className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block">
-                Determina el día
-              </label>
+              <label htmlFor="generationMode" className={LABEL}>Qué día se genera</label>
               <select
                 id="generationMode"
                 name="generationMode"
-                defaultValue={data.billing_generation_mode || 'fixed_day'}
-                onChange={(e) => setGenerationMode(e.target.value as 'fixed_day' | 'cutoff_date' | 'billing_start')}
+                value={generationMode}
+                onChange={(e) => setGenerationMode(e.target.value as GenerationMode)}
                 className="input-field"
               >
                 <option value="fixed_day">Día fijo del mes</option>
                 <option value="cutoff_date">Día de corte del cliente</option>
                 <option value="billing_start">Inicio de facturación del cliente</option>
               </select>
-              <span className="text-[11px] text-muted-foreground block">
+              <span className={HINT}>
                 {generationMode === 'cutoff_date'
-                  ? 'La factura se genera el mismo día de corte configurado en el perfil de cada cliente.'
+                  ? 'Se usa el día de corte configurado en el perfil de cada cliente.'
                   : generationMode === 'billing_start'
-                  ? 'La factura se genera el mismo día del mes en que inició la facturación de cada cliente.'
-                  : 'La factura se genera el mismo día del mes para todos los clientes (configurable a la derecha).'}
+                    ? 'Se usa el día del mes en que inició la facturación de cada cliente.'
+                    : 'Un mismo día del mes para todos los clientes.'}
               </span>
             </div>
 
             {generationMode === 'fixed_day' && (
               <div className="space-y-1.5">
-                <label htmlFor="fixedDayGeneration" className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block">
-                  Día del mes
-                </label>
+                <label htmlFor="fixedDayGeneration" className={LABEL}>Día del mes (1 a 28)</label>
                 <input
                   id="fixedDayGeneration"
-                  name="fixedDayGeneration"
+                name="fixedDayGeneration"
                   type="number"
                   min="1"
                   max="28"
-                  defaultValue={String(data.billing_default_payment_day ?? 5)}
+                  value={fixedDay}
+                  onChange={(e) => setFixedDay(e.target.value)}
                   className="input-field font-mono"
                 />
               </div>
             )}
 
             <div className="space-y-1.5">
-              <label htmlFor="generationTime" className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block">
-                Hora de generación
-              </label>
+              <label htmlFor="generationTime" className={LABEL}>Hora de generación</label>
               <input
                 id="generationTime"
                 name="generationTime"
                 type="time"
-                defaultValue={data.billing_generation_time || '08:00'}
+                value={generationTime}
+                onChange={(e) => setGenerationTime(e.target.value)}
                 className="input-field font-mono"
               />
+              <span className={HINT}>La tarea revisa cada día y genera las facturas a partir de esta hora.</span>
             </div>
-          </div>
-        </div>
+          </section>
 
-        <hr className="border-border/50" />
+          {/* Vencimiento */}
+          <section className="glass-card p-5 space-y-4 border border-border/60">
+            <h4 className="text-xs font-bold text-brand-400 uppercase tracking-wider flex items-center gap-1.5">
+              <CalendarClock className="w-4 h-4" /> Vencimiento de facturas
+            </h4>
 
-        <div className="space-y-4">
-          <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-            Vencimiento de Facturas
-          </h4>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="space-y-1.5">
-              <label htmlFor="dueMode" className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block">
-                Cómo se calcula el vencimiento
-              </label>
+              <label htmlFor="dueMode" className={LABEL}>Cuándo vence</label>
               <select
                 id="dueMode"
                 name="dueMode"
-                defaultValue={data.billing_due_mode || 'fixed_term'}
-                onChange={(e) => setDueMode(e.target.value as 'fixed_term' | 'cutoff_date')}
+                value={dueMode}
+                onChange={(e) => setDueMode(e.target.value as DueMode)}
                 className="input-field"
               >
                 <option value="fixed_term">Plazo fijo desde la emisión</option>
                 <option value="cutoff_date">Fecha de corte del cliente</option>
               </select>
-              <span className="text-[11px] text-muted-foreground block">
+              <span className={HINT}>
                 {dueMode === 'cutoff_date'
-                  ? 'La factura vence el mismo día de corte configurado en el perfil del cliente.'
-                  : 'La factura vence N días después de emitida (configurable a la derecha).'}
+                  ? 'Vence el día de corte configurado en el perfil del cliente.'
+                  : 'Vence una cantidad fija de días después de emitida.'}
               </span>
             </div>
 
             {dueMode === 'fixed_term' && (
               <div className="space-y-1.5">
-                <label htmlFor="defaultGraceDays" className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block">
-                  Días de plazo
-                </label>
+                <label htmlFor="defaultGraceDays" className={LABEL}>Días de plazo</label>
                 <input
                   id="defaultGraceDays"
-                  name="defaultGraceDays"
+                name="defaultGraceDays"
                   type="number"
                   min="0"
-                  defaultValue={String(data.billing_default_grace_days ?? 10)}
+                  value={graceDays}
+                  onChange={(e) => setGraceDays(e.target.value)}
                   className="input-field font-mono"
                 />
               </div>
             )}
 
             <div className="space-y-1.5">
-              <label htmlFor="dueTime" className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block">
-                Hora del vencimiento
-              </label>
+              <label htmlFor="dueTime" className={LABEL}>Hora del vencimiento</label>
               <select
                 id="dueTime"
                 name="dueTime"
-                defaultValue={data.billing_due_time || 'end_of_day'}
+                value={dueTime}
+                onChange={(e) => setDueTime(e.target.value as DueTime)}
                 className="input-field"
               >
                 <option value="end_of_day">Fin del día (23:59:59)</option>
                 <option value="start_of_day">Inicio del día (00:00:00)</option>
               </select>
             </div>
-          </div>
 
-          <div className="bg-brand-500/10 border border-brand-500/20 rounded-lg p-3 text-[11px] text-brand-300 leading-relaxed">
-            ℹ️ Los "Días de gracia antes de suspender" (extra, después del vencimiento) se configuran en la pestaña Suspensión.
-          </div>
-        </div>
-
-        <hr className="border-border/50" />
-
-        <div className="space-y-4">
-          <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-            Políticas de Automatización
-          </h4>
-
-          <div className="space-y-3">
-            <div className="flex items-center gap-4">
-              <label className="relative inline-flex items-center cursor-pointer select-none flex-shrink-0">
-                <input name="autoApproveSend" type="checkbox" defaultChecked={data.billing_auto_approve_send ?? true} className="sr-only peer" />
-                <div className="w-11 h-6 bg-secondary peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-muted-foreground after:border-border after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500 peer-checked:after:bg-white peer-checked:after:border-brand-500"></div>
-              </label>
-              <div>
-                <span className="text-sm font-medium text-foreground block">
-                  Aprobar y enviar facturas automáticamente
-                </span>
-                <span className="text-xs text-muted-foreground">
-                  Los borradores de facturas se aprueban y se envían automáticamente al cliente inmediatamente después de ser generados.
-                </span>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-4">
-              <label className="relative inline-flex items-center cursor-pointer select-none flex-shrink-0">
-                <input name="stopSuspended" type="checkbox" defaultChecked={data.billing_stop_suspended ?? true} className="sr-only peer" />
-                <div className="w-11 h-6 bg-secondary peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-muted-foreground after:border-border after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500 peer-checked:after:bg-white peer-checked:after:border-brand-500"></div>
-              </label>
-              <div>
-                <span className="text-sm font-medium text-foreground block">
-                  Detener la facturación de servicios suspendidos
-                </span>
-                <span className="text-xs text-muted-foreground">
-                  No se facturarán los períodos de facturación que estén cubiertos en su totalidad por una suspensión del servicio.
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <hr className="border-border/50" />
-
-        <div className="space-y-4">
-          <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-            Notificaciones y Avisos a Clientes
-          </h4>
-
-          <div className="space-y-4">
-            <div className="flex items-center gap-4">
-              <label className="relative inline-flex items-center cursor-pointer select-none flex-shrink-0">
-                <input name="notifyNewInvoice" type="checkbox" defaultChecked={data.billing_notify_new_invoice ?? true} className="sr-only peer" />
-                <div className="w-11 h-6 bg-secondary peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-muted-foreground after:border-border after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500 peer-checked:after:bg-white peer-checked:after:border-brand-500"></div>
-              </label>
-              <div>
-                <span className="text-sm font-medium text-foreground block">
-                  Notificar Factura nueva
-                </span>
-                <span className="text-xs text-muted-foreground">
-                  Enviar automáticamente un correo electrónico de notificación al cliente cuando se genera una nueva factura.
-                </span>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-4">
-              <label className="relative inline-flex items-center cursor-pointer select-none flex-shrink-0">
-                <input name="attachPdfReceipt" type="checkbox" defaultChecked={data.billing_attach_pdf_receipt ?? true} className="sr-only peer" />
-                <div className="w-11 h-6 bg-secondary peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-muted-foreground after:border-border after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500 peer-checked:after:bg-white peer-checked:after:border-brand-500"></div>
-              </label>
-              <div>
-                <span className="text-sm font-medium text-foreground block">
-                  Adjuntar el recibo como archivo PDF
-                </span>
-                <span className="text-xs text-muted-foreground">
-                  Adjuntar el archivo PDF de la factura/recibo de pago en el correo de notificación saliente.
-                </span>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pl-7">
-              <div className="space-y-3">
-                <div className="flex items-center gap-3">
-                  <label className="relative inline-flex items-center cursor-pointer select-none flex-shrink-0">
-                    <input name="advanceNoticeEnabled" type="checkbox" defaultChecked={data.billing_advance_notice_enabled ?? true} className="sr-only peer" />
-                    <div className="w-11 h-6 bg-secondary peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-muted-foreground after:border-border after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500 peer-checked:after:bg-white peer-checked:after:border-brand-500"></div>
-                  </label>
-                  <div>
-                    <span className="text-xs font-semibold text-foreground block">Aviso de nueva factura</span>
-                    <span className="text-[10px] text-muted-foreground">Enviar un aviso previo al cliente.</span>
-                  </div>
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-muted-foreground block uppercase">Días de aviso previo</label>
-                  <input
-                    name="advanceNoticeDays"
-                    type="number"
-                    min="1"
-                    defaultValue={String(data.billing_advance_notice_days ?? 5)}
-                    className="input-field py-1 px-2 text-xs font-mono w-24"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-3">
-                <div className="flex items-center gap-3">
-                  <label className="relative inline-flex items-center cursor-pointer select-none flex-shrink-0">
-                    <input name="paymentReminders" type="checkbox" defaultChecked={data.billing_payment_reminders ?? true} className="sr-only peer" />
-                    <div className="w-11 h-6 bg-secondary peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-muted-foreground after:border-border after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500 peer-checked:after:bg-white peer-checked:after:border-brand-500"></div>
-                  </label>
-                  <div>
-                    <span className="text-xs font-semibold text-foreground block">Recordatorios de pago</span>
-                    <span className="text-[10px] text-muted-foreground">Enviar recordatorios automáticos de facturas pendientes.</span>
-                  </div>
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-muted-foreground block uppercase">Enviar recordatorio cada (días)</label>
-                  <input
-                    name="reminderFrequencyDays"
-                    type="number"
-                    min="1"
-                    defaultValue={String(data.billing_reminder_frequency_days ?? 3)}
-                    className="input-field py-1 px-2 text-xs font-mono w-24"
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
+            <p className="text-[11px] text-muted-foreground leading-relaxed">
+              Los días de gracia antes de suspender (extra, después del vencimiento) se configuran en la pestaña
+              Suspensión.
+            </p>
+          </section>
         </div>
 
         <div className="flex justify-end pt-4 border-t border-border/50">
-          <button type="submit" className={saveButtonClass(isDirty)}>
-            <Save className="w-4 h-4" />
-            Guardar
+          <button type="submit" disabled={mutation.isPending} className={saveButtonClass(isDirty, mutation.isPending)}>
+            {mutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+            {mutation.isPending ? 'Guardando...' : 'Guardar'}
           </button>
         </div>
       </form>

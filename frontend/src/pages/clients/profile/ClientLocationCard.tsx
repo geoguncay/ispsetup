@@ -27,7 +27,7 @@ export function ClientLocationCard({ client }: { client: any }) {
 
             {client.latitude && client.longitude ? (
               <div className="space-y-3">
-                <div className="rounded-lg overflow-hidden border border-border h-48">
+                <div className="rounded-lg overflow-hidden border border-border h-72">
                   <MapContainer
                     center={[client.latitude, client.longitude]}
                     zoom={14}

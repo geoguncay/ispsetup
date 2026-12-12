@@ -5,10 +5,11 @@ import ipaddress
 import re
 import uuid
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, File, HTTPException, UploadFile, status
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, File, HTTPException, Query, Response, UploadFile, status
+from fastapi.responses import FileResponse
+from sqlalchemy.orm import Session, selectinload
 
 from app.services.router.plan_params import plan_burst_kwargs
 from app.core.deps import AdminOnly, AdminOrTechnician, CurrentUser, DBSession
@@ -19,6 +20,7 @@ from app.models.client_plan import ClientPlan
 from app.models.static_ip import StaticIP
 from app.models.payment import ClientPayment
 from app.models.ticket import ClientTicket
+from app.models.client_document import ClientDocument
 from app.models.suspension_log import SuspensionLog
 from app.models.pppoe_secret import PPPoESecret
 from app.models.pppoe_profile import PPPoEProfile
@@ -33,7 +35,7 @@ from app.services.billing_cycle import (
     compute_invoice_amount,
     compute_plan_change_proration,
     current_period_bounds,
-    effective_price,
+    item_price,
     generate_invoice_for_client,
     oldest_pending_period,
     oldest_unpaid_period,
@@ -60,8 +62,8 @@ from app.services.router.queue import (
     toggle_client_queue,
     get_clean_parent_name,
 )
-from app.services.notifications.twilio_service import send_suspension_notification
 from app.schemas.client import (
+    ClientConnectionStatus,
     ClientCreate,
     ClientListResponse,
     ClientPlanResponse,
@@ -75,6 +77,9 @@ from app.schemas.client import (
 )
 from app.schemas.payment import PaymentResponse
 from app.schemas.ticket import TicketCreate, TicketResponse
+from app.schemas.client_document import ClientDocumentResponse
+from app.core import storage
+from app.core.config import settings
 from app.schemas.traffic import TrafficResponse
 from app.schemas.invoice import InvoiceResponse
 from app.services.audit_service import AuditAction, audit_detail, log_event
@@ -157,6 +162,14 @@ def _enrich_client(client: Client, db: Session) -> dict:
             "quantity": assignment.quantity,
             "serial_number": assignment.serial_number,
             "mac": assignment.mac,
+            # Con "usa la IP del cliente" se muestra siempre la IP vigente de la conexión.
+            "ip_address": (
+                client.static_ip.ip
+                if assignment.uses_client_ip and client.static_ip
+                else assignment.ip_address
+            ),
+            "uses_client_ip": assignment.uses_client_ip,
+            "snmp_enabled": assignment.snmp_enabled,
             "notes": assignment.notes,
             "assigned_at": assignment.assigned_at,
             "item_name": item.name if item else None,
@@ -165,7 +178,22 @@ def _enrich_client(client: Client, db: Session) -> dict:
             "item_category": item.category if item else None,
         })
     data["inventory_items"] = inventory_items
+    data["connection_status"] = _connection_status(client)
 
+    return data
+
+
+# Más de esto sin una ronda del worker de presencia (cada 60 s) = datos viejos.
+CONNECTION_STATUS_STALE_AFTER = timedelta(minutes=5)
+
+
+def _connection_status(client: Client) -> dict | None:
+    status = client.connection_status
+    if status is None:
+        return None
+    data = ClientConnectionStatus.model_validate(status).model_dump()
+    checked_at = status.checked_at if status.checked_at.tzinfo else status.checked_at.replace(tzinfo=timezone.utc)
+    data["stale"] = datetime.now(timezone.utc) - checked_at > CONNECTION_STATUS_STALE_AFTER
     return data
 
 
@@ -180,6 +208,7 @@ def list_clients(
     access_method: str | None = None,
     medium: str | None = None,
     search: str | None = None,
+    health_level: str | None = None,
     sort_by: str | None = None,
     sort_dir: str = "desc",
     skip: int = 0,
@@ -196,8 +225,26 @@ def list_clients(
         access_method=access_method, medium=medium, search=search,
     )
 
+    # Salud: último puntaje guardado. health_level = good | fair | poor | unknown (sin datos de red)
+    # | at_risk (fair + poor) | none (sin puntaje todavía).
+    from app.services.client_health import latest_health, latest_health_subquery
+    health_sq = None
+    if health_level or sort_by == "health":
+        health_sq = latest_health_subquery()
+        query = query.outerjoin(health_sq, health_sq.c.client_id == Client.id)
+    if health_level == "at_risk":
+        query = query.filter(health_sq.c.level.in_(["fair", "poor"]))
+    elif health_level == "none":
+        query = query.filter(health_sq.c.level.is_(None))
+    elif health_level in ("good", "fair", "poor", "unknown"):
+        query = query.filter(health_sq.c.level == health_level)
+    elif health_level:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Nivel de salud no válido")
+
     # Ordenamiento dinámico
     sort_column = Client.created_at
+    if sort_by == "health":
+        sort_column = health_sq.c.score
     if sort_by == "last_name":
         sort_column = Client.last_name
     elif sort_by == "first_name":
@@ -244,15 +291,18 @@ def list_clients(
         ).outerjoin(plan_alias, client_plan_alias.plan_id == plan_alias.id)
         sort_column = plan_alias.name
 
-    if sort_dir == "asc":
-        query = query.order_by(sort_column.asc())
-    else:
-        query = query.order_by(sort_column.desc())
+    order = sort_column.asc() if sort_dir == "asc" else sort_column.desc()
+    # Sin puntaje (cliente nuevo o sin calcular) siempre al final.
+    query = query.order_by(order.nulls_last() if sort_by == "health" else order)
 
     total = query.count()
-    items = query.offset(skip).limit(limit).all()
+    items = query.options(selectinload(Client.connection_status)).offset(skip).limit(limit).all()
 
+    healths = latest_health(db, [c.id for c in items])
     enriched_items = [_enrich_client(item, db) for item in items]
+    for data in enriched_items:
+        h = healths.get(data["id"])
+        data["health"] = h
     return ClientListResponse(items=enriched_items, total=total)
 
 
@@ -381,6 +431,8 @@ def create_client(payload: ClientCreate, db: DBSession, current_user: AdminOrTec
         billing_period_start_day=payload.billing_period_start_day,
         invoice_advance_days=payload.invoice_advance_days,
         billing_type=payload.billing_type,
+        auto_approve_send=payload.auto_approve_send,
+        stop_billing_when_suspended=payload.stop_billing_when_suspended,
         auto_apply_payment=payload.auto_apply_payment,
         use_auto_credit=payload.use_auto_credit,
         separate_proration=payload.separate_proration,
@@ -408,6 +460,9 @@ def create_client(payload: ClientCreate, db: DBSession, current_user: AdminOrTec
                 quantity=item_data.quantity,
                 serial_number=item_data.serial_number,
                 mac=item_data.mac,
+                ip_address=None if item_data.uses_client_ip else item_data.ip_address,
+                uses_client_ip=item_data.uses_client_ip,
+                snmp_enabled=item_data.snmp_enabled,
                 notes=item_data.notes,
             )
             db.add(assignment)
@@ -916,6 +971,9 @@ def update_client(
                 quantity=item_data.get("quantity", 1),
                 serial_number=item_data.get("serial_number"),
                 mac=item_data.get("mac"),
+                ip_address=None if item_data.get("uses_client_ip") else item_data.get("ip_address"),
+                uses_client_ip=bool(item_data.get("uses_client_ip")),
+                snmp_enabled=bool(item_data.get("snmp_enabled")),
                 notes=item_data.get("notes"),
             )
             db.add(assignment)
@@ -972,6 +1030,7 @@ def delete_client(client_id: uuid.UUID, db: DBSession, current_user: AdminOrTech
     }
     db.delete(client)
     db.commit()
+    storage.delete_owner_documents(client_id)
     log_event(
         db, AuditAction.DELETE_CLIENT,
         entity_type="Client", entity_id=client_id, entity_name=client_name,
@@ -1027,10 +1086,10 @@ def preview_plan_change(
     now = datetime.now()
     period_start, period_end = current_period_bounds(client, cfg, now)
 
-    new_plan_effective_price = effective_price(new_plan.price, cfg.fiscal_tax_rate, cfg.billing_price_mode)
+    new_plan_effective_price = item_price(new_plan, cfg.fiscal_tax_rate)
 
     if old_plan:
-        old_plan_effective_price = effective_price(old_plan.price, cfg.fiscal_tax_rate, cfg.billing_price_mode)
+        old_plan_effective_price = item_price(old_plan, cfg.fiscal_tax_rate)
         immediate_adjustment_amount, days_remaining, days_in_period = compute_plan_change_proration(
             old_plan_effective_price, new_plan_effective_price, client, cfg, now
         )
@@ -1239,7 +1298,6 @@ def suspend_client(
     - Agrega IP a address-list 'suspendidos' en MikroTik (si es static).
     - Deshabilita la cola simple en MikroTik (si es static).
     - Crea un registro en SuspensionLog.
-    - Envía una notificación Twilio.
     - Si se indica reactivate_at, programa la reactivación automática a esa fecha.
     """
     client = db.get(Client, client_id)
@@ -1304,12 +1362,6 @@ def suspend_client(
     db.commit()
     db.refresh(log)
 
-    # 4. Enviar notificación (no bloqueante en caso de error de red/config de Twilio)
-    try:
-        send_suspension_notification(client.full_name, client.phone, is_suspension=True)
-    except Exception as e:
-        logger.warning(f"Error al disparar notificación de suspensión: {e}")
-
     log_event(
         db, AuditAction.SUSPEND_CLIENT,
         entity_type="Client", entity_id=str(client.id), entity_name=client.full_name,
@@ -1333,7 +1385,6 @@ def reactivate_client(
     - Remueve IP de address-list 'suspendidos' en MikroTik.
     - Habilita la cola simple en MikroTik.
     - Cierra el registro en SuspensionLog.
-    - Envía una notificación Twilio.
     """
     client = db.get(Client, client_id)
     if not client:
@@ -1403,12 +1454,6 @@ def reactivate_client(
     log.user_id = current_user.id  # Usuario que reactiva
     db.commit()
     db.refresh(log)
-
-    # 4. Enviar notificación
-    try:
-        send_suspension_notification(client.full_name, client.phone, is_suspension=False)
-    except Exception as e:
-        logger.warning(f"Error al disparar notificación de reactivación: {e}")
 
     log_event(
         db, AuditAction.ACTIVATE_CLIENT,
@@ -1779,6 +1824,260 @@ def create_client_ticket(client_id: uuid.UUID, payload: TicketCreate, db: DBSess
         ),
     )
     return ticket
+
+
+# ── Documentos del cliente ────────────────────────────────────────────────────
+# Extensión → tipo MIME. El tipo servido sale de aquí, nunca de lo que declare el cliente.
+DOCUMENT_TYPES = {
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".doc": "application/msword",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xls": "application/vnd.ms-excel",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".txt": "text/plain",
+}
+
+
+def _get_client_document(db: Session, client_id: uuid.UUID, document_id: uuid.UUID) -> ClientDocument:
+    doc = db.get(ClientDocument, document_id)
+    if not doc or doc.client_id != client_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Documento no encontrado")
+    return doc
+
+
+@router.get("/{client_id}/documents", response_model=list[ClientDocumentResponse])
+def list_client_documents(client_id: uuid.UUID, db: DBSession, _: AdminOrTechnician) -> list[ClientDocument]:
+    """Lista los documentos del cliente, el más reciente primero."""
+    if not db.get(Client, client_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cliente no encontrado")
+    return (
+        db.query(ClientDocument)
+        .filter(ClientDocument.client_id == client_id)
+        .order_by(ClientDocument.created_at.desc())
+        .all()
+    )
+
+
+@router.post("/{client_id}/documents", response_model=ClientDocumentResponse, status_code=status.HTTP_201_CREATED)
+def upload_client_document(
+    client_id: uuid.UUID, db: DBSession, current_user: AdminOrTechnician, file: UploadFile = File(...),
+) -> ClientDocument:
+    """Sube un documento del cliente (PDF, imagen, Office o texto; máximo DOCUMENT_MAX_BYTES)."""
+    client = db.get(Client, client_id)
+    if not client:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cliente no encontrado")
+
+    stored_path, size = storage.save_private_document(
+        file.file,
+        file.filename,
+        owner_id=client_id,
+        allowed_ext=tuple(DOCUMENT_TYPES),
+        max_bytes=settings.DOCUMENT_MAX_BYTES,
+    )
+    ext = "." + stored_path.rsplit(".", 1)[-1]
+    # Solo el nombre base: se descarta cualquier ruta que venga en el nombre original.
+    display_name = (file.filename or f"documento{ext}").replace("\\", "/").rsplit("/", 1)[-1][:255]
+    doc = ClientDocument(
+        client_id=client_id,
+        filename=display_name,
+        stored_path=stored_path,
+        content_type=DOCUMENT_TYPES[ext],
+        size_bytes=size,
+        uploaded_by=current_user.id,
+    )
+    try:
+        db.add(doc)
+        db.commit()
+    except Exception:
+        db.rollback()
+        storage.delete_private_document(stored_path)
+        raise
+    db.refresh(doc)
+    log_event(
+        db, AuditAction.UPLOAD_CLIENT_DOCUMENT,
+        entity_type="Client", entity_id=client_id, entity_name=client.full_name,
+        user_id=current_user.id, user_name=current_user.name,
+        detail=audit_detail("Documento subido", filename=doc.filename, size_bytes=size),
+    )
+    return doc
+
+
+@router.get("/{client_id}/documents/{document_id}/download")
+def download_client_document(
+    client_id: uuid.UUID, document_id: uuid.UUID, db: DBSession, _: AdminOrTechnician,
+) -> FileResponse:
+    """Descarga el documento. Siempre como adjunto, para que el navegador nunca lo ejecute."""
+    doc = _get_client_document(db, client_id, document_id)
+    path = storage.private_document_path(doc.stored_path)
+    if path is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="El archivo ya no existe en el servidor")
+    return FileResponse(
+        path,
+        media_type=doc.content_type,
+        filename=doc.filename,
+        content_disposition_type="attachment",
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
+
+
+@router.delete("/{client_id}/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_client_document(
+    client_id: uuid.UUID, document_id: uuid.UUID, db: DBSession, current_user: AdminOrTechnician,
+) -> None:
+    """Elimina el documento (registro y archivo)."""
+    doc = _get_client_document(db, client_id, document_id)
+    client = db.get(Client, client_id)
+    filename, stored_path = doc.filename, doc.stored_path
+    db.delete(doc)
+    db.commit()
+    storage.delete_private_document(stored_path)
+    log_event(
+        db, AuditAction.DELETE_CLIENT_DOCUMENT,
+        entity_type="Client", entity_id=client_id, entity_name=client.full_name if client else "",
+        user_id=current_user.id, user_name=current_user.name,
+        detail=audit_detail("Documento eliminado", filename=filename),
+    )
+
+
+SNMP_RANGES = {"24h": timedelta(hours=24), "7d": timedelta(days=7)}
+
+
+@router.get("/{client_id}/equipment-snmp")
+def get_client_equipment_snmp(
+    client_id: uuid.UUID, db: DBSession, _: AdminOrTechnician, range: str = "24h"
+) -> dict:
+    """Última lectura SNMP y serie de señal/CCQ/tasas de los equipos del cliente."""
+    from app.models.equipment_snmp import EquipmentSnmpSample, EquipmentSnmpStatus
+    from app.services.snmp.store import SAMPLE_FIELDS, equipment_ip
+
+    client = db.get(Client, client_id)
+    if not client:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cliente no encontrado")
+    if range not in SNMP_RANGES:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Rango no válido (24h o 7d)")
+    cfg = db.query(SystemSettings).first()
+    since = datetime.now(timezone.utc) - SNMP_RANGES[range]
+    statuses = {s.ip: s for s in db.query(EquipmentSnmpStatus).filter(EquipmentSnmpStatus.client_id == client_id)}
+
+    devices = []
+    for item in client.inventory_items:
+        if not item.snmp_enabled:
+            continue
+        ip = equipment_ip(item, client)
+        st = statuses.get(ip) if ip else None
+        samples = []
+        if ip:
+            rows = (
+                db.query(EquipmentSnmpSample)
+                .filter(EquipmentSnmpSample.client_id == client_id, EquipmentSnmpSample.ip == ip,
+                        EquipmentSnmpSample.timestamp >= since)
+                .order_by(EquipmentSnmpSample.timestamp)
+                .all()
+            )
+            samples = [{"timestamp": r.timestamp, **{f: getattr(r, f) for f in SAMPLE_FIELDS}} for r in rows]
+        devices.append({
+            "inventory_assignment_id": item.id,
+            "item_name": item.inventory_item.name if item.inventory_item else None,
+            "ip": ip,
+            "status": None if st is None else {
+                c.name: getattr(st, c.name) for c in EquipmentSnmpStatus.__table__.columns if c.name != "client_id"
+            },
+            "samples": samples,
+        })
+    return {
+        "enabled": bool(cfg and cfg.snmp_enabled and cfg.snmp_community_encrypted),
+        "interval_minutes": (cfg.snmp_interval_minutes if cfg else None) or 5,
+        "range": range,
+        "devices": devices,
+    }
+
+
+def _stats_request(db, client_id: uuid.UUID, range_: str, start: datetime | None, end: datetime | None,
+                   month: str | None):
+    """(cliente, periodo, ahora) de las peticiones de estadísticas; `month` (AAAA-MM, mes local) manda."""
+    from app.services import client_stats
+    from app.services.router.stats import _local_timezone
+
+    client = db.get(Client, client_id)
+    if not client:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cliente no encontrado")
+    now = datetime.now(timezone.utc)
+    try:
+        if month:
+            range_ = "custom"
+            start, end = client_stats.month_bounds(month, _local_timezone(db))
+        period = client_stats.resolve_period(range_, start, end, now)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    return client, period, now
+
+
+@router.get("/{client_id}/stats")
+def get_client_stats(
+    client_id: uuid.UUID,
+    db: DBSession,
+    _: AdminOrTechnician,
+    range: str = "30d",
+    start: datetime | None = None,
+    end: datetime | None = None,
+    month: str | None = None,
+) -> dict:
+    """Estadísticas del cliente en el periodo: disponibilidad, calidad, radio, uso, pagos, soporte, salud y alertas."""
+    from app.services import client_health
+
+    client, period, now = _stats_request(db, client_id, range, start, end, month)
+    return client_health.full_client_stats(db, client, period, now)
+
+
+@router.get("/{client_id}/stats/compare")
+def compare_client_stats(
+    client_id: uuid.UUID,
+    db: DBSession,
+    _: AdminOrTechnician,
+    range: str = "30d",
+    start: datetime | None = None,
+    end: datetime | None = None,
+    month: str | None = None,
+) -> dict:
+    """El cliente frente a la mediana de los demás clientes de su router y de su plan."""
+    from app.services import client_compare, client_stats
+
+    client, period, _now = _stats_request(db, client_id, range, start, end, month)
+    return client_compare.compare_client(db, client, period, client_stats.load_health_config(db))
+
+
+@router.get("/{client_id}/stats/export")
+def export_client_stats(
+    client_id: uuid.UUID,
+    db: DBSession,
+    _: AdminOrTechnician,
+    format: str = Query(default="pdf", pattern="^(pdf|xlsx)$"),
+    range: str = "30d",
+    start: datetime | None = None,
+    end: datetime | None = None,
+    month: str | None = None,
+) -> Response:
+    """Estadísticas del periodo en PDF o Excel (resumen, comparación, disponibilidad, cortes, calidad, radio, uso)."""
+    from app.models.company import Company
+    from app.services import client_compare, client_health, client_stats, client_stats_export
+    from app.services.router.stats import _local_timezone
+
+    client, period, now = _stats_request(db, client_id, range, start, end, month)
+    stats = client_health.full_client_stats(db, client, period, now)
+    compare = client_compare.compare_client(db, client, period, client_stats.load_health_config(db))
+    tz = _local_timezone(db)
+    if format == "pdf":
+        buffer = client_stats_export.generate_pdf(client, stats, compare, tz, db.query(Company).first())
+        media_type = "application/pdf"
+    else:
+        buffer = client_stats_export.generate_xlsx(client, stats, compare, tz)
+        media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    name = client_stats_export.filename(client, stats, tz, format)
+    return Response(content=buffer.getvalue(), media_type=media_type,
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @router.get("/{client_id}/traffic", response_model=TrafficResponse)

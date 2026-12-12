@@ -140,14 +140,15 @@ def test_generate_monthly_invoices_task():
     db.close()
 
 
-def test_generate_monthly_invoices_adds_tax_when_price_mode_excluded():
+def test_generate_monthly_invoices_adds_tax_when_plan_price_excludes_tax():
     from app.models.system_settings import SystemSettings
 
     db = TestingSessionLocal()
     router = db.query(Router).first()
     plan = db.query(Plan).first()  # price = 25.00
 
-    db.add(SystemSettings(fiscal_tax_rate=15.0, billing_price_mode="excluded"))
+    db.add(SystemSettings(fiscal_tax_rate=15.0))
+    plan.price_includes_tax = False  # el precio del plan es la base sin impuesto
 
     c = Client(
         full_name="Cliente Precio Excluido",
@@ -218,8 +219,7 @@ def test_check_overdue_invoices_task():
 
 @patch("app.api.payments.unsuspend_ip_in_firewall")
 @patch("app.api.payments.toggle_client_queue")
-@patch("app.api.payments.send_suspension_notification")
-def test_register_payment_and_reactivation_flow(mock_send_notif, mock_toggle_queue, mock_unsuspend_fw, client: TestClient):
+def test_register_payment_and_reactivation_flow(mock_toggle_queue, mock_unsuspend_fw, client: TestClient):
     # Obtener token de admin
     login = client.post(
         "/api/auth/login",
@@ -308,7 +308,6 @@ def test_register_payment_and_reactivation_flow(mock_send_notif, mock_toggle_que
     # Comprobar llamadas a MikroTik y Notificación
     mock_unsuspend_fw.assert_called_once_with(ANY, "10.0.0.50")
     mock_toggle_queue.assert_called_once_with(ANY, "10.0.0.50", disabled=False)
-    mock_send_notif.assert_called_once_with("Cliente Suspendido", "0999999999", is_suspension=False)
     db2.close()
 
 
@@ -977,3 +976,40 @@ def test_list_payments_by_period(client: TestClient):
     assert r.json()["count"] == 0
 
     assert client.get("/api/payments?period=custom", headers=headers).status_code == 400
+
+
+def _suspended_client(db, router_id, plan_id, cedula, stop_billing):
+    c = Client(
+        full_name=f"Suspendido {cedula}", cedula=cedula, phone="0999999999", address="Quito",
+        router_id=router_id, access_method="static", active=False,
+        stop_billing_when_suspended=stop_billing, created_at=datetime(2020, 1, 1),
+    )
+    db.add(c)
+    db.flush()
+    db.add(ClientPlan(cliente_id=c.id, plan_id=plan_id, estado="suspendido"))
+    db.commit()
+    return c.id
+
+
+def test_suspended_client_is_not_billed_by_default():
+    db = TestingSessionLocal()
+    router = db.query(Router).first()
+    plan = db.query(Plan).first()
+    cid = _suspended_client(db, router.id, plan.id, "1724024892", stop_billing=True)
+
+    res = generate_monthly_invoices(force=True)
+    assert res["status"] == "success"
+    assert db.query(Invoice).filter(Invoice.client_id == cid).count() == 0
+    db.close()
+
+
+def test_suspended_client_is_billed_when_policy_allows():
+    db = TestingSessionLocal()
+    router = db.query(Router).first()
+    plan = db.query(Plan).first()
+    cid = _suspended_client(db, router.id, plan.id, "1724024892", stop_billing=False)
+
+    res = generate_monthly_invoices(force=True)
+    assert res["status"] == "success"
+    assert db.query(Invoice).filter(Invoice.client_id == cid).count() == 1
+    db.close()

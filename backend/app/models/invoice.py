@@ -42,7 +42,15 @@ class Invoice(Base):
     due_date: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
-    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")  # "pending", "paid", "overdue"
+    # "pending" | "partial" (abonada, no vencida) | "overdue" (vencida con saldo) | "paid" | "cancelled".
+    # La mantiene `services/billing_ledger.recompute_invoice` a partir de `amount_paid` y `due_date`.
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
+    # Suma de pagos aplicados (no anulados) + saldo a favor aplicado. Saldo = amount - amount_paid.
+    amount_paid: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False, default=0, server_default="0")
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    overdue_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancel_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -52,6 +60,17 @@ class Invoice(Base):
     plan = relationship("Plan")
     payments = relationship("ClientPayment", back_populates="invoice", cascade="all, delete-orphan")
     custom_services = relationship("CustomService", secondary=invoice_custom_services_association)
+    items = relationship(
+        "InvoiceItem", back_populates="invoice", cascade="all, delete-orphan", order_by="InvoiceItem.position"
+    )
+    allocations = relationship("PaymentAllocation", back_populates="invoice", cascade="all, delete-orphan")
+    credit_movements = relationship("ClientCreditMovement", back_populates="invoice")
+
+    @property
+    def balance_due(self) -> float:
+        if self.status == "cancelled":
+            return 0.0
+        return round(max(float(self.amount or 0) - float(self.amount_paid or 0), 0.0), 2)
 
     def __repr__(self) -> str:
         return f"<Invoice id={self.id} client_id={self.client_id} period={self.period} amount={self.amount} status={self.status}>"

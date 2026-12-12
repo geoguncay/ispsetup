@@ -3,7 +3,7 @@
  */
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Ban, Clock, Bell, ClipboardList, Hash, X, Plus, Check, Edit2, Trash2, Save, Loader2 } from 'lucide-react'
+import { Ban, Clock, ClipboardList, Hash, X, Plus, Check, Edit2, Trash2, Save, Loader2 } from 'lucide-react'
 import {
   getSystemSettings, updateSuspension, updateCatalogs,
   type SuspensionSettings, type CatalogSettings,
@@ -135,191 +135,155 @@ function SuspensionSettingsForm({
   return (
     <div className="space-y-5">
       {/* Header */}
-      <div>
-        <h3 className="text-lg font-semibold text-foreground flex items-center gap-2">
-          <Ban className="w-5 h-5 text-brand-400" />
-          Políticas de Suspensión de Servicio
-        </h3>
-      </div>
-
-      {/* Tarjeta: Motivos */}
-      <div className="glass-card p-5 border border-border/60 space-y-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 text-brand-400 text-xs font-semibold uppercase tracking-wider">
-            <ClipboardList className="w-4 h-4" /> Motivos de Suspensión Manual
-          </div>
+        <div>
+          <h3 className="text-lg font-semibold text-foreground flex items-center gap-2">
+            <Ban className="w-5 h-5 text-brand-400" />
+            Políticas de Suspensión de Servicio
+          </h3>
         </div>
-
-        {reasons.length === 0 ? (
-          <p className="text-xs text-muted-foreground italic p-3 text-center border border-dashed border-border/50 rounded-lg">
-            No hay motivos configurados. Agrega al menos uno.
-          </p>
-        ) : (
-          <div className="flex flex-wrap gap-2">
-            {reasons.map((reason) => (
-              <div key={reason} className="group flex items-center gap-1.5 pl-3 pr-2 py-1.5 rounded-lg bg-secondary/40 border border-border/60 text-sm text-foreground hover:border-destructive/40 transition-colors">
-                <span>{reason}</span>
-                <button
-                  type="button"
-                  onClick={() => handleDeleteReason(reason)}
-                  className="text-muted-foreground hover:text-destructive transition-colors opacity-40 group-hover:opacity-100"
-                  title="Eliminar motivo"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+        <div className="grid md:grid-cols-2 gap-5">
+          {/* Tarjeta: Motivos */}
+          <div className="glass-card p-5 border border-border/60 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-brand-400 text-xs font-semibold uppercase tracking-wider">
+                <ClipboardList className="w-4 h-4" /> Motivos de Suspensión Manual
               </div>
-            ))}
-          </div>
-        )}
+            </div>
 
-        <form onSubmit={handleAddReason} className="flex gap-2 pt-1">
-          <input
-            type="text"
-            value={newReason}
-            onChange={(e) => setNewReason(e.target.value)}
-            placeholder="Agregar nuevo motivo..."
-            className="input-field flex-1 text-sm"
-          />
-          <button
-            type="submit"
-            disabled={!newReason.trim()}
-            className={`${saveButtonClass(!!newReason.trim())} px-3 disabled:opacity-40`}
+            {reasons.length === 0 ? (
+              <p className="text-xs text-muted-foreground italic p-3 text-center border border-dashed border-border/50 rounded-lg">
+                No hay motivos configurados. Agrega al menos uno.
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {reasons.map((reason) => (
+                  <div key={reason} className="group flex items-center gap-1.5 pl-3 pr-2 py-1.5 rounded-lg bg-secondary/40 border border-border/60 text-sm text-foreground hover:border-destructive/40 transition-colors">
+                    <span>{reason}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteReason(reason)}
+                      className="text-muted-foreground hover:text-destructive transition-colors opacity-40 group-hover:opacity-100"
+                      title="Eliminar motivo"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <form onSubmit={handleAddReason} className="flex gap-2 pt-1">
+              <input
+                type="text"
+                value={newReason}
+                onChange={(e) => setNewReason(e.target.value)}
+                placeholder="Agregar nuevo motivo..."
+                className="input-field flex-1 text-sm"
+              />
+              <button
+                type="submit"
+                disabled={!newReason.trim()}
+                className={`${saveButtonClass(!!newReason.trim())} px-3 disabled:opacity-40`}
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+            </form>
+          </div>
+          {/* Grid: Temporización y Automatización */}
+          <form
+            key={data ? 'loaded' : 'loading'}
+            ref={formRef}
+            onSubmit={(e) => {
+              e.preventDefault()
+              const target = e.currentTarget as any
+              mutation.mutate({
+                suspension_automatic: target.suspensionAutomatic.checked,
+                suspension_hour: parseInt(target.suspensionHour.value, 10),
+                suspension_delay_days: parseInt(target.delayDays.value, 10),
+                suspension_allow_deferral: target.allowDeferral.checked,
+              })
+              snapshot()
+              setStatusMessage({ type: 'success', text: 'Políticas de suspensión actualizadas correctamente.' })
+            }}
+            onChange={checkDirty}
+            className="space-y-5"
           >
-            <Plus className="w-4 h-4" />
-          </button>
-        </form>
-      </div>
-
-      {/* Grid: Temporización + Notificaciones */}
-      <form
-        key={data ? 'loaded' : 'loading'}
-        ref={formRef}
-        onSubmit={(e) => {
-          e.preventDefault()
-          const target = e.currentTarget as any
-          mutation.mutate({
-            suspension_automatic: target.suspensionAutomatic.checked,
-            suspension_hour: parseInt(target.suspensionHour.value, 10),
-            suspension_delay_days: parseInt(target.delayDays.value, 10),
-            suspension_allow_deferral: target.allowDeferral.checked,
-            suspension_notify_suspended: target.notifySuspended.checked,
-            suspension_notify_deferred: target.notifyDeferred.checked,
-          })
-          snapshot()
-          setStatusMessage({ type: 'success', text: 'Políticas de suspensión actualizadas correctamente.' })
-        }}
-        onChange={checkDirty}
-        className="space-y-5"
-      >
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-
-          {/* Tarjeta: Temporización y Automatización */}
-          <div className="glass-card p-5 border border-border/60 space-y-5">
-            <div className="flex items-center gap-2 text-brand-400 text-xs font-semibold uppercase tracking-wider">
-              <Clock className="w-4 h-4" /> Temporización y Automatización
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block">
-                  Hora de corte (24h)
-                </label>
-                <input
-                  name="suspensionHour"
-                  type="number"
-                  min="0"
-                  max="23"
-                  defaultValue={String(data.suspension_hour ?? 0)}
-                  className="input-field font-mono"
-                  placeholder="0"
-                />
-                <span className="text-[11px] text-muted-foreground block">
-                  Hora en la que se ejecutará la suspensión.
-                </span>
-              </div>
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block">
-                  Días de gracia
-                </label>
-                <input
-                  name="delayDays"
-                  type="number"
-                  min="0"
-                  defaultValue={String(data.suspension_delay_days ?? 0)}
-                  className="input-field font-mono"
-                  placeholder="0"
-                />
-                <span className="text-[11px] text-muted-foreground block">
-                  Días extra tras el vencimiento antes de suspender.
-                </span>
-              </div>
-            </div>
-
-            <div className="space-y-3 pt-2 border-t border-border/40">
-              <div className="flex items-start gap-3">
-                <label className="relative inline-flex items-center cursor-pointer select-none flex-shrink-0 mt-0.5">
-                  <input name="suspensionAutomatic" type="checkbox" defaultChecked={data.suspension_automatic ?? true} className="sr-only peer" />
-                  <div className="w-9 h-5 bg-secondary peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-muted-foreground after:border-border after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-brand-500 peer-checked:after:bg-white peer-checked:after:border-brand-500"></div>
-                </label>
-                <div>
-                  <span className="text-sm font-medium text-foreground block">Suspensión automática por vencimiento</span>
-                  <span className="text-xs text-muted-foreground">Suspende servicios con facturas vencidas de forma automática (se puede anular por cliente).</span>
+              {/* Tarjeta: Temporización y Automatización */}
+            <div className="grid grid-cols-1 gap-5">
+              <div className="glass-card p-5 border border-border/60 space-y-5">
+                <div className="flex items-center gap-2 text-brand-400 text-xs font-semibold uppercase tracking-wider">
+                  <Clock className="w-4 h-4" /> Temporización y Automatización
                 </div>
-              </div>
 
-              <div className="flex items-start gap-3">
-                <label className="relative inline-flex items-center cursor-pointer select-none flex-shrink-0 mt-0.5">
-                  <input name="allowDeferral" type="checkbox" defaultChecked={data.suspension_allow_deferral ?? true} className="sr-only peer" />
-                  <div className="w-9 h-5 bg-secondary peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-muted-foreground after:border-border after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-brand-500 peer-checked:after:bg-white peer-checked:after:border-brand-500"></div>
-                </label>
-                <div>
-                  <span className="text-sm font-medium text-foreground block">Permitir aplazamiento</span>
-                  <span className="text-xs text-muted-foreground">Muestra la opción de aplazar la suspensión hasta una fecha específica al gestionar un cliente.</span>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block">
+                      Hora de corte (24h)
+                    </label>
+                    <input
+                      name="suspensionHour"
+                      type="number"
+                      min="0"
+                      max="23"
+                      defaultValue={String(data.suspension_hour ?? 0)}
+                      className="input-field font-mono"
+                      placeholder="0"
+                    />
+                    <span className="text-[11px] text-muted-foreground block">
+                      Hora en la que se ejecutará la suspensión.
+                    </span>
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block">
+                      Días de gracia
+                    </label>
+                    <input
+                      name="delayDays"
+                      type="number"
+                      min="0"
+                      defaultValue={String(data.suspension_delay_days ?? 0)}
+                      className="input-field font-mono"
+                      placeholder="0"
+                    />
+                    <span className="text-[11px] text-muted-foreground block">
+                      Días extra tras el vencimiento antes de suspender.
+                    </span>
+                  </div>
+                </div>
+
+                <div className="space-y-3 pt-2 border-t border-border/40">
+                  <div className="flex items-start gap-3">
+                    <label className="relative inline-flex items-center cursor-pointer select-none flex-shrink-0 mt-0.5">
+                      <input name="suspensionAutomatic" type="checkbox" defaultChecked={data.suspension_automatic ?? true} className="sr-only peer" />
+                      <div className="w-9 h-5 bg-secondary peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-muted-foreground after:border-border after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-brand-500 peer-checked:after:bg-white peer-checked:after:border-brand-500"></div>
+                    </label>
+                    <div>
+                      <span className="text-sm font-medium text-foreground block">Suspensión automática por vencimiento</span>
+                      <span className="text-xs text-muted-foreground">Suspende servicios con facturas vencidas de forma automática (se puede anular por cliente).</span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-start gap-3">
+                    <label className="relative inline-flex items-center cursor-pointer select-none flex-shrink-0 mt-0.5">
+                      <input name="allowDeferral" type="checkbox" defaultChecked={data.suspension_allow_deferral ?? true} className="sr-only peer" />
+                      <div className="w-9 h-5 bg-secondary peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-muted-foreground after:border-border after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-brand-500 peer-checked:after:bg-white peer-checked:after:border-brand-500"></div>
+                    </label>
+                    <div>
+                      <span className="text-sm font-medium text-foreground block">Permitir aplazamiento</span>
+                      <span className="text-xs text-muted-foreground">Muestra la opción de aplazar la suspensión hasta una fecha específica al gestionar un cliente.</span>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
-
-          {/* Tarjeta: Notificaciones */}
-          <div className="glass-card p-5 border border-border/60 space-y-5">
-            <div className="flex items-center gap-2 text-brand-400 text-xs font-semibold uppercase tracking-wider">
-              <Bell className="w-4 h-4" /> Notificaciones de Suspensión
-            </div>
-
-            <div className="space-y-3">
-              <div className="flex items-start gap-3 p-3 rounded-lg bg-secondary/20 border border-border/40">
-                <label className="relative inline-flex items-center cursor-pointer select-none flex-shrink-0 mt-0.5">
-                  <input name="notifySuspended" type="checkbox" defaultChecked={data.suspension_notify_suspended ?? true} className="sr-only peer" />
-                  <div className="w-9 h-5 bg-secondary peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-muted-foreground after:border-border after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-brand-500 peer-checked:after:bg-white peer-checked:after:border-brand-500"></div>
-                </label>
-                <div>
-                  <span className="text-sm font-medium text-foreground block">Al suspender el servicio</span>
-                  <span className="text-xs text-muted-foreground">Notifica al cliente cuando su servicio ha sido suspendido.</span>
-                </div>
-              </div>
-
-              <div className="flex items-start gap-3 p-3 rounded-lg bg-secondary/20 border border-border/40">
-                <label className="relative inline-flex items-center cursor-pointer select-none flex-shrink-0 mt-0.5">
-                  <input name="notifyDeferred" type="checkbox" defaultChecked={data.suspension_notify_deferred ?? true} className="sr-only peer" />
-                  <div className="w-9 h-5 bg-secondary peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-muted-foreground after:border-border after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-brand-500 peer-checked:after:bg-white peer-checked:after:border-brand-500"></div>
-                </label>
-                <div>
-                  <span className="text-sm font-medium text-foreground block">Al posponer la suspensión</span>
-                  <span className="text-xs text-muted-foreground">Notifica al cliente cuando la suspensión ha sido aplazada manualmente desde el panel.</span>
-                </div>
-              </div>
-            </div>
-          </div>
+          </form>    
         </div>
-
-        <div className="flex justify-end">
+        <div className="flex justify-end pt-4 border-t border-border/50">
           <button type="submit" className={saveButtonClass(isDirty)}>
             <Save className="w-4 h-4" />
             Guardar
           </button>
         </div>
-      </form>
-
       {/* Tarjeta: Fechas de Corte */}
       <div className="glass-card p-5 border border-border/60 space-y-4">
         <div className="flex items-center justify-between mb-1">

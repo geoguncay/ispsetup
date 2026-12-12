@@ -15,6 +15,10 @@ import { ClientFormDialog } from '@/pages/clients/ClientFormDialog'
 import { BulkManagementDialog } from '@/pages/clients/BulkManagementDialog'
 import { useDateFormat, useTimeFormat } from '@/hooks/useDateFormat'
 import { formatDate, formatDateTime } from '@/lib/utils'
+import { ConnectionDot } from '@/pages/clients/ConnectionDot'
+import { HealthBadge } from '@/pages/clients/HealthBadge'
+import type { ClientHealthSummary } from '@/pages/clients/healthLevel'
+import type { ClientConnectionStatus } from '@/pages/clients/connectionStatus'
 
 interface Client {
   id: string
@@ -39,6 +43,8 @@ interface Client {
   created_at: string
   site_id?: string | null
   site_name?: string | null
+  connection_status?: ClientConnectionStatus | null
+  health?: ClientHealthSummary | null
 }
 
 interface RouterOption {
@@ -81,6 +87,7 @@ export function ClientsPage() {
   const [active, setActive] = useState('')
   const [accessMethod, setAccessMethod] = useState('')
   const [medium, setMedium] = useState('')
+  const [healthLevel, setHealthLevel] = useState('')
   const [page, setPage] = useState(1)
   const limit = 10
 
@@ -119,8 +126,8 @@ export function ClientsPage() {
   })
 
   // Consultar Clientes
-  const { data: clientsData = { items: [], total: 0 }, isLoading, isFetching, refetch } = useQuery({
-    queryKey: ['clients', page, search, routerId, planId, siteId, active, accessMethod, medium, sortField, sortDir],
+  const { data: clientsData = { items: [], total: 0 }, isLoading} = useQuery({
+    queryKey: ['clients', page, search, routerId, planId, siteId, active, accessMethod, medium, healthLevel, sortField, sortDir],
     queryFn: async () => {
       const params: any = {
         skip: (page - 1) * limit,
@@ -135,6 +142,7 @@ export function ClientsPage() {
       if (active) params.active = active === 'true'
       if (accessMethod) params.access_method = accessMethod
       if (medium) params.medium = medium
+      if (healthLevel) params.health_level = healthLevel
 
       const { data } = await api.get('/clients', { params })
       return data
@@ -179,7 +187,6 @@ export function ClientsPage() {
           <button
             onClick={() => setImportOpen(true)}
             className="bg-secondary hidden sm:flex items-center hover:bg-secondary-hover text-secondary-foreground font-semibold px-4 py-2.5 rounded-lg justify-center gap-1 transition-all shadow-lg shadow-secondary/20 cursor-pointer"
-
           >
             <Layers className="w-4 h-4" />
             Gestión masiva
@@ -202,7 +209,7 @@ export function ClientsPage() {
         </div>
         
         <div className="grid sm:grid-cols-1 gap-3">
-          <div className="hidden sm:grid grid-cols-6 gap-3">
+          <div className="hidden sm:grid grid-cols-4 lg:grid-cols-7 gap-3">
           {/* Router */}
           <select
             value={routerId}
@@ -272,6 +279,21 @@ export function ClientsPage() {
             <option value="">Cualquier método</option>
             <option value="static">IP Estática</option>
             <option value="pppoe">PPPoE</option>
+          </select>
+
+          {/* Salud (último puntaje diario) */}
+          <select
+            value={healthLevel}
+            onChange={(e) => { setHealthLevel(e.target.value); setPage(1) }}
+            className="input-field cursor-pointer"
+            aria-label="Salud"
+          >
+            <option value="">Cualquier salud</option>
+            <option value="at_risk">En riesgo o atención</option>
+            <option value="poor">En riesgo</option>
+            <option value="fair">Atención</option>
+            <option value="good">Saludable</option>
+            <option value="unknown">Sin datos de red</option>
           </select>
           </div>
 
@@ -420,6 +442,17 @@ export function ClientsPage() {
                         </div>
                       </th>
 
+                      <th onClick={() => handleSort('health')} className="hidden md:table-cell cursor-pointer select-none hover:bg-secondary/20 transition-colors">
+                        <div className="flex items-center gap-1">
+                          <span>Salud</span>
+                          {sortField === 'health' ? (
+                            sortDir === 'asc' ? <ChevronUp className="w-3.5 h-3.5 text-brand-400" /> : <ChevronDown className="w-3.5 h-3.5 text-brand-400" />
+                          ) : (
+                            <ArrowUpDown className="w-3 h-3 opacity-30" />
+                          )}
+                        </div>
+                      </th>
+
                       <th onClick={() => handleSort('medium')} className="hidden lg:table-cell cursor-pointer select-none hover:bg-secondary/20 transition-colors">
                         <div className="flex items-center gap-1">
                           <span>Medio</span>
@@ -441,8 +474,12 @@ export function ClientsPage() {
                       >
                         <td>
                           <div className="flex items-center gap-3">
-                            <div className="w-8 h-8 bg-brand-900/30 rounded-lg flex items-center justify-center border border-brand-800/50 shrink-0">
+                            <div className="relative w-8 h-8 bg-brand-900/30 rounded-lg flex items-center justify-center border border-brand-800/50 shrink-0">
                               <Users className="w-4 h-4 text-brand-400" />
+                              <ConnectionDot
+                                status={client.connection_status}
+                                className="absolute -top-1 -right-1 ring-2 ring-background"
+                              />
                             </div>
                             <span className="font-semibold text-foreground text-sm">
                               {client.last_name || client.full_name}
@@ -461,7 +498,7 @@ export function ClientsPage() {
                         <td className="hidden sm:table-cell text-xs text-muted-foreground font-medium">
                           {formatDate(client.created_at, dateFormat)}
                         </td>
-                                                <td className="hidden sm:table-cell">
+                        <td className="hidden sm:table-cell">
                           <span className="text-xs text-muted-foreground font-medium">
                             {client.router_name ?? '—'}
                           </span>
@@ -469,6 +506,8 @@ export function ClientsPage() {
                         <td className="hidden sm:table-cell font-mono text-xs text-foreground font-semibold">
                           {client.static_ip?.ip ? (
                             client.static_ip.ip
+                          ) : client.connection_status?.ip_detected ? (
+                            <span title="IP de la sesión PPPoE detectada en el router">{client.connection_status.ip_detected}</span>
                           ) : (
                             <span className="text-muted-foreground font-normal italic">—</span>
                           )}
@@ -533,6 +572,9 @@ export function ClientsPage() {
                               )
                             }
                           })()}
+                        </td>
+                        <td className="hidden md:table-cell">
+                          <HealthBadge health={client.health} />
                         </td>
                         <td className="hidden lg:table-cell">
                           {client.medium === 'radio' ? (

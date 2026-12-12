@@ -26,6 +26,7 @@ def create_custom_service(payload: CustomServiceCreate, db: DBSession, current_u
     cs = CustomService(
         name=payload.name,
         price=payload.price,
+        price_includes_tax=payload.price_includes_tax,
         description=payload.description,
         recurring=payload.recurring,
         active=payload.active,

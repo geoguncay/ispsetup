@@ -7,9 +7,15 @@ from fastapi import APIRouter, HTTPException, status
 
 from app.core.database import _is_sqlite
 from app.core.deps import AdminOnly, CurrentUser, DBSession
-from app.core.security import encrypt_secret
+from app.core.security import decrypt_secret, encrypt_secret
 from app.models.system_settings import SystemSettings
+from app.schemas.client_health import ClientHealthConfig, parse_config
 from app.schemas.system_settings import (
+    CollectionSettings,
+    CollectionSettingsRead,
+    SnmpSettings,
+    SnmpSettingsRead,
+    SnmpTestRequest,
     BackupResult,
     BillingDueDateSettingsRead,
     BillingSettings,
@@ -59,7 +65,6 @@ def _to_smtp_read(cfg: SystemSettings) -> SmtpSettingsRead:
         smtp_from_email=cfg.smtp_from_email,
         smtp_from_name=cfg.smtp_from_name,
         smtp_use_tls=cfg.smtp_use_tls,
-        sms_notifications_enabled=cfg.sms_notifications_enabled,
     )
 
 
@@ -85,14 +90,22 @@ def _to_ispsetup_read(cfg: SystemSettings) -> NmsSettingsRead:
     return NmsSettingsRead(ispsetup_server_ip=cfg.ispsetup_server_ip)
 
 
+def _to_snmp_read(cfg: SystemSettings) -> SnmpSettingsRead:
+    return SnmpSettingsRead(
+        snmp_enabled=bool(cfg.snmp_enabled),
+        snmp_community_set=bool(cfg.snmp_community_encrypted),
+        snmp_port=cfg.snmp_port or 161,
+        snmp_timeout_seconds=cfg.snmp_timeout_seconds or 2,
+        snmp_interval_minutes=cfg.snmp_interval_minutes or 5,
+    )
+
+
 def _to_suspension_read(cfg: SystemSettings) -> SuspensionSettingsRead:
     return SuspensionSettingsRead(
         suspension_automatic=cfg.suspension_automatic,
         suspension_hour=cfg.suspension_hour,
         suspension_delay_days=cfg.suspension_delay_days,
         suspension_allow_deferral=cfg.suspension_allow_deferral,
-        suspension_notify_suspended=cfg.suspension_notify_suspended,
-        suspension_notify_deferred=cfg.suspension_notify_deferred,
         suspension_reasons=cfg.suspension_reasons or [],
     )
 
@@ -143,6 +156,7 @@ def get_system_settings(db: DBSession, _: AdminOnly) -> SystemSettingsRead:
         maintenance=MaintenanceSettingsRead.model_validate(cfg),
         integrations=_to_integrations_read(cfg),
         ispsetup=_to_ispsetup_read(cfg),
+        snmp=_to_snmp_read(cfg),
         billing=BillingSettingsRead.model_validate(cfg),
         suspension=_to_suspension_read(cfg),
         catalogs=_to_catalogs_read(cfg),
@@ -287,6 +301,78 @@ def update_ispsetup_settings(
     return _to_ispsetup_read(cfg)
 
 
+@router.put("/system/snmp", response_model=SnmpSettingsRead)
+def update_snmp_settings(payload: SnmpSettings, db: DBSession, current_user: AdminOnly) -> SnmpSettingsRead:
+    cfg = _get_or_create(db)
+    data = payload.model_dump(exclude_unset=True)
+    if "snmp_community" in data:
+        community = (data.pop("snmp_community") or "").strip()
+        cfg.snmp_community_encrypted = encrypt_secret(community) if community else None
+    for field, value in data.items():
+        if value is not None:
+            setattr(cfg, field, value)
+    if cfg.snmp_enabled and not cfg.snmp_community_encrypted:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Para activar el monitoreo SNMP hay que indicar la community.")
+    db.commit()
+    db.refresh(cfg)
+    log_event(
+        db, AuditAction.UPDATE_SNMP_SETTINGS,
+        entity_type="SystemSettings",
+        user_id=current_user.id, user_name=current_user.name,
+        # La community no se registra: solo que cambió.
+        detail=audit_detail("Ajustes de SNMP actualizados", fields_changed=sorted(payload.model_fields_set)),
+    )
+    return _to_snmp_read(cfg)
+
+
+@router.post("/system/snmp/test")
+async def test_snmp_device(payload: SnmpTestRequest, db: DBSession, _: AdminOnly) -> dict:
+    """Lee un equipo por SNMP con la community guardada (o la indicada) para comprobar la activación."""
+    import ipaddress
+
+    from app.services.snmp.cpe import SnmpClient
+
+    try:
+        ip = str(ipaddress.ip_address(payload.ip.strip()))
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="La IP no es válida") from None
+    cfg = _get_or_create(db)
+    community = (payload.community or "").strip() or (
+        decrypt_secret(cfg.snmp_community_encrypted) if cfg.snmp_community_encrypted else ""
+    )
+    if not community:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Indica una community para probar.")
+    client = SnmpClient(community, port=cfg.snmp_port or 161, timeout=cfg.snmp_timeout_seconds or 2)
+    try:
+        reading = (await client.read_many([ip]))[ip]
+    finally:
+        client.close()
+    return {"ip": ip, **reading.as_dict()}
+
+
+@router.get("/system/client-health", response_model=ClientHealthConfig)
+def get_client_health_settings(db: DBSession, _: AdminOnly) -> ClientHealthConfig:
+    """Pesos y umbrales del puntaje de salud de clientes y de sus alertas."""
+    return parse_config(_get_or_create(db).client_health_config)
+
+
+@router.put("/system/client-health", response_model=ClientHealthConfig)
+def update_client_health_settings(payload: ClientHealthConfig, db: DBSession, current_user: AdminOnly) -> ClientHealthConfig:
+    cfg = _get_or_create(db)
+    before = parse_config(cfg.client_health_config).model_dump()
+    cfg.client_health_config = payload.model_dump()
+    db.commit()
+    changed = sorted(k for k, v in payload.model_dump().items() if before.get(k) != v)
+    log_event(
+        db, AuditAction.UPDATE_INTEGRATION_SETTINGS,
+        entity_type="SystemSettings",
+        user_id=current_user.id, user_name=current_user.name,
+        detail=audit_detail("Ajustes de salud de clientes actualizados", fields_changed=changed),
+    )
+    return payload
+
+
 @router.put("/system/billing", response_model=BillingSettingsRead)
 def update_billing_settings(
     payload: BillingSettings, db: DBSession, current_user: AdminOnly
@@ -384,3 +470,27 @@ def run_manual_backup(db: DBSession, current_user: AdminOnly) -> BackupResult:
         ),
     )
     return BackupResult(filename=outcome["filename"], size_bytes=outcome["size_bytes"], created_at=created_at)
+
+
+@router.get("/system/collection", response_model=CollectionSettingsRead)
+def get_collection_settings(db: DBSession, _: CurrentUser) -> CollectionSettingsRead:
+    """Recargo por mora y plazo máximo de las promesas de pago (lo usa también la pestaña Facturación)."""
+    return CollectionSettingsRead.model_validate(_get_or_create(db))
+
+
+@router.put("/system/collection", response_model=CollectionSettingsRead)
+def update_collection_settings(
+    payload: CollectionSettings, db: DBSession, current_user: AdminOnly
+) -> CollectionSettingsRead:
+    cfg = _get_or_create(db)
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(cfg, field, value)
+    db.commit()
+    db.refresh(cfg)
+    log_event(
+        db, AuditAction.UPDATE_SUSPENSION_SETTINGS,
+        entity_type="SystemSettings",
+        user_id=current_user.id, user_name=current_user.name,
+        detail=audit_detail("Ajustes de cobranza actualizados", fields_changed=sorted(payload.model_fields_set)),
+    )
+    return CollectionSettingsRead.model_validate(cfg)

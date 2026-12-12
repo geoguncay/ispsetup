@@ -30,7 +30,7 @@ def test_normal_monthly_invoice_itemizes_and_matches_total():
     invoice = _invoice(amount=25.00, plan=plan)
 
     items, subtotal, total_tax, total_items_amount, period = resolve_invoice_line_items(
-        invoice, _client(), payment_amount=25.00, fiscal_tax_rate=0.0, billing_price_mode="included"
+        invoice, _client(), payment_amount=25.00, fiscal_tax_rate=0.0
     )
 
     assert items == [("Plan de Internet: Plan Fibra 20M", 25.00)]
@@ -44,7 +44,7 @@ def test_plan_plus_custom_service_matches_total():
     invoice = _invoice(amount=74.98, plan=plan, custom_services=[cs])
 
     items, subtotal, total_tax, total_items_amount, period = resolve_invoice_line_items(
-        invoice, _client(), payment_amount=74.98, fiscal_tax_rate=15.0, billing_price_mode="included"
+        invoice, _client(), payment_amount=74.98, fiscal_tax_rate=15.0
     )
 
     assert len(items) == 2
@@ -72,7 +72,7 @@ def test_plan_change_adjustment_invoice_uses_invoice_amount_not_live_plan_price(
     client = _client(custom_services=[cs])
 
     items, subtotal, total_tax, total_items_amount, period = resolve_invoice_line_items(
-        adjustment_invoice, client, payment_amount=2.76, fiscal_tax_rate=15.0, billing_price_mode="included"
+        adjustment_invoice, client, payment_amount=2.76, fiscal_tax_rate=15.0
     )
 
     assert len(items) == 1
@@ -86,7 +86,7 @@ def test_manual_invoice_without_plan_uses_concept_and_amount():
     invoice = _invoice(amount=15.00, plan=None, concept="Instalación de equipo adicional")
 
     items, subtotal, total_tax, total_items_amount, period = resolve_invoice_line_items(
-        invoice, None, payment_amount=15.00, fiscal_tax_rate=15.0, billing_price_mode="included"
+        invoice, None, payment_amount=15.00, fiscal_tax_rate=15.0
     )
 
     assert items == [("Instalación de equipo adicional", 15.00)]
@@ -95,7 +95,7 @@ def test_manual_invoice_without_plan_uses_concept_and_amount():
 
 def test_no_invoice_falls_back_to_payment_amount():
     items, subtotal, total_tax, total_items_amount, period = resolve_invoice_line_items(
-        None, None, payment_amount=30.00, fiscal_tax_rate=15.0, billing_price_mode="included"
+        None, None, payment_amount=30.00, fiscal_tax_rate=15.0
     )
 
     assert items == [("Servicio de Internet (Abono Directo)", 30.00)]
@@ -110,7 +110,7 @@ def test_stale_plan_price_falls_back_to_invoice_amount():
     invoice = _invoice(amount=25.00, plan=plan)  # lo que realmente se facturó ese mes
 
     items, subtotal, total_tax, total_items_amount, period = resolve_invoice_line_items(
-        invoice, _client(), payment_amount=25.00, fiscal_tax_rate=0.0, billing_price_mode="included"
+        invoice, _client(), payment_amount=25.00, fiscal_tax_rate=0.0
     )
 
     assert items[0][1] == 25.00

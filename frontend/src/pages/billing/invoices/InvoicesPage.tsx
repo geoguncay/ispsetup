@@ -119,8 +119,8 @@ export function InvoicesPage() {
   // (una factura anulada no cuenta para ningún total: nunca llegó a cobrarse)
   const billableInvoices = invoices.filter((i: any) => i.status !== 'cancelled')
   const totalAmount = billableInvoices.reduce((sum: number, i: any) => sum + Number(i.amount), 0)
-  const pendingAmount = invoices.filter((i: any) => i.status === 'pending').reduce((sum: number, i: any) => sum + Number(i.amount), 0)
-  const overdueAmount = invoices.filter((i: any) => i.status === 'overdue').reduce((sum: number, i: any) => sum + Number(i.amount), 0)
+  const pendingAmount = invoices.filter((i: any) => i.status === 'pending' || i.status === 'partial').reduce((sum: number, i: any) => sum + Number(i.balance_due ?? i.amount), 0)
+  const overdueAmount = invoices.filter((i: any) => i.status === 'overdue').reduce((sum: number, i: any) => sum + Number(i.balance_due ?? i.amount), 0)
   const collectedAmount = invoices.filter((i: any) => i.status === 'paid').reduce((sum: number, i: any) => sum + Number(i.amount), 0)
 
   return (
@@ -302,19 +302,19 @@ export function InvoicesPage() {
                     <td>
                       <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${inv.status === 'paid'
                           ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25'
-                          : inv.status === 'pending'
+                          : inv.status === 'pending' || inv.status === 'partial'
                             ? 'bg-amber-500/10 text-amber-400 border-amber-500/25'
                             : inv.status === 'cancelled'
                               ? 'bg-slate-500/10 text-slate-400 border-slate-500/25'
                               : 'bg-rose-500/10 text-rose-400 border-rose-500/25'
                         }`}>
-                        {inv.status === 'cancelled' ? 'ANULADA' : inv.status.toUpperCase()}
+                        {inv.status === 'cancelled' ? 'ANULADA' : inv.status === 'partial' ? 'PARCIAL' : inv.status.toUpperCase()}
                       </span>
                     </td>
                     <td className="text-right">
                       <div className="flex flex-col items-end gap-1">
                         <div className="flex gap-2 justify-end">
-                          {(inv.status === 'pending' || inv.status === 'overdue') && (
+                          {(inv.status === 'pending' || inv.status === 'partial' || inv.status === 'overdue') && (
                             <>
                               <button
                                 onClick={() => setSelectedInvoice(inv)}

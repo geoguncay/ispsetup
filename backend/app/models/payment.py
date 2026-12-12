@@ -40,6 +40,8 @@ class ClientPayment(Base):
     client = relationship("Client", back_populates="payments")
     invoice = relationship("Invoice", back_populates="payments")
     user = relationship("User")
+    allocations = relationship("PaymentAllocation", back_populates="payment", cascade="all, delete-orphan")
+    credit_movements = relationship("ClientCreditMovement", back_populates="payment")
 
     def __repr__(self) -> str:
         return f"<ClientPayment id={self.id} client_id={self.client_id} invoice_id={self.invoice_id} amount={self.amount} status={self.status}>"

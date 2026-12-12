@@ -4,7 +4,7 @@ Modelo SQLAlchemy: SystemSettings (singleton — siempre un único registro).
 import uuid
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Integer, Numeric, String, Text, Uuid, func
+from sqlalchemy import JSON, Boolean, DateTime, Integer, Numeric, String, Text, Uuid, false, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -39,7 +39,6 @@ class SystemSettings(Base):
     smtp_from_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     smtp_from_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     smtp_use_tls: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    sms_notifications_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     # Seguridad
     sec_password_min_length: Mapped[int] = mapped_column(Integer, nullable=False, default=8)
@@ -66,14 +65,20 @@ class SystemSettings(Base):
     # ISPSETUP (IP alcanzable desde los routers para Traffic Flow)
     ispsetup_server_ip: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
+    # ── SNMP de los equipos de clientes (worker cpe_snmp) ──
+    snmp_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    snmp_community_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)  # Fernet
+    snmp_port: Mapped[int] = mapped_column(Integer, nullable=False, default=161, server_default="161")
+    snmp_timeout_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=2, server_default="2")
+    # Cada cuántos minutos se sondean los equipos (Beat dispara cada minuto; la tarea decide).
+    snmp_interval_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=5, server_default="5")
+
+    # ── Salud de clientes: pesos y umbrales del puntaje y de las alertas ──
+    # None: valores por defecto (app/schemas/client_health.py::ClientHealthConfig).
+    client_health_config: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
     # Facturación 
     billing_generation_time: Mapped[str] = mapped_column(String(5), nullable=False, default="08:00")
-    billing_cycle: Mapped[str] = mapped_column(String(20), nullable=False, default="monthly")
-    billing_price_mode: Mapped[str] = mapped_column(String(20), nullable=False, default="included")
-    billing_auto_approve_send: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    billing_stop_suspended: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    billing_notify_new_invoice: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    billing_attach_pdf_receipt: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     billing_default_payment_day: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
     billing_default_grace_days: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
     
@@ -87,19 +92,21 @@ class SystemSettings(Base):
     
     # Hora del día en que vence la factura: "start_of_day" (00:00:00) o "end_of_day" (23:59:59).
     billing_due_time: Mapped[str] = mapped_column(String(20), nullable=False, default="end_of_day")
-    billing_advance_notice_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    billing_advance_notice_days: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
-    billing_payment_reminders: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    billing_reminder_frequency_days: Mapped[int] = mapped_column(Integer, nullable=False, default=3)
 
     # Suspensión automática de clientes morosos
     suspension_automatic: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     suspension_hour: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     suspension_delay_days: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     suspension_allow_deferral: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    suspension_notify_suspended: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    suspension_notify_deferred: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     suspension_reasons: Mapped[list | None] = mapped_column(JSON, nullable=True)
+
+    # Cobranza: recargo por mora (una línea "late_fee" por factura, `late_fee_after_days` después del
+    # vencimiento; "fixed" = monto, "percent" = % del saldo pendiente) y promesas de pago (plazo máximo).
+    late_fee_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    late_fee_mode: Mapped[str] = mapped_column(String(10), nullable=False, default="fixed", server_default="fixed")
+    late_fee_value: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False, default=0, server_default="0")
+    late_fee_after_days: Mapped[int] = mapped_column(Integer, nullable=False, default=5, server_default="5")
+    promise_max_days: Mapped[int] = mapped_column(Integer, nullable=False, default=7, server_default="7")
 
     # Catálogos
     payment_methods: Mapped[list | None] = mapped_column(JSON, nullable=True)

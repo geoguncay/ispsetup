@@ -14,12 +14,12 @@ from app.models.client import Client
 from app.models.invoice import Invoice
 from app.models.plan import Plan
 from app.models.system_settings import SystemSettings
+from app.services.billing_ledger import make_item, money, on_invoice_created, split_tax
 
 
 def effective_price(price: float, tax_rate: float, price_mode: str) -> float:
     """
-    Monto que corresponde cobrar por un ítem (plan o servicio personalizado)
-    según Ajustes > Facturación > Configuración de Facturación:
+    Monto que corresponde cobrar por un precio según su modo (ver `item_price`):
     - "included" (default): `price` ya incluye el impuesto, se cobra tal cual.
     - "excluded": `price` es la base sin impuesto; se le suma la tasa fiscal
       global (Ajustes > Fiscal) para obtener el monto final a cobrar.
@@ -27,6 +27,16 @@ def effective_price(price: float, tax_rate: float, price_mode: str) -> float:
     if price_mode == "excluded":
         return round(float(price) * (1 + float(tax_rate) / 100), 2)
     return float(price)
+
+
+def item_price(item, tax_rate: float) -> float:
+    """
+    Monto a cobrar por un plan o servicio personalizado según su propio modo de precio
+    (`price_includes_tax`): True, el precio ya incluye el impuesto; False, es la base y se
+    le suma la tasa fiscal global (Ajustes > Fiscal).
+    """
+    mode = "included" if getattr(item, "price_includes_tax", True) else "excluded"
+    return effective_price(item.price, tax_rate, mode)
 
 
 def billing_day_for(client: Client, cfg: SystemSettings) -> int:
@@ -198,16 +208,59 @@ def compute_invoice_amount(client: Client, plan: Plan, cfg: SystemSettings, peri
     recurring_services = [cs for cs in client.custom_services if cs.recurring]
     one_time_services = [cs for cs in client.custom_services if not cs.recurring]
 
-    recurring_amount = effective_price(plan.price, cfg.fiscal_tax_rate, cfg.billing_price_mode) + sum(
-        effective_price(cs.price, cfg.fiscal_tax_rate, cfg.billing_price_mode) for cs in recurring_services
+    recurring_amount = item_price(plan, cfg.fiscal_tax_rate) + sum(
+        item_price(cs, cfg.fiscal_tax_rate) for cs in recurring_services
     )
     one_time_amount = sum(
-        effective_price(cs.price, cfg.fiscal_tax_rate, cfg.billing_price_mode) for cs in one_time_services
+        item_price(cs, cfg.fiscal_tax_rate) for cs in one_time_services
     )
 
     prorated_recurring_amount = prorated_first_invoice_amount(recurring_amount, client, cfg, period)
     total = round(prorated_recurring_amount + one_time_amount, 2)
     return total, prorated_recurring_amount != recurring_amount
+
+
+def build_invoice_items(client: Client, plan: Plan, cfg: SystemSettings, period: str) -> list:
+    """
+    Líneas de la factura de `period`: plan, servicios recurrentes (ambos prorrateados si es el primer
+    periodo y arrancó a mitad de mes) y servicios de pago único. La suma coincide exactamente con
+    `compute_invoice_amount` (la diferencia de redondeo del prorrateo se absorbe en la línea del plan).
+    """
+
+    tax_rate = float(cfg.fiscal_tax_rate or 0)
+    month, year = int(period[:2]), int(period[3:])
+    period_start, period_end = period_bounds_for(billing_day_for(client, cfg), year, month)
+    total, prorated = compute_invoice_amount(client, plan, cfg, period)
+
+    def recurring(description: str, full: float, kind: str, **refs):
+        amount = prorated_first_invoice_amount(full, client, cfg, period)
+        return make_item(
+            f"{description} (prorrateado)" if prorated else description, amount, tax_rate,
+            kind="proration" if prorated else kind, period_start=period_start, period_end=period_end, **refs,
+        )
+
+    items = [recurring(f"Plan de Internet: {plan.name}", item_price(plan, cfg.fiscal_tax_rate), "plan", plan_id=plan.id)]
+    for cs in client.custom_services:
+        if cs.recurring:
+            items.append(recurring(
+                f"Servicio: {cs.name}", item_price(cs, cfg.fiscal_tax_rate), "service", custom_service_id=cs.id,
+            ))
+    for cs in client.custom_services:
+        if not cs.recurring:
+            items.append(make_item(
+                f"Cargo único: {cs.name}", item_price(cs, cfg.fiscal_tax_rate), tax_rate,
+                kind="one_time", custom_service_id=cs.id,
+            ))
+
+    diff = money(total - sum(float(i.amount) for i in items))
+    if abs(diff) >= 0.005:
+        first = items[0]
+        first.amount = money(float(first.amount) + diff)
+        first.unit_price = first.amount
+        first.tax_amount = split_tax(first.amount, tax_rate)
+    for position, item in enumerate(items):
+        item.position = position
+    return items
 
 
 def oldest_unpaid_period(db, client_id, start_date: datetime, now: datetime) -> str:
@@ -303,6 +356,7 @@ def generate_invoice_for_client(
         due_date=due_date,
         status="pending",
         custom_services=active_custom_services,
+        items=build_invoice_items(client, plan, cfg, period),
     )
 
     for cs in active_custom_services:
@@ -310,4 +364,5 @@ def generate_invoice_for_client(
             client.custom_services.remove(cs)
 
     db.add(new_invoice)
+    on_invoice_created(db, new_invoice, client)
     return new_invoice

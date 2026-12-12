@@ -136,7 +136,7 @@ El proyecto está estructurado como un monorepo para facilitar la gestión conju
 - **Caché y Mensajería:** Redis 7 (broker de Celery y almacén de sesiones activas)
 - **Tareas Asíncronas:** Celery & Celery Beat (health check periódico, recolección de tráfico, suspensiones automáticas)
 - **Conectividad Routers:** `librouteros` (Pool de conexiones persistentes con reconexión automática)
-- **ORM & Migraciones:** SQLAlchemy 2.0+ con cargador de migraciones nativo personalizado y scripts SQL
+- **ORM & Migraciones:** SQLAlchemy 2.0+ con migraciones Alembic (se aplican solas al arrancar la API)
 - **Seguridad:** Cifrado Fernet para credenciales de routers y hashes de contraseñas de usuarios con bcrypt directo.
 
 ### Frontend (Panel Administrativo Web)
@@ -165,7 +165,8 @@ ispsetup/
 │   │   ├── core/             # Configuración del sistema, auth, base de datos y seguridad
 │   │   └── workers/          # Tareas asíncronas de Celery
 │   ├── tests/                # Pruebas unitarias e integración (Pytest, incluye test_zerotier.py)
-│   ├── migrations/           # Scripts de migración SQL crudos
+│   ├── alembic/              # Migraciones de base de datos (Alembic)
+│   ├── migrations/           # Scripts SQL históricos
 │   └── requirements.txt      # Dependencias del backend
 ├── frontend/                 # Panel web de administración (React)
 │   ├── src/

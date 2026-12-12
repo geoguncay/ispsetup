@@ -12,7 +12,10 @@ from app.models.client_plan import ClientPlan
 from app.models.static_ip import StaticIP
 from app.models.payment import ClientPayment
 from app.models.invoice import Invoice
+from app.models.billing_ledger import ClientCreditMovement, InvoiceItem, PaymentAllocation
+from app.models.payment_promise import PaymentPromise
 from app.models.ticket import ClientTicket
+from app.models.client_document import ClientDocument
 from app.models.suspension_log import SuspensionLog
 from app.models.traffic_sample import TrafficSample
 from app.models.pppoe_profile import PPPoEProfile
@@ -24,6 +27,9 @@ from app.models.inventory import InventoryItem
 from app.models.system_settings import SystemSettings
 from app.models.audit_log import AuditLog
 from app.models.client_inventory import ClientInventoryItem
+from app.models.client_status import ClientStatus
+from app.models.client_status_history import ClientHealthDaily, ClientOutage, ClientStatusRollup, ClientStatusSample
+from app.models.equipment_snmp import EquipmentSnmpSample, EquipmentSnmpStatus
 from app.models.router_sync_queue import RouterSyncQueue
 from app.models.router_resource_sample import RouterResourceSample
 from app.models.client_import_job import ClientImportJob

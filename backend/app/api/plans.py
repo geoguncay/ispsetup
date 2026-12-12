@@ -32,6 +32,7 @@ def create_plan(payload: PlanCreate, db: DBSession, current_user: AdminOnly) -> 
         speed_down_mbps=payload.speed_down_kbps // 1000,
         speed_up_mbps=payload.speed_up_kbps // 1000,
         price=payload.price,
+        price_includes_tax=payload.price_includes_tax,
         description=payload.description,
         burst_threshold_up_kbps=payload.burst_threshold_up_kbps,
         burst_threshold_down_kbps=payload.burst_threshold_down_kbps,

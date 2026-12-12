@@ -43,6 +43,10 @@ TASK_POLICY: dict[str, TaskPolicy] = {
     "app.workers.lb_health.check_all_load_balancers": TaskPolicy(QUEUE_POLL, 50, 60, expires=30),
     # Recursos de los routers (CPU, memoria, temperatura) cada minuto.
     "app.workers.router_resources.sample_router_resources": TaskPolicy(QUEUE_POLL, 50, 60, expires=60),
+    # Presencia de clientes (PPP activo, ARP, ping desde el router) cada minuto.
+    "app.workers.client_presence.check_client_presence": TaskPolicy(QUEUE_POLL, 50, 60, expires=60),
+    # SNMP de las antenas/CPE: tick cada minuto; la ronda corre según el intervalo de Ajustes.
+    "app.workers.cpe_snmp.poll_cpe_snmp": TaskPolicy(QUEUE_POLL, 100, 120, expires=60),
     # Resúmenes y reactivaciones/aplazos (cada 1–5 min).
     "app.workers.lb_traffic.rollup_lb_samples": TaskPolicy(QUEUE_DEFAULT, 240, 270, expires=300),
     "app.workers.suspension.process_scheduled_reactivations": TaskPolicy(QUEUE_DEFAULT, 50, 60, expires=60),
@@ -54,6 +58,10 @@ TASK_POLICY: dict[str, TaskPolicy] = {
     # Trabajos largos (hora / día).
     "app.workers.traffic.rollup_traffic": TaskPolicy(QUEUE_DEFAULT, 240, 270, expires=300),
     "app.workers.traffic.purge_traffic_data": TaskPolicy(QUEUE_DEFAULT, 1500, 1800),
+    # Historial de presencia de clientes: resumen cada 10 min y retención diaria.
+    "app.workers.client_history.rollup_client_status": TaskPolicy(QUEUE_DEFAULT, 240, 270, expires=600),
+    "app.workers.client_history.purge_client_status_history": TaskPolicy(QUEUE_DEFAULT, 1500, 1800),
+    "app.workers.client_history.record_client_health": TaskPolicy(QUEUE_DEFAULT, 1500, 1800, expires=3600),
     "app.workers.traffic.ensure_traffic_partitions": TaskPolicy(QUEUE_DEFAULT, 50, 60, expires=3600),
     "app.workers.suspension.daily_suspension_check": TaskPolicy(QUEUE_DEFAULT, 1500, 1800),
     "app.workers.billing.generate_monthly_invoices": TaskPolicy(QUEUE_DEFAULT, 1500, 1800, expires=3600),

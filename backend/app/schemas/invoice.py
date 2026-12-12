@@ -17,11 +17,16 @@ class InvoiceBase(BaseModel):
 
 
 class InvoiceCreate(InvoiceBase):
-    pass
+    # Una factura manual siempre es un cargo: los montos a favor del cliente van a su saldo a favor.
+    amount: float = Field(gt=0)
 
 
 class InvoiceUpdate(BaseModel):
-    status: str = Field(pattern="^(pending|paid|overdue|cancelled)$")
+    status: str = Field(pattern="^(pending|partial|paid|overdue|cancelled)$")
+
+
+class InvoiceVoid(BaseModel):
+    reason: str | None = Field(default=None, max_length=255)
 
 
 class InvoiceEdit(BaseModel):
@@ -30,6 +35,30 @@ class InvoiceEdit(BaseModel):
     period: str | None = Field(default=None, min_length=7, max_length=10)  # "MM/AAAA"
     due_date: datetime | None = None
     concept: str | None = Field(default=None, max_length=255)
+
+
+class InvoiceItemResponse(BaseModel):
+    model_config = {"from_attributes": True}
+
+    id: uuid.UUID
+    position: int
+    kind: str
+    description: str
+    quantity: float
+    unit_price: float
+    amount: float
+    tax_rate: float
+    tax_amount: float
+    period_start: datetime | None = None
+    period_end: datetime | None = None
+
+
+class InvoiceAllocationResponse(BaseModel):
+    payment_id: uuid.UUID
+    amount: float
+    payment_date: datetime | None = None
+    method: str | None = None
+    status: str | None = None
 
 
 class InvoiceResponse(BaseModel):
@@ -49,6 +78,16 @@ class InvoiceResponse(BaseModel):
     client_cedula: str | None = None
     plan_name: str | None = None
     payment_id: uuid.UUID | None = None
+    amount_paid: float = 0.0
+    balance_due: float = 0.0
+    paid_at: datetime | None = None
+    overdue_at: datetime | None = None
+    cancelled_at: datetime | None = None
+    cancel_reason: str | None = None
+    items: list[InvoiceItemResponse] = []
+    allocations: list[InvoiceAllocationResponse] = []
+    # Saldo a favor aplicado a esta factura.
+    credit_applied: float = 0.0
 
     @model_validator(mode="before")
     @classmethod
@@ -57,8 +96,19 @@ class InvoiceResponse(BaseModel):
             client = getattr(data, "client", None)
             plan = getattr(data, "plan", None)
             payments = getattr(data, "payments", [])
+            allocations = [
+                a for a in getattr(data, "allocations", []) or []
+                if a.payment is not None and a.payment.status != "cancelled"
+            ]
             completed_payments = [p for p in payments if p.status == "completed"]
-            payment_id = completed_payments[0].id if completed_payments else None
+            if allocations:
+                payment_id = allocations[0].payment_id
+            else:
+                payment_id = completed_payments[0].id if completed_payments else None
+            credit_applied = -sum(
+                float(m.amount) for m in getattr(data, "credit_movements", []) or []
+                if m.kind in ("applied", "unapplied")
+            )
 
             return {
                 "id": getattr(data, "id", None),
@@ -74,6 +124,22 @@ class InvoiceResponse(BaseModel):
                 "client_name": client.full_name if client else None,
                 "client_cedula": client.cedula if client else None,
                 "plan_name": plan.name if plan else None,
-                "payment_id": payment_id
+                "payment_id": payment_id,
+                "amount_paid": float(getattr(data, "amount_paid", 0) or 0),
+                "balance_due": float(getattr(data, "balance_due", 0) or 0),
+                "paid_at": getattr(data, "paid_at", None),
+                "overdue_at": getattr(data, "overdue_at", None),
+                "cancelled_at": getattr(data, "cancelled_at", None),
+                "cancel_reason": getattr(data, "cancel_reason", None),
+                "items": [InvoiceItemResponse.model_validate(i) for i in getattr(data, "items", []) or []],
+                "allocations": [
+                    {
+                        "payment_id": a.payment_id, "amount": float(a.amount),
+                        "payment_date": a.payment.payment_date, "method": a.payment.method,
+                        "status": a.payment.status,
+                    }
+                    for a in allocations
+                ],
+                "credit_applied": round(credit_applied, 2),
             }
         return data

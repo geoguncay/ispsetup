@@ -1,8 +1,9 @@
 """
 Schemas Pydantic v2 para Clientes y asignación de Planes.
 """
+import ipaddress
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from pydantic import BaseModel, Field, field_validator
 
 from app.core.validators import validate_ecuadorian_cedula
@@ -17,7 +18,21 @@ class ClientInventoryItemCreate(BaseModel):
     quantity: int = Field(default=1, ge=1)
     serial_number: str | None = Field(default=None, max_length=100)
     mac: str | None = Field(default=None, min_length=17, max_length=17)
+    # IP propia del equipo; ignorada si `uses_client_ip` es True (usa la de la conexión del cliente).
+    ip_address: str | None = Field(default=None, max_length=45)
+    uses_client_ip: bool = False
+    snmp_enabled: bool = False
     notes: str | None = None
+
+    @field_validator("ip_address")
+    @classmethod
+    def validate_ip_address(cls, v: str | None) -> str | None:
+        if v is None or not v.strip():
+            return None
+        try:
+            return str(ipaddress.ip_address(v.strip()))
+        except ValueError:
+            raise ValueError("La IP del equipo no es válida") from None
 
 
 class ClientInventoryItemResponse(BaseModel):
@@ -28,6 +43,10 @@ class ClientInventoryItemResponse(BaseModel):
     quantity: int
     serial_number: str | None = None
     mac: str | None = None
+    # Con `uses_client_ip` True es la IP actual de la conexión del cliente.
+    ip_address: str | None = None
+    uses_client_ip: bool = False
+    snmp_enabled: bool = False
     notes: str | None = None
     assigned_at: datetime
     # Campos del item de inventario
@@ -56,6 +75,8 @@ class ClientBase(BaseModel):
     billing_period_start_day: int = Field(default=1, ge=1, le=31)
     invoice_advance_days: int = Field(default=0, ge=0)
     billing_type: str = Field(default="forward")
+    auto_approve_send: bool = Field(default=True)
+    stop_billing_when_suspended: bool = Field(default=True)
     auto_apply_payment: bool = Field(default=True)
     use_auto_credit: bool = Field(default=True)
     separate_proration: bool = Field(default=True)
@@ -115,6 +136,8 @@ class ClientUpdate(BaseModel):
     billing_period_start_day: int | None = Field(default=None, ge=1, le=31)
     invoice_advance_days: int | None = Field(default=None, ge=0)
     billing_type: str | None = None
+    auto_approve_send: bool | None = None
+    stop_billing_when_suspended: bool | None = None
     auto_apply_payment: bool | None = None
     use_auto_credit: bool | None = None
     separate_proration: bool | None = None
@@ -218,6 +241,36 @@ class SuspensionLogResponse(BaseModel):
     user_name: str | None = None
 
 
+class ClientConnectionStatus(BaseModel):
+    """Estado de conexión visto desde el router (worker client_presence)."""
+    model_config = {"from_attributes": True}
+
+    online: bool
+    # Sin datos recientes (el router no responde o el worker no corre): no fiarse de `online`.
+    stale: bool = False
+    source: str | None = None          # "ppp" | "arp" | "ping"
+    ip_detected: str | None = None
+    mac_detected: str | None = None
+    mac_mismatch: bool = False
+    latency_ms: float | None = None
+    packet_loss: int | None = None
+    jitter_ms: float | None = None
+    last_seen_at: datetime | None = None
+    last_ping_at: datetime | None = None
+    offline_since: datetime | None = None
+    checked_at: datetime
+
+
+class ClientHealthSummary(BaseModel):
+    """Último puntaje de salud guardado (tarea client_health, cada hora)."""
+    model_config = {"from_attributes": True}
+
+    day: date
+    score: float
+    level: str
+    alert_count: int
+
+
 # Schema de respuesta de Cliente
 class ClientResponse(ClientBase):
     model_config = {"from_attributes": True}
@@ -242,6 +295,8 @@ class ClientResponse(ClientBase):
     pending_plan_id: uuid.UUID | None = None
     pending_plan_requested_at: datetime | None = None
     pending_plan: PlanResponse | None = None
+    connection_status: ClientConnectionStatus | None = None
+    health: ClientHealthSummary | None = None
 
 
 # Schema de respuesta de listado de clientes con paginación

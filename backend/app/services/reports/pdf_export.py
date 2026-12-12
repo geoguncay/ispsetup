@@ -4,6 +4,7 @@ Export a PDF de los reportes (Fase 4.3), con ReportLab — mismo enfoque que
 """
 from datetime import datetime
 from io import BytesIO
+from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import letter
@@ -27,12 +28,20 @@ def _base_doc() -> tuple[BytesIO, SimpleDocTemplate, list]:
     return buffer, doc, []
 
 
+# Cada línea con su propio interlineado: con el estilo "Normal" (12 pt) y letra de 16 pt el nombre de la
+# empresa y el título se encimaban.
+_COMPANY_STYLE = ParagraphStyle("report_company", fontName="Helvetica-Bold", fontSize=16, leading=20,
+                                textColor=_HEADER_BG)
+_TITLE_STYLE = ParagraphStyle("report_title", fontName="Helvetica-Bold", fontSize=13, leading=17, textColor=_TEXT)
+_SUBTITLE_STYLE = ParagraphStyle("report_subtitle", fontName="Helvetica", fontSize=9, leading=12, textColor=_MUTED)
+
+
 def _title_block(story: list, title: str, company: Company | None, subtitle: str) -> None:
-    styles = getSampleStyleSheet()
-    company_name = company.name if company else "ISP SETUP"
-    story.append(Paragraph(f"<b><font size=16 color='#1e3a8a'>{company_name}</font></b>", styles["Normal"]))
-    story.append(Paragraph(f"<font size=13><b>{title}</b></font>", styles["Normal"]))
-    story.append(Paragraph(f"<font size=9 color='#6b7280'>{subtitle}</font>", styles["Normal"]))
+    company_name = company.name if company and company.name else "ISP SETUP"
+    # Los Paragraph interpretan marcado: un "&" o "<" en el nombre de la empresa rompería el PDF.
+    story.append(Paragraph(escape(company_name), _COMPANY_STYLE))
+    story.append(Paragraph(escape(title), _TITLE_STYLE))
+    story.append(Paragraph(escape(subtitle), _SUBTITLE_STYLE))
     story.append(Spacer(1, 14))
 
 

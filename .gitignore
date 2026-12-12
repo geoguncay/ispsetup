@@ -95,3 +95,6 @@ logs/
 postman/
 
 backups/
+
+# Documentos privados de clientes (runtime)
+backend/storage/

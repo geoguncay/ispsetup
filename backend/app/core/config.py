@@ -84,10 +84,6 @@ class Settings(BaseSettings):
     # Clave secreta para el endpoint POST /auth/setup (requerida en producción)
     ADMIN_SEED_KEY: str | None = None
 
-    # ── Twilio / Notificaciones ──────────────────────────────
-    TWILIO_ACCOUNT_SID: str | None = None
-    TWILIO_AUTH_TOKEN: str | None = None
-    TWILIO_FROM_PHONE: str | None = None
 
     # ── Observabilidad ────────────────────────────────────────
     LOG_LEVEL: str = "INFO"
@@ -115,6 +111,10 @@ class Settings(BaseSettings):
     # ── Archivos subidos (logos, avatares) ────────────────────
     # Con varias réplicas de la API debe ser un volumen compartido. Ver app/core/storage.py.
     UPLOAD_DIR: str = "static/uploads"
+    # Documentos de clientes (contratos, cédulas): almacén PRIVADO, fuera de /static; solo se sirve
+    # por un endpoint autenticado. Con varias réplicas debe ser un volumen compartido.
+    DOCUMENTS_DIR: str = "storage/documents"
+    DOCUMENT_MAX_BYTES: int = 10 * 1024 * 1024
 
     # ── Backups manuales (Ajustes de Sistema) ─────────────────
     BACKUP_DIR: str = "./backups"

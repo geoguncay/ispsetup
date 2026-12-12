@@ -8,7 +8,10 @@ from pydantic import BaseModel, Field, model_validator
 
 
 class PaymentCreate(BaseModel):
-    invoice_id: uuid.UUID
+    # Factura a la que se aplica primero. Sin factura es un abono a cuenta: se reparte entre las
+    # facturas abiertas (si el cliente tiene `auto_apply_payment`) o queda como saldo a favor.
+    invoice_id: uuid.UUID | None = None
+    client_id: uuid.UUID | None = None
     amount: float = Field(gt=0)
     method: str = Field(min_length=1, max_length=50)
     notes: str | None = Field(default=None, max_length=255)
@@ -16,6 +19,18 @@ class PaymentCreate(BaseModel):
     # cobro de campo que se registra en el sistema días después). Si no se
     # envía, se usa el momento del registro (comportamiento anterior).
     payment_date: datetime | None = Field(default=None)
+
+    @model_validator(mode="after")
+    def _needs_target(self):
+        if self.invoice_id is None and self.client_id is None:
+            raise ValueError("Indica la factura o el cliente del pago.")
+        return self
+
+
+class PaymentAllocationResponse(BaseModel):
+    invoice_id: uuid.UUID
+    period: str | None = None
+    amount: float
 
 
 class PaymentResponse(BaseModel):
@@ -33,6 +48,9 @@ class PaymentResponse(BaseModel):
     created_at: datetime
     client_name: str | None = None
     user_name: str | None = None
+    allocations: list[PaymentAllocationResponse] = []
+    # Parte del pago que quedó como saldo a favor del cliente.
+    credit_amount: float = 0.0
 
     @model_validator(mode="before")
     @classmethod
@@ -53,7 +71,18 @@ class PaymentResponse(BaseModel):
                 "notes": getattr(data, "notes", None),
                 "created_at": getattr(data, "created_at", None),
                 "client_name": client.full_name if client else None,
-                "user_name": user.name if user else None
+                "user_name": user.name if user else None,
+                "allocations": [
+                    {
+                        "invoice_id": a.invoice_id,
+                        "period": a.invoice.period if a.invoice is not None else None,
+                        "amount": float(a.amount),
+                    }
+                    for a in getattr(data, "allocations", []) or []
+                ],
+                "credit_amount": round(sum(
+                    float(m.amount) for m in getattr(data, "credit_movements", []) or [] if m.kind == "overpayment"
+                ), 2),
             }
         return data
 

@@ -455,7 +455,7 @@ def get_overdue_report(db: Session) -> OverdueReport:
     for invoice, client, plan in rows:
         due_date = _aware(invoice.due_date)
         days_overdue = max((now - due_date).days, 0)
-        amount = float(invoice.amount)
+        amount = invoice.balance_due
         items.append(
             OverdueInvoicePoint(
                 invoice_id=invoice.id,

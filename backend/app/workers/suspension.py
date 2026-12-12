@@ -9,12 +9,13 @@ from app.core.security import decrypt_secret
 from app.models.client import Client
 from app.models.client_plan import ClientPlan
 from app.models.invoice import Invoice
+from app.services.billing_ledger import UNPAID_STATUSES
+from app.services.billing_collections import promise_holds_suspension
 from app.models.suspension_log import SuspensionLog
 from app.models.system_settings import SystemSettings
 from app.services.router.address_list import suspend_ip_in_firewall, unsuspend_ip_in_firewall
 from app.services.router.queue import toggle_client_queue
 from app.services.router.pppoe import sync_pppoe_secret_in_router, disconnect_pppoe_session
-from app.services.notifications.twilio_service import send_suspension_notification
 from app.services.audit_service import AuditAction, audit_detail, log_event
 from app.workers.celery_app import celery_app
 from app.workers.locks import single_instance
@@ -63,7 +64,7 @@ def daily_suspension_check():
             # Factura impaga más antigua del cliente (pendiente o ya marcada como vencida)
             overdue_invoice = (
                 db.query(Invoice)
-                .filter(Invoice.client_id == client.id, Invoice.status.in_(("pending", "overdue")))
+                .filter(Invoice.client_id == client.id, Invoice.status.in_(UNPAID_STATUSES))
                 .order_by(Invoice.due_date.asc())
                 .first()
             )
@@ -76,6 +77,12 @@ def daily_suspension_check():
                 due = due.replace(tzinfo=timezone.utc)
 
             if now < due + grace_period:
+                continue
+
+            # Una promesa de pago vigente pospone la suspensión (las vencidas se resuelven aquí).
+            if promise_holds_suspension(db, client):
+                db.commit()
+                logger.info(f"Cliente {client.full_name} con promesa de pago vigente: no se suspende.")
                 continue
 
             reason = (
@@ -119,7 +126,8 @@ def daily_suspension_check():
                     client_id=client.id,
                     reason=reason,
                     suspended_at=datetime.now(),
-                    user_id=None  # Nulo indica acción del sistema (automático)
+                    user_id=None,  # Nulo indica acción del sistema (automático)
+                    invoice_id=overdue_invoice.id,
                 )
                 db.add(log)
 
@@ -136,13 +144,6 @@ def daily_suspension_check():
                 )
                 suspended_count += 1
                 logger.info(f"Cliente {client.full_name} suspendido exitosamente por el sistema.")
-
-                # 5. Enviar notificación por Twilio (no bloqueante, respeta el ajuste de notificaciones)
-                if cfg.suspension_notify_suspended:
-                    try:
-                        send_suspension_notification(client.full_name, client.phone, is_suspension=True)
-                    except Exception as e:
-                        logger.warning(f"Error al enviar notificación de suspensión automática a {client.full_name}: {e}")
 
             except Exception as e:
                 db.rollback()
@@ -228,11 +229,6 @@ def process_scheduled_suspensions():
                 suspended_count += 1
                 logger.info(f"Cliente {client.full_name} suspendido automáticamente por aplazamiento vencido.")
 
-                try:
-                    send_suspension_notification(client.full_name, client.phone, is_suspension=True)
-                except Exception as e:
-                    logger.warning(f"Error al enviar notificación de suspensión aplazada a {client.full_name}: {e}")
-
             except Exception as e:
                 db.rollback()
                 logger.error(f"Error al intentar suspender automáticamente al cliente {client.full_name} (aplazamiento): {e}", exc_info=True)
@@ -314,11 +310,6 @@ def process_scheduled_reactivations():
                 )
                 reactivated_count += 1
                 logger.info(f"Cliente {client.full_name} reactivado automáticamente por reactivación programada.")
-
-                try:
-                    send_suspension_notification(client.full_name, client.phone, is_suspension=False)
-                except Exception as e:
-                    logger.warning(f"Error al enviar notificación de reactivación automática a {client.full_name}: {e}")
 
             except Exception as e:
                 db.rollback()

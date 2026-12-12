@@ -21,6 +21,7 @@ interface Plan {
   speed_down_mbps: number
   speed_up_mbps: number
   price: number
+  price_includes_tax?: boolean
   created_at: string
   speed_down_kbps?: number
   speed_up_kbps?: number
@@ -54,6 +55,7 @@ const planSchema = z.object({
   name: z.string().min(2, 'Mínimo 2 caracteres').max(120),
   description: z.string().max(255).optional().or(z.literal('')),
   price: z.coerce.number().min(0.01, 'Mínimo $0.01'),
+  price_includes_tax: z.boolean().default(true),
   speed_down_kbps: z.coerce.number().min(1, 'Mínimo 1 Kbps'),
   speed_up_kbps: z.coerce.number().min(1, 'Mínimo 1 Kbps'),
   burst_threshold_down_kbps: optionalNumber,
@@ -121,7 +123,6 @@ export function PlansPage() {
   })
   const taxRate = fiscalSettings?.fiscal_tax_rate ?? 0
   const taxName = fiscalSettings?.fiscal_tax_name || 'IVA'
-  const priceMode = fiscalSettings?.billing_price_mode
 
   const { register, handleSubmit, reset, watch, setValue, formState: { errors } } = useForm<PlanFormData>({
     resolver: zodResolver(planSchema) as any
@@ -141,6 +142,8 @@ export function PlansPage() {
   const watchFupReductionType = watch('fup_reduction_type')
   const watchFupReductionPercent = watch('fup_reduction_percent')
 
+  // El modo de precio (con o sin impuesto) lo define cada plan.
+  const priceMode = watch('price_includes_tax') === false ? 'excluded' : 'included'
   const priceBreakdown = computePriceBreakdown(Number(watchPrice) || 0, taxRate, priceMode)
   const priceTotal = priceBreakdown.total
 
@@ -195,6 +198,7 @@ export function PlansPage() {
       name: '',
       description: '',
       price: 15.0,
+      price_includes_tax: true,
       speed_down_kbps: 20000,
       speed_up_kbps: 10000,
       burst_threshold_down_kbps: null,
@@ -219,6 +223,7 @@ export function PlansPage() {
       name: plan.name,
       description: plan.description || '',
       price: plan.price,
+      price_includes_tax: plan.price_includes_tax !== false,
       speed_down_kbps: plan.speed_down_kbps || (plan.speed_down_mbps * 1000),
       speed_up_kbps: plan.speed_up_kbps || (plan.speed_up_mbps * 1000),
       burst_threshold_down_kbps: plan.burst_threshold_down_kbps,
@@ -338,12 +343,13 @@ export function PlansPage() {
                   </div>
                   <div className="text-right shrink-0 pl-2">
                     {(() => {
-                      const b = computePriceBreakdown(plan.price, taxRate, priceMode)
+                      const planMode = plan.price_includes_tax === false ? 'excluded' : 'included'
+                      const b = computePriceBreakdown(plan.price, taxRate, planMode)
                       return (
                         <>
                           <div className="text-xl font-bold text-brand-400 font-mono leading-none">${b.total.toFixed(2)}</div>
                           <div className="text-[10px] text-muted-foreground font-mono mt-1">
-                            {priceMode === 'excluded' ? `$${b.subtotal.toFixed(2)} + ${taxRate}% IVA` : `IVA incluido: $${b.taxAmount.toFixed(2)}`}
+                            {planMode === 'excluded' ? `$${b.subtotal.toFixed(2)} + ${taxRate}% IVA` : `IVA incluido: $${b.taxAmount.toFixed(2)}`}
                           </div>
                         </>
                       )
@@ -488,9 +494,17 @@ export function PlansPage() {
                         />
                       </div>
                       {errors.price && <p className="text-xs text-destructive mt-1">{errors.price.message}</p>}
+                      <label className="flex items-center gap-2 mt-2 text-xs text-foreground cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          {...register('price_includes_tax')}
+                          className="w-4 h-4 rounded bg-secondary/50 border-border text-brand-600 focus:ring-brand-500/50 cursor-pointer"
+                        />
+                        El precio ya incluye el impuesto
+                      </label>
                     </div>
 
-                    {/* Precio Total (calculado con el IVA global, según el modo de precio de Ajustes) */}
+                    {/* Precio Total (calculado con el IVA global, según el modo de precio de este plan) */}
                     <div>
                       <label className="block text-xs font-medium text-foreground mb-1.5">Precio Total</label>
                       <div className="input-field font-mono text-sm flex items-center justify-between bg-secondary/40 cursor-default select-none">

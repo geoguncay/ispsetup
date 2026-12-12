@@ -16,9 +16,10 @@ from app.models.plan import Plan
 from app.models.system_settings import SystemSettings
 from app.services.billing_cycle import (
     compute_plan_change_proration,
-    effective_price,
+    item_price,
     resolve_due_date,
 )
+from app.services.billing_ledger import add_credit, make_item, on_invoice_created
 from app.services.plan_change import apply_plan_change
 
 
@@ -36,10 +37,16 @@ class PlanAssignmentResult:
     mode: str  # "immediate" | "next_period"
     message: str
     adjustment_invoice: Invoice | None = None
+    # Ajuste a favor del cliente (downgrade): va a su saldo a favor, no a una factura negativa.
+    credit_amount: float | None = None
 
     @property
     def adjustment_amount(self) -> float | None:
-        return float(self.adjustment_invoice.amount) if self.adjustment_invoice else None
+        if self.adjustment_invoice:
+            return float(self.adjustment_invoice.amount)
+        if self.credit_amount:
+            return -float(self.credit_amount)
+        return None
 
 
 def current_plan_of(db: Session, client: Client) -> Plan | None:
@@ -77,28 +84,35 @@ def assign_plan(db: Session, client: Client, new_plan: Plan, mode: str) -> PlanA
         )
 
     adjustment_invoice = None
+    credit_amount = None
     if old_plan and old_plan.id != new_plan.id:
         cfg = db.query(SystemSettings).first() or SystemSettings()
         now = datetime.now()
-        old_price = effective_price(old_plan.price, cfg.fiscal_tax_rate, cfg.billing_price_mode)
-        new_price = effective_price(new_plan.price, cfg.fiscal_tax_rate, cfg.billing_price_mode)
+        old_price = item_price(old_plan, cfg.fiscal_tax_rate)
+        new_price = item_price(new_plan, cfg.fiscal_tax_rate)
         amount, days_remaining, days_in_period = compute_plan_change_proration(old_price, new_price, client, cfg, now)
-        if amount != 0 and days_remaining > 0:
+        concept = (
+            f"Ajuste por cambio de plan: {old_plan.name} → {new_plan.name} "
+            f"({days_remaining} de {days_in_period} días restantes del periodo actual)"
+        )
+        if amount > 0 and days_remaining > 0:
             issue_date = datetime.now(timezone.utc)
             adjustment_invoice = Invoice(
                 client_id=client.id,
                 plan_id=new_plan.id,
                 period=now.strftime("%m/%Y"),
                 amount=amount,
-                concept=(
-                    f"Ajuste por cambio de plan: {old_plan.name} → {new_plan.name} "
-                    f"({days_remaining} de {days_in_period} días restantes del periodo actual)"
-                ),
+                concept=concept,
                 issue_date=issue_date,
                 due_date=resolve_due_date(issue_date, client, cfg),
                 status="pending",
+                items=[make_item(concept, amount, cfg.fiscal_tax_rate, kind="adjustment", plan_id=new_plan.id)],
             )
             db.add(adjustment_invoice)
+            on_invoice_created(db, adjustment_invoice, client)
+        elif amount < 0 and days_remaining > 0:
+            credit_amount = abs(amount)
+            add_credit(db, client, credit_amount, "adjustment", concept[:255])
 
     try:
         apply_plan_change(db, client, new_plan)
@@ -114,8 +128,9 @@ def assign_plan(db: Session, client: Client, new_plan: Plan, mode: str) -> PlanA
 
     message = "Plan actualizado correctamente."
     if adjustment_invoice:
-        if adjustment_invoice.amount > 0:
-            message += f" Se generó un cargo de ajuste de ${adjustment_invoice.amount:.2f} por el cambio a mitad de periodo."
-        else:
-            message += f" Se generó un crédito de ${abs(adjustment_invoice.amount):.2f} a favor del cliente por el cambio a mitad de periodo."
-    return PlanAssignmentResult(mode="immediate", message=message, adjustment_invoice=adjustment_invoice)
+        message += f" Se generó un cargo de ajuste de ${adjustment_invoice.amount:.2f} por el cambio a mitad de periodo."
+    elif credit_amount:
+        message += f" Se sumaron ${credit_amount:.2f} al saldo a favor del cliente por el cambio a mitad de periodo."
+    return PlanAssignmentResult(
+        mode="immediate", message=message, adjustment_invoice=adjustment_invoice, credit_amount=credit_amount,
+    )

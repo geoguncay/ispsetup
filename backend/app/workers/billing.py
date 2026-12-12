@@ -5,6 +5,8 @@ import calendar
 import logging
 from datetime import datetime, timezone
 
+from sqlalchemy import or_
+
 from app.core import database
 from app.models.client import Client
 from app.models.client_plan import ClientPlan
@@ -19,6 +21,8 @@ from app.services.plan_change import apply_plan_change
 from app.workers.celery_app import celery_app
 from app.workers.locks import single_instance
 from app.services.audit_service import AuditAction, audit_detail, log_event
+from app.models.payment_promise import PaymentPromise
+from app.services.billing_collections import apply_late_fees, resolve_promises
 
 logger = logging.getLogger(__name__)
 
@@ -76,9 +80,13 @@ def generate_monthly_invoices(
         current_period = now.strftime("%m/%Y")
         cfg = _get_settings(db)
 
-        # Obtener todos los clientes activos
-        active_clients = db.query(Client).filter(Client.active == True).all()
-        logger.info(f"Se encontraron {len(active_clients)} clientes activos para facturar.")
+        # Clientes activos, más los suspendidos cuya política es seguir facturando.
+        active_clients = (
+            db.query(Client)
+            .filter(or_(Client.active == True, Client.stop_billing_when_suspended == False))  # noqa: E712
+            .all()
+        )
+        logger.info(f"Se encontraron {len(active_clients)} clientes para facturar.")
 
         invoices_created = 0
 
@@ -121,10 +129,11 @@ def generate_monthly_invoices(
                     client.pending_plan_requested_at = None
                     db.commit()
 
-            # Buscar el plan activo del cliente
+            # Buscar el plan del cliente (un cliente suspendido tiene su plan en "suspendido")
+            plan_states = ("activo",) if client.active else ("suspendido",)
             active_client_plan = (
                 db.query(ClientPlan)
-                .filter(ClientPlan.cliente_id == client.id, ClientPlan.estado == "activo")
+                .filter(ClientPlan.cliente_id == client.id, ClientPlan.estado.in_(plan_states))
                 .first()
             )
 
@@ -182,8 +191,8 @@ def generate_monthly_invoices(
 @single_instance("app.workers.billing.check_overdue_invoices")
 def check_overdue_invoices():
     """
-    Tarea diaria que busca facturas en estado 'pendiente' cuyo vencimiento
-    ya pasó y las actualiza a estado 'vencido'.
+    Tarea diaria que busca facturas con saldo ('pending' o 'partial') cuyo vencimiento
+    ya pasó y las actualiza a estado 'overdue'.
     """
     logger.info("Iniciando verificación diaria de facturas vencidas...")
     db = database.SessionLocal()
@@ -194,24 +203,49 @@ def check_overdue_invoices():
         # Buscar facturas pendientes cuya due_date sea menor que ahora
         overdue_invoices = (
             db.query(Invoice)
-            .filter(Invoice.status == "pending", Invoice.due_date < now)
+            .filter(Invoice.status.in_(("pending", "partial")), Invoice.due_date < now)
             .all()
         )
 
         updated_count = 0
         for invoice in overdue_invoices:
             invoice.status = "overdue"
+            invoice.overdue_at = invoice.overdue_at or now
             updated_count += 1
             logger.info(f"Factura {invoice.id} del cliente {invoice.client_id} marcada como VENCIDA.")
-            
+
+        # Recargo por mora (Ajustes → Suspensión → Cobranza): una vez por factura, tras el plazo.
+        charged = apply_late_fees(db, _get_settings(db), now)
+        fees = [(inv.id, inv.period, inv.client_id, float(inv.items[-1].amount)) for inv in charged]
+
+        # Promesas de pago: se cierran como cumplidas o incumplidas.
+        resolved = []
+        for promise in db.query(PaymentPromise).filter(PaymentPromise.status == "active").all():
+            if resolve_promises(db, promise.client, now) is not None:
+                resolved.append((promise.client_id, promise.client.full_name, promise.status,
+                                 promise.promised_date.isoformat()))
+
         db.commit()
+        for invoice_id, period, client_id, fee in fees:
+            log_event(
+                db, AuditAction.APPLY_LATE_FEE,
+                entity_type="Invoice", entity_id=invoice_id, entity_name=f"Factura {period}",
+                detail=audit_detail("Recargo por mora aplicado", period=period, fee=fee, client_id=str(client_id)),
+            )
+        for client_id, name, status, promised in resolved:
+            log_event(
+                db, AuditAction.RESOLVE_PAYMENT_PROMISE,
+                entity_type="Client", entity_id=client_id, entity_name=name,
+                detail=audit_detail("Promesa de pago cumplida" if status == "kept" else "Promesa de pago incumplida",
+                                    promised_date=promised, status=status),
+            )
         log_event(
             db, AuditAction.MARK_INVOICES_OVERDUE,
             entity_type="InvoiceBatch", entity_id=now.date().isoformat(),
             entity_name="Control de vencimientos",
             detail=audit_detail(
                 "Verificación diaria de facturas vencidas completada",
-                updated_count=updated_count,
+                updated_count=updated_count, late_fees=len(charged),
             ),
         )
         logger.info(f"Verificación de vencimientos completada. Facturas marcadas como vencidas: {updated_count}")
