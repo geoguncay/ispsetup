@@ -15,7 +15,7 @@ interface Device {
   ip: string | null
   active: boolean
   site_name?: string | null
-  status?: 'online' | 'offline' | 'tunnel_down' | 'degraded' | 'unknown' | null
+  status?: 'online' | 'offline' | 'tunnel_down' | 'degraded' | 'no_internet' | 'unknown' | null
   kind: DeviceKind
   link_mode?: 'ptmp' | 'ptp'
 }

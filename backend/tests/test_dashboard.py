@@ -151,7 +151,7 @@ def test_summary_admin_has_finance_and_alerts(client):
     body = r.json()
 
     assert body["infra"]["routers"] == {
-        "total": 2, "online": 1, "offline": 1, "tunnel_down": 0, "degraded": 0, "unknown": 0,
+        "total": 2, "online": 1, "offline": 1, "tunnel_down": 0, "degraded": 0, "no_internet": 0, "unknown": 0,
     }
     c = body["clients"]
     assert (c["total"], c["active"], c["suspended"]) == (3, 2, 1)

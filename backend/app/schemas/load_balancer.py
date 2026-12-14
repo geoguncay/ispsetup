@@ -354,6 +354,7 @@ class LoadBalancerCreate(BaseModel):
     latitude: float | None = None
     longitude: float | None = None
     active: bool = True
+    alert_notifications: bool = True
 
     # Campos de Sitios
     site_id: uuid.UUID | None = None
@@ -387,6 +388,7 @@ class LoadBalancerUpdate(BaseModel):
     latitude: float | None = None
     longitude: float | None = None
     active: bool | None = None
+    alert_notifications: bool | None = None
 
     # Campos de Sitios
     site_id: uuid.UUID | None = None
@@ -418,6 +420,7 @@ class LoadBalancerRead(BaseModel):
     api_ssl: bool = False
     api_debug: bool = False
     active: bool
+    alert_notifications: bool = True
     hw_model: str | None
     notes: str | None
     latitude: float | None
@@ -435,6 +438,7 @@ class LoadBalancerRead(BaseModel):
     effective_lan_ip: str | None = None
     effective_access_type: str | None = None
     network_fingerprint: dict[str, Any] | None = None
+    alert_config: dict[str, Any] | None = None
 
     # Configuración de balanceo
     algorithm: BalancingAlgorithm = 'pcc'
@@ -451,10 +455,13 @@ class LoadBalancerRead(BaseModel):
     updated_at: datetime
 
     # Estado dinámico (desde Redis, no desde BD) — ver services/load_balancer/health.py
-    status: str | None = None  # "online" | "offline" | "tunnel_down" | "unknown"
+    status: str | None = None  # "online" | "degraded" | "no_internet" | "offline" | "tunnel_down" | "unknown"
     uptime: str | None = None
     ros_version: str | None = None
     zerotier_online: bool | None = None
+    internet_ok: bool | None = None
+    wans_down: list[str] = []
+    internet_checked_at: datetime | None = None
 
     @field_validator('network_config')
     @classmethod
@@ -471,7 +478,9 @@ class LoadBalancerRead(BaseModel):
 
 class LoadBalancerStatus(BaseModel):
     load_balancer_id: uuid.UUID
-    # "online"      → RouterOS API responde
+    # "online"      → RouterOS API responde y salida a Internet operativa
+    # "degraded"    → API responde, al menos 1 WAN caída pero otra activa
+    # "no_internet" → API responde pero todas las WAN sin salida a Internet
     # "offline"     → RouterOS API no responde (y el túnel ZeroTier está OK, o no hay túnel que consultar)
     # "tunnel_down" → RouterOS API no responde Y el nodo ZeroTier no reporta a ZeroTier Central
     status: str
@@ -482,6 +491,9 @@ class LoadBalancerStatus(BaseModel):
     checked_at: datetime
     zerotier_checked: bool = False
     zerotier_online: bool | None = None
+    internet_ok: bool | None = None
+    wans_down: list[str] = []
+    internet_checked_at: datetime | None = None
 
 
 class LoadBalancerBalancingUpdate(BaseModel):

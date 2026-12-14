@@ -67,6 +67,8 @@ def _enrich_with_status(r: Router, cached: RouterStatus | None) -> dict:
         data["uptime"] = cached.uptime
         data["ros_version"] = cached.ros_version
         data["zerotier_online"] = cached.zerotier_online
+        data["internet_ok"] = cached.internet_ok
+        data["internet_checked_at"] = cached.internet_checked_at
     else:
         data["status"] = "unknown"
     return data
@@ -566,12 +568,21 @@ async def update_router_network_identity(
     if not target or not target.active:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
 
-    before = {"lan_ip": target.lan_ip, "access_type": target.access_type}
+    before = {
+        "lan_ip": target.lan_ip,
+        "access_type": target.access_type,
+        "alert_notifications": target.alert_notifications,
+        "alert_config": target.alert_config,
+    }
     fields_set = payload.model_fields_set
     if "lan_ip" in fields_set:
         target.lan_ip = payload.lan_ip
     if "access_type" in fields_set:
         target.access_type = payload.access_type
+    if "alert_notifications" in fields_set and payload.alert_notifications is not None:
+        target.alert_notifications = payload.alert_notifications
+    if "alert_config" in fields_set:
+        target.alert_config = payload.alert_config.model_dump() if payload.alert_config is not None else None
     db.commit()
     db.refresh(target)
     await redis_client.delete(f"router:topology:{router_id}")
@@ -580,8 +591,13 @@ async def update_router_network_identity(
         entity_type="Router", entity_id=str(target.id), entity_name=target.name,
         user_id=current_user.id, user_name=current_user.name,
         detail=audit_detail(
-            "Identidad de red actualizada",
-            changes={"network_identity": {"before": before, "after": {"lan_ip": target.lan_ip, "access_type": target.access_type}}},
+            "Identidad de red y alertas actualizadas",
+            changes={"network_identity": {"before": before, "after": {
+                "lan_ip": target.lan_ip,
+                "access_type": target.access_type,
+                "alert_notifications": target.alert_notifications,
+                "alert_config": target.alert_config,
+            }}},
         ),
     )
     cached = await get_cached_router_status(str(target.id))

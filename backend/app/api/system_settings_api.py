@@ -11,6 +11,7 @@ from app.core.security import decrypt_secret, encrypt_secret
 from app.models.system_settings import SystemSettings
 from app.schemas.client_health import ClientHealthConfig, parse_config
 from app.schemas.system_settings import (
+    DEFAULT_INTERNET_TARGETS,
     CollectionSettings,
     CollectionSettingsRead,
     DeviceModulesSettings,
@@ -18,6 +19,10 @@ from app.schemas.system_settings import (
     SnmpSettings,
     SnmpSettingsRead,
     SnmpTestRequest,
+    TelegramSettings,
+    TelegramSettingsRead,
+    TelegramTestPayload,
+    TelegramTestResult,
     BackupResult,
     BillingDueDateSettingsRead,
     BillingSettings,
@@ -535,3 +540,96 @@ def update_collection_settings(
         detail=audit_detail("Ajustes de cobranza actualizados", fields_changed=sorted(payload.model_fields_set)),
     )
     return CollectionSettingsRead.model_validate(cfg)
+
+
+# ── Notificaciones Telegram Bot y verificación de salida a Internet ──────────
+def _to_telegram_read(cfg: SystemSettings) -> TelegramSettingsRead:
+    targets = cfg.internet_check_targets if isinstance(cfg.internet_check_targets, list) and cfg.internet_check_targets else list(DEFAULT_INTERNET_TARGETS)
+    return TelegramSettingsRead(
+        tg_enabled=bool(cfg.tg_enabled),
+        tg_bot_token_set=bool(cfg.tg_bot_token_encrypted),
+        tg_chat_id=cfg.tg_chat_id,
+        tg_thread_id=cfg.tg_thread_id,
+        tg_notify_router_down=bool(cfg.tg_notify_router_down),
+        tg_notify_lb_down=bool(cfg.tg_notify_lb_down),
+        tg_notify_no_internet=bool(cfg.tg_notify_no_internet),
+        tg_notify_wan_degraded=bool(cfg.tg_notify_wan_degraded),
+        tg_notify_recovery=bool(cfg.tg_notify_recovery),
+        internet_check_enabled=bool(cfg.internet_check_enabled),
+        internet_check_targets=[str(t).strip() for t in targets if str(t).strip()] or list(DEFAULT_INTERNET_TARGETS),
+        internet_check_interval_seconds=cfg.internet_check_interval_seconds or 60,
+    )
+
+
+@router.get("/telegram", response_model=TelegramSettingsRead)
+def get_telegram_settings(db: DBSession, _: AdminOnly) -> TelegramSettingsRead:
+    """Configuración del bot de Telegram y verificación de salida a Internet."""
+    return _to_telegram_read(_get_or_create(db))
+
+
+@router.put("/telegram", response_model=TelegramSettingsRead)
+def update_telegram_settings(
+    payload: TelegramSettings, db: DBSession, current_user: AdminOnly
+) -> TelegramSettingsRead:
+    cfg = _get_or_create(db)
+    data = payload.model_dump(exclude_unset=True)
+
+    if "tg_bot_token" in data:
+        raw_token = (data.pop("tg_bot_token") or "").strip()
+        cfg.tg_bot_token_encrypted = encrypt_secret(raw_token) if raw_token else None
+
+    if "tg_chat_id" in data:
+        cfg.tg_chat_id = (data.pop("tg_chat_id") or "").strip() or None
+
+    if "internet_check_targets" in data:
+        raw_targets = data.pop("internet_check_targets") or []
+        cleaned = [str(t).strip() for t in raw_targets if str(t).strip()][:5]
+        cfg.internet_check_targets = cleaned or list(DEFAULT_INTERNET_TARGETS)
+
+    for field, value in data.items():
+        setattr(cfg, field, value)
+
+    db.commit()
+    db.refresh(cfg)
+    log_event(
+        db, AuditAction.UPDATE_TELEGRAM_SETTINGS,
+        entity_type="SystemSettings",
+        user_id=current_user.id, user_name=current_user.name,
+        detail=audit_detail(
+            "Configuración de alertas Telegram actualizada",
+            fields_changed=sorted(payload.model_fields_set),
+        ),
+    )
+    return _to_telegram_read(cfg)
+
+
+@router.post("/telegram/test", response_model=TelegramTestResult)
+def test_telegram_settings(
+    payload: TelegramTestPayload, db: DBSession, _: AdminOnly
+) -> TelegramTestResult:
+    """Envía un mensaje de prueba al bot/chat de Telegram indicado (o al guardado)."""
+    from app.models.company import Company
+    from app.services.notifications.telegram import TelegramError, send_telegram_test
+
+    cfg = _get_or_create(db)
+    token = (payload.tg_bot_token or "").strip()
+    if not token and cfg.tg_bot_token_encrypted:
+        try:
+            token = decrypt_secret(cfg.tg_bot_token_encrypted)
+        except Exception as exc:
+            return TelegramTestResult(success=False, message="No se pudo descifrar el token guardado.", error=str(exc))
+
+    chat_id = (payload.tg_chat_id or "").strip() or (cfg.tg_chat_id or "").strip()
+    thread_id = payload.tg_thread_id if payload.tg_thread_id is not None else cfg.tg_thread_id
+    company = db.query(Company).first()
+
+    try:
+        send_telegram_test(
+            token,
+            chat_id,
+            thread_id=thread_id,
+            company_name=company.name if company else "ISPSETUP",
+        )
+        return TelegramTestResult(success=True, message="Mensaje de prueba enviado correctamente a Telegram.")
+    except TelegramError as exc:
+        return TelegramTestResult(success=False, message="No se pudo enviar el mensaje de prueba.", error=str(exc))

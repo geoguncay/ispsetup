@@ -274,3 +274,59 @@ export async function runManualBackup(): Promise<BackupResult> {
   const { data } = await api.post('/settings/system/backup')
   return data
 }
+
+export interface TelegramSettingsRead {
+  tg_enabled: boolean
+  tg_bot_token_set: boolean
+  tg_chat_id: string | null
+  tg_thread_id: number | null
+  tg_notify_router_down: boolean
+  tg_notify_lb_down: boolean
+  tg_notify_no_internet: boolean
+  tg_notify_wan_degraded: boolean
+  tg_notify_recovery: boolean
+  internet_check_enabled: boolean
+  internet_check_targets: string[]
+  internet_check_interval_seconds: number
+}
+
+export interface TelegramSettingsWrite {
+  tg_enabled?: boolean
+  /** Ausente: conserva el token actual; '' lo borra. */
+  tg_bot_token?: string
+  tg_chat_id?: string | null
+  tg_thread_id?: number | null
+  tg_notify_router_down?: boolean
+  tg_notify_lb_down?: boolean
+  tg_notify_no_internet?: boolean
+  tg_notify_wan_degraded?: boolean
+  tg_notify_recovery?: boolean
+  internet_check_enabled?: boolean
+  internet_check_targets?: string[]
+  internet_check_interval_seconds?: number
+}
+
+export interface TelegramTestResult {
+  success: boolean
+  message: string
+  error?: string | null
+}
+
+export async function getTelegramSettings(): Promise<TelegramSettingsRead> {
+  const { data } = await api.get('/settings/telegram')
+  return data
+}
+
+export async function updateTelegramSettings(payload: TelegramSettingsWrite): Promise<TelegramSettingsRead> {
+  const { data } = await api.put('/settings/telegram', payload)
+  return data
+}
+
+export async function testTelegramSettings(payload: {
+  tg_bot_token?: string
+  tg_chat_id?: string
+  tg_thread_id?: number | null
+}): Promise<TelegramTestResult> {
+  const { data } = await api.post('/settings/telegram/test', payload)
+  return data
+}

@@ -86,6 +86,7 @@ export interface NetworkIdentityDevice {
   lan_ip?: string | null
   effective_lan_ip?: string | null
   effective_access_type?: string | null
+  alert_notifications?: boolean
   network_fingerprint?: NetworkFingerprint | null
 }
 

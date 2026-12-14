@@ -67,6 +67,53 @@ class SmtpSettingsRead(BaseModel):
     smtp_use_tls: bool
 
 
+# ── Notificaciones Telegram Bot y verificación de salida a Internet ──────────
+DEFAULT_INTERNET_TARGETS = ["1.1.1.1", "8.8.8.8"]
+
+
+class TelegramSettings(BaseModel):
+    tg_enabled: bool | None = None
+    # Ausente: conserva el token actual; '' lo borra.
+    tg_bot_token: str | None = Field(default=None, max_length=255)
+    tg_chat_id: str | None = Field(default=None, max_length=200)
+    tg_thread_id: int | None = Field(default=None, ge=1)
+    tg_notify_router_down: bool | None = None
+    tg_notify_lb_down: bool | None = None
+    tg_notify_no_internet: bool | None = None
+    tg_notify_wan_degraded: bool | None = None
+    tg_notify_recovery: bool | None = None
+    internet_check_enabled: bool | None = None
+    internet_check_targets: list[str] | None = None
+    internet_check_interval_seconds: int | None = Field(default=None, ge=30, le=600)
+
+
+class TelegramSettingsRead(BaseModel):
+    tg_enabled: bool = False
+    tg_bot_token_set: bool = False
+    tg_chat_id: str | None = None
+    tg_thread_id: int | None = None
+    tg_notify_router_down: bool = True
+    tg_notify_lb_down: bool = True
+    tg_notify_no_internet: bool = True
+    tg_notify_wan_degraded: bool = True
+    tg_notify_recovery: bool = True
+    internet_check_enabled: bool = True
+    internet_check_targets: list[str] = Field(default_factory=lambda: list(DEFAULT_INTERNET_TARGETS))
+    internet_check_interval_seconds: int = 60
+
+
+class TelegramTestPayload(BaseModel):
+    tg_bot_token: str | None = Field(default=None, max_length=255)
+    tg_chat_id: str | None = Field(default=None, max_length=200)
+    tg_thread_id: int | None = Field(default=None, ge=1)
+
+
+class TelegramTestResult(BaseModel):
+    success: bool
+    message: str
+    error: str | None = None
+
+
 # ── Seguridad ───────────────────────────────────────────────────────────────
 class SecuritySettings(BaseModel):
     sec_password_min_length: int | None = Field(default=None, ge=4, le=64)

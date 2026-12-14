@@ -42,6 +42,61 @@ def _check_zerotier_tunnel_sync(node_id: str) -> bool | None:
     return member.online
 
 
+def _load_internet_check_config_sync(load_balancer: LoadBalancer) -> tuple[bool, list[str], int]:
+    """Resuelve la configuración de chequeo de Internet propia del balanceador (fallback a SystemSettings)."""
+    from app.core.database import SessionLocal
+    from app.models.system_settings import SystemSettings
+    from app.services.router.internet_check import resolve_device_alert_config
+
+    global_cfg = None
+    try:
+        with SessionLocal() as db:
+            global_cfg = db.query(SystemSettings).first()
+    except Exception:
+        global_cfg = None
+
+    resolved = resolve_device_alert_config(load_balancer, kind="load_balancer", global_cfg=global_cfg)
+    return (
+        bool(resolved["internet_check_enabled"]),
+        list(resolved["internet_check_targets"]),
+        int(resolved["internet_check_interval_seconds"]),
+    )
+
+
+async def _evaluate_lb_alert_safe(
+    lb_id,
+    old_status: str | None,
+    new_status: str,
+    now: datetime,
+    cache,
+    wans_down: list[str] | None = None,
+    detail: str | None = None,
+) -> None:
+    if old_status is None and new_status != "online":
+        return
+    try:
+        from app.core.database import SessionLocal
+        from app.services.notifications.alert_engine import evaluate_device_alert
+
+        with SessionLocal() as db:
+            row = db.get(LoadBalancer, lb_id)
+            if not row:
+                return
+            await evaluate_device_alert(
+                db=db,
+                kind="load_balancer",
+                device=row,
+                old_status=old_status,
+                new_status=new_status,
+                now=now,
+                cache=cache,
+                wans_down=wans_down,
+                detail=detail,
+            )
+    except Exception as exc:
+        logger.debug("No se pudo evaluar alerta Telegram para balanceador %s: %s", lb_id, exc)
+
+
 async def check_load_balancer_health(load_balancer: LoadBalancer, cache=None) -> LoadBalancerStatus:
     """
     Conecta al balanceador, obtiene versión RouterOS y uptime, cachea en Redis.
@@ -54,21 +109,30 @@ async def check_load_balancer_health(load_balancer: LoadBalancer, cache=None) ->
     # Si estaba en línea, un fallo se confirma con un segundo intento antes de darlo por caído.
     was_online = False
     has_previous = False
+    old_cached: LoadBalancerStatus | None = None
     previous = await cache.get(cache_key)
     if previous:
         try:
-            was_online = LoadBalancerStatus.model_validate_json(previous).status == "online"
+            old_cached = LoadBalancerStatus.model_validate_json(previous)
+            was_online = old_cached.status in ("online", "degraded", "no_internet")
             has_previous = True
         except Exception:
+            old_cached = None
             was_online = False
+    old_status = old_cached.status if old_cached else None
     attempts = HEALTH_FAILURE_ATTEMPTS if was_online else 1
 
     ros_version = None
     uptime = None
     fresh_fingerprint = None
+    internet_ok: bool | None = old_cached.internet_ok if old_cached else None
+    wans_down: list[str] = list(old_cached.wans_down) if old_cached else []
+    internet_checked_at: datetime | None = old_cached.internet_checked_at if old_cached else None
+    internet_detail: str | None = None
     new_status_val = "offline"
     error_msg: str | None = None
 
+    from app.services.router.internet_check import check_device_internet
     from app.services.router.network_fingerprint import (
         read_network_fingerprint,
         save_device_fingerprint,
@@ -76,6 +140,16 @@ async def check_load_balancer_health(load_balancer: LoadBalancer, cache=None) ->
     )
     wants_fingerprint = should_refresh_fingerprint(load_balancer, max_age_minutes=30)
 
+    inet_enabled, inet_targets, inet_interval = await asyncio.to_thread(_load_internet_check_config_sync, load_balancer)
+    ping_due = False
+    if inet_enabled:
+        if old_status in ("no_internet", "degraded") or internet_checked_at is None:
+            ping_due = True
+        else:
+            prev_ts = internet_checked_at if internet_checked_at.tzinfo else internet_checked_at.replace(tzinfo=timezone.utc)
+            ping_due = (now - prev_ts).total_seconds() >= inet_interval
+
+    inet_check_result = None
     for attempt in range(1, attempts + 1):
         try:
             with router_pool.connect_to(load_balancer, bypass_breaker=True) as api:
@@ -87,6 +161,16 @@ async def check_load_balancer_health(load_balancer: LoadBalancer, cache=None) ->
                         fresh_fingerprint = read_network_fingerprint(load_balancer, api=api)
                     except Exception as fp_exc:
                         logger.debug(f"No se pudo leer huella de red de {load_balancer.name}: {fp_exc}")
+                if inet_enabled:
+                    try:
+                        inet_check_result = check_device_internet(
+                            api,
+                            wan_links=load_balancer.wan_links,
+                            targets=inet_targets,
+                            allow_ping_fallback=ping_due,
+                        )
+                    except Exception as inet_exc:
+                        logger.debug(f"No se pudo comprobar salida a Internet en {load_balancer.name}: {inet_exc}")
             new_status_val = "online"
             error_msg = None
             break
@@ -99,7 +183,45 @@ async def check_load_balancer_health(load_balancer: LoadBalancer, cache=None) ->
             if attempt < attempts:
                 await asyncio.sleep(HEALTH_RETRY_DELAY_SECONDS)
 
-    if new_status_val == "online" and fresh_fingerprint:
+    # ── Evaluar estado de WANs y salida a Internet ───────────────────────────
+    if new_status_val == "online":
+        fail_key = f"lb:inet_fail:{load_balancer.id}"
+        if inet_check_result and inet_check_result.checked:
+            internet_checked_at = now
+            wans_down = list(inet_check_result.wans_down)
+            if inet_check_result.internet_ok is False:
+                # Netwatch ya aplicó su propio intervalo/confirmación en RouterOS; ping usa 2 fallos.
+                confirmed = inet_check_result.source == "netwatch"
+                if not confirmed:
+                    raw_fails = await cache.get(fail_key)
+                    try:
+                        fail_count = int(raw_fails) + 1 if raw_fails else 1
+                    except (TypeError, ValueError):
+                        fail_count = 1
+                    await cache.setex(fail_key, 300, str(fail_count))
+                    confirmed = fail_count >= HEALTH_FAILURE_ATTEMPTS
+                internet_detail = inet_check_result.detail
+                if confirmed or old_status == "no_internet":
+                    internet_ok = False
+                    new_status_val = "no_internet"
+                    error_msg = inet_check_result.detail
+            elif wans_down:
+                internet_ok = True
+                new_status_val = "degraded"
+                internet_detail = inet_check_result.detail
+                error_msg = inet_check_result.detail
+                if hasattr(cache, "delete"):
+                    await cache.delete(fail_key)
+            else:
+                internet_ok = True
+                wans_down = []
+                if hasattr(cache, "delete"):
+                    await cache.delete(fail_key)
+        elif old_status in ("no_internet", "degraded") and not ping_due:
+            new_status_val = old_status
+            error_msg = old_cached.error if old_cached else None
+
+    if new_status_val in ("online", "degraded", "no_internet") and fresh_fingerprint:
         def _persist_fp():
             from app.core.database import SessionLocal
             with SessionLocal() as db:
@@ -114,7 +236,7 @@ async def check_load_balancer_health(load_balancer: LoadBalancer, cache=None) ->
 
     zerotier_checked = False
     zerotier_online: bool | None = None
-    if new_status_val != "online" and load_balancer.zerotier_node_id:
+    if new_status_val in ("offline", "tunnel_down") and load_balancer.zerotier_node_id:
         zerotier_online = await asyncio.to_thread(
             _check_zerotier_tunnel_sync, load_balancer.zerotier_node_id
         )
@@ -133,17 +255,17 @@ async def check_load_balancer_health(load_balancer: LoadBalancer, cache=None) ->
 
     # Cambio de conectividad (en línea ↔ caído) → evento de auditoría con su contexto.
     # offline ↔ tunnel_down no genera ruido: se compara solo "en línea" o no.
-    if has_previous and was_online != (new_status_val == "online"):
+    api_reachable = new_status_val in ("online", "degraded", "no_internet")
+    if has_previous and was_online != api_reachable:
         try:
             from app.services.audit_service import AuditAction, log_connectivity_change
 
-            is_online = new_status_val == "online"
             await asyncio.to_thread(
                 log_connectivity_change,
                 str(load_balancer.id),
                 load_balancer.name,
-                AuditAction.LOAD_BALANCER_ONLINE if is_online else AuditAction.LOAD_BALANCER_OFFLINE,
-                None if is_online else new_status_val,
+                AuditAction.LOAD_BALANCER_ONLINE if api_reachable else AuditAction.LOAD_BALANCER_OFFLINE,
+                None if api_reachable else new_status_val,
                 error=error_msg,
                 ip=load_balancer.ip,
                 ros_version=ros_version,
@@ -158,15 +280,29 @@ async def check_load_balancer_health(load_balancer: LoadBalancer, cache=None) ->
         load_balancer_id=load_balancer.id,
         status=new_status_val,
         ip=load_balancer.ip,
-        uptime=uptime if new_status_val == "online" else None,
-        ros_version=ros_version if new_status_val == "online" else None,
+        uptime=uptime if api_reachable else None,
+        ros_version=ros_version if api_reachable else None,
         error=error_msg,
         checked_at=now,
         zerotier_checked=zerotier_checked,
         zerotier_online=zerotier_online,
+        internet_ok=internet_ok if api_reachable else False,
+        wans_down=wans_down if api_reachable else [],
+        internet_checked_at=internet_checked_at,
     )
 
     await cache.setex(cache_key, LB_STATUS_TTL, status.model_dump_json())
+
+    # Evaluar alertas salientes (Telegram Bot)
+    await _evaluate_lb_alert_safe(
+        load_balancer.id,
+        old_status=old_status,
+        new_status=new_status_val,
+        now=now,
+        cache=cache,
+        wans_down=wans_down if api_reachable else [],
+        detail=internet_detail or error_msg,
+    )
     return status
 
 

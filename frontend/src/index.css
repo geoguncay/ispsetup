@@ -105,8 +105,13 @@
 		animation: status-pulse-online 2s ease-in-out infinite;
 	}
 
-	.status-dot.offline {
+	.status-dot.offline,
+	.status-dot.no_internet {
 		background-color: hsl(var(--status-offline));
+	}
+
+	.status-dot.no_internet {
+		animation: status-pulse-degraded 1.5s ease-in-out infinite;
 	}
 
 	.status-dot.degraded,

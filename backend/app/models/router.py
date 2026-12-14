@@ -99,6 +99,10 @@ class Router(Base):
     network_fingerprint: Mapped[dict | None] = mapped_column(
         JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql"), nullable=True
     )
+    # Configuración personalizada de alertas y verificación de salida a Internet por equipo
+    alert_config: Mapped[dict | None] = mapped_column(
+        JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql"), nullable=True
+    )
 
     @property
     def site_name(self) -> str | None:

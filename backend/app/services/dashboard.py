@@ -37,7 +37,7 @@ from app.schemas.dashboard import (
     StatusCounts,
 )
 
-KNOWN_STATUSES = ("online", "offline", "tunnel_down", "degraded")
+KNOWN_STATUSES = ("online", "offline", "tunnel_down", "degraded", "no_internet")
 CLIENT_MEDIA = ("radio", "fiber", "unspecified")
 CLIENT_ACCESS_METHODS = ("static", "pppoe")
 # Solo cuentan los pagos efectivamente cobrados, igual que el reporte de ingresos.
@@ -69,6 +69,7 @@ def count_statuses(statuses: list[str | None]) -> StatusCounts:
         offline=counter["offline"],
         tunnel_down=counter["tunnel_down"],
         degraded=counter["degraded"],
+        no_internet=counter["no_internet"],
         unknown=counter["unknown"],
     )
 
@@ -218,21 +219,44 @@ def build_alerts(
 ) -> list[DashboardAlert]:
     alerts: list[DashboardAlert] = []
 
-    routers_down = infra_routers.offline + infra_routers.tunnel_down
+    routers_down = infra_routers.offline + infra_routers.tunnel_down + infra_routers.no_internet
     if routers_down:
+        parts = []
+        if infra_routers.offline:
+            parts.append(f"{infra_routers.offline} sin respuesta")
+        if infra_routers.tunnel_down:
+            parts.append(f"{infra_routers.tunnel_down} con túnel caído")
+        if infra_routers.no_internet:
+            parts.append(f"{infra_routers.no_internet} sin Internet")
         alerts.append(DashboardAlert(
-            code="routers_down", severity="critical", title="Routers sin conexión",
+            code="routers_down", severity="critical", title="Routers sin conexión o sin Internet",
             count=routers_down,
-            detail=f"{infra_routers.offline} sin respuesta, {infra_routers.tunnel_down} con túnel caído",
+            detail=", ".join(parts) or f"{infra_routers.offline} sin respuesta, {infra_routers.tunnel_down} con túnel caído",
             link="/routers",
         ))
     cfg = db.query(SystemSettings).first()
     lbs_enabled = True if cfg is None else bool(cfg.devices_load_balancers_enabled)
-    lbs_down = infra_lbs.offline + infra_lbs.tunnel_down
+    lbs_down = infra_lbs.offline + infra_lbs.tunnel_down + infra_lbs.no_internet
     if lbs_enabled and lbs_down:
+        lb_parts = []
+        if infra_lbs.offline:
+            lb_parts.append(f"{infra_lbs.offline} sin respuesta")
+        if infra_lbs.tunnel_down:
+            lb_parts.append(f"{infra_lbs.tunnel_down} con túnel caído")
+        if infra_lbs.no_internet:
+            lb_parts.append(f"{infra_lbs.no_internet} sin Internet")
         alerts.append(DashboardAlert(
-            code="load_balancers_down", severity="critical", title="Balanceadores sin conexión",
-            count=lbs_down, link="/load-balancers",
+            code="load_balancers_down", severity="critical", title="Balanceadores sin conexión o sin Internet",
+            count=lbs_down,
+            detail=", ".join(lb_parts) or None,
+            link="/load-balancers",
+        ))
+    if lbs_enabled and infra_lbs.degraded:
+        alerts.append(DashboardAlert(
+            code="load_balancers_degraded", severity="warning", title="Balanceadores con WAN caída",
+            count=infra_lbs.degraded,
+            detail="Una o más WAN sin salida a Internet; el tráfico sigue por las demás",
+            link="/load-balancers",
         ))
     if cfg and cfg.devices_aps_enabled:
         aps_down = (

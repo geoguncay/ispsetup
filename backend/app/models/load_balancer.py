@@ -30,6 +30,7 @@ class LoadBalancer(Base):
     api_ssl: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     api_debug: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    alert_notifications: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     hw_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -58,6 +59,10 @@ class LoadBalancer(Base):
     access_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
     lan_ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
     network_fingerprint: Mapped[dict | None] = mapped_column(
+        JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql"), nullable=True
+    )
+    # Configuración personalizada de alertas y verificación de salida a Internet por equipo
+    alert_config: Mapped[dict | None] = mapped_column(
         JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql"), nullable=True
     )
 

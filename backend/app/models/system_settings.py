@@ -40,6 +40,20 @@ class SystemSettings(Base):
     smtp_from_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     smtp_use_tls: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
+    # Notificaciones Telegram Bot y verificación de salida a Internet
+    tg_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    tg_bot_token_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tg_chat_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    tg_thread_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    tg_notify_router_down: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
+    tg_notify_lb_down: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
+    tg_notify_no_internet: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
+    tg_notify_wan_degraded: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
+    tg_notify_recovery: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
+    internet_check_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
+    internet_check_targets: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    internet_check_interval_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=60, server_default="60")
+
     # Seguridad
     sec_password_min_length: Mapped[int] = mapped_column(Integer, nullable=False, default=8)
     sec_password_expiration_days: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

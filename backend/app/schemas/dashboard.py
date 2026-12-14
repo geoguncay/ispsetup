@@ -13,6 +13,7 @@ class StatusCounts(BaseModel):
     offline: int = 0
     tunnel_down: int = 0
     degraded: int = 0
+    no_internet: int = 0
     unknown: int = 0
 
 

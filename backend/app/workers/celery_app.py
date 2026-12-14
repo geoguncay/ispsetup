@@ -28,6 +28,7 @@ celery_app = Celery(
         "app.workers.cpe_snmp",
         "app.workers.ap_snmp",
         "app.workers.client_history",
+        "app.workers.notifications",
     ],
 )
 

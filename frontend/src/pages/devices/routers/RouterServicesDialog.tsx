@@ -3,12 +3,13 @@ import { createPortal } from 'react-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { Loader2, Settings2, X, AlertTriangle, Waypoints } from 'lucide-react'
+import { Loader2, Settings2, X, AlertTriangle, Waypoints, Bell } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import api from '@/services/api'
 import { getSystemSettings } from '@/services/systemSettings'
 import { NetworkIdentityPanel, type NetworkFingerprint } from '@/pages/devices/shared/NetworkIdentityPanel'
+import { DeviceAlertsPanel, type DeviceAlertConfig } from '@/pages/devices/shared/DeviceAlertsPanel'
 import { TopologyTab } from './profile/tabs/TopologyTab'
 import type { InterfaceRates } from './profile/topologyTypes'
 import { ResourceCombobox } from './ResourceCombobox'
@@ -100,7 +101,7 @@ const DEFAULT_RESOURCES: RouterSettingsForm['resource_config'] = {
 interface RouterServicesDialogProps {
   open: boolean
   onClose: () => void
-  initialTab?: 'services' | 'topology'
+  initialTab?: 'services' | 'topology' | 'alerts'
   interfaceRates?: InterfaceRates
   router: {
     id: string
@@ -112,6 +113,8 @@ interface RouterServicesDialogProps {
     lan_ip?: string | null
     effective_lan_ip?: string | null
     effective_access_type?: string | null
+    alert_notifications?: boolean
+    alert_config?: Partial<DeviceAlertConfig> | null
     network_fingerprint?: NetworkFingerprint | null
     status?: string | null
     uptime?: string | null
@@ -168,7 +171,7 @@ export function RouterServicesDialog({
   onSuccess,
 }: RouterServicesDialogProps) {
   const queryClient = useQueryClient()
-  const [dialogTab, setDialogTab] = useState<'services' | 'topology'>(initialTab)
+  const [dialogTab, setDialogTab] = useState<'services' | 'topology' | 'alerts'>(initialTab)
   useEffect(() => {
     if (open) setDialogTab(initialTab)
   }, [open, initialTab])
@@ -372,6 +375,20 @@ export function RouterServicesDialog({
               <Waypoints className="w-3.5 h-3.5" />
               Ficha y Topología
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={dialogTab === 'alerts'}
+              onClick={() => setDialogTab('alerts')}
+              className={`px-4 py-2.5 text-xs font-semibold flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                dialogTab === 'alerts'
+                  ? 'border-brand-500 text-brand-400'
+                  : 'border-transparent text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Bell className="w-3.5 h-3.5" />
+              Alertas
+            </button>
           </div>
         </div>
 
@@ -384,6 +401,20 @@ export function RouterServicesDialog({
                 router={router}
                 interfaceRates={interfaceRates}
                 pollingPaused={false}
+                isAdmin
+              />
+            </div>
+            <div className="flex justify-end border-t border-border/50 px-5 py-4 shrink-0">
+              <button type="button" onClick={onClose} className="btn-secondary">Cerrar</button>
+            </div>
+          </div>
+        ) : dialogTab === 'alerts' ? (
+          <div className="flex min-h-0 flex-1 flex-col">
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+              <DeviceAlertsPanel
+                key={`${router.id}:${router.alert_notifications}:${JSON.stringify(router.alert_config ?? {})}`}
+                kind="router"
+                device={router}
                 isAdmin
               />
             </div>

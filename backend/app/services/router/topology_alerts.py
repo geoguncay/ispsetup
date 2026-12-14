@@ -1,6 +1,6 @@
 """Alertas de la topología: qué está caído y a cuántos clientes deja sin servicio."""
 
-DOWN_STATUSES = ("offline", "tunnel_down")
+DOWN_STATUSES = ("offline", "tunnel_down", "no_internet")
 
 
 def _plural(n: int, one: str, many: str) -> str:

@@ -123,10 +123,29 @@ class RouterCreate(BaseModel):
         return _normalize_optional_lan_ip(value)
 
 
+class DeviceAlertConfig(BaseModel):
+    """Preferencias de eventos de alerta y verificación de salida a Internet propias de cada equipo."""
+    notify_down: bool = True
+    notify_no_internet: bool = True
+    notify_wan_degraded: bool = True
+    notify_recovery: bool = True
+    internet_check_enabled: bool = True
+    internet_check_targets: list[str] = Field(default_factory=lambda: ["1.1.1.1", "8.8.8.8"])
+    internet_check_interval_seconds: int = Field(default=60, ge=30, le=600)
+
+    @field_validator('internet_check_targets')
+    @classmethod
+    def validate_targets(cls, value: list[str]) -> list[str]:
+        cleaned = [str(t).strip() for t in value if str(t).strip()][:5]
+        return cleaned or ["1.1.1.1", "8.8.8.8"]
+
+
 class DeviceNetworkIdentityUpdate(BaseModel):
-    """Ajuste ligero de identidad de red (no modifica reglas en RouterOS)."""
+    """Ajuste ligero de identidad de red y alertas (no modifica reglas en RouterOS)."""
     lan_ip: str | None = Field(default=None, max_length=45)
     access_type: AccessType | None = None
+    alert_notifications: bool | None = None
+    alert_config: DeviceAlertConfig | None = None
 
     @field_validator('lan_ip')
     @classmethod
@@ -245,24 +264,27 @@ class RouterRead(BaseModel):
     effective_lan_ip: str | None = None
     effective_access_type: str | None = None
     network_fingerprint: dict[str, Any] | None = None
+    alert_config: DeviceAlertConfig | None = None
 
     created_at: datetime
     updated_at: datetime
 
     # Estado dinámico (desde Redis, no desde BD)
-    status: str | None = None          # "online" | "offline" | "tunnel_down" | "degraded" | "unknown"
+    status: str | None = None          # "online" | "offline" | "tunnel_down" | "degraded" | "no_internet" | "unknown"
     uptime: str | None = None
     ros_version: str | None = None
     # Estado del nodo ZeroTier vinculado en el último health-check (None si no aplica).
     zerotier_online: bool | None = None
+    internet_ok: bool | None = None
+    internet_checked_at: datetime | None = None
 
 
 class RouterStatus(BaseModel):
     router_id: uuid.UUID
-    # "online"      → RouterOS API responde
+    # "online"      → RouterOS API responde y salida a Internet operativa
+    # "no_internet" → RouterOS API responde pero sin salida real a Internet
     # "offline"     → RouterOS API no responde (y el túnel ZeroTier está OK, o no hay túnel que consultar)
     # "tunnel_down" → RouterOS API no responde Y el nodo ZeroTier no reporta a ZeroTier Central
-    #                 (el problema está en el túnel / enlace / energía, no necesariamente en RouterOS)
     status: str
     ip: str
     uptime: str | None = None
@@ -274,6 +296,8 @@ class RouterStatus(BaseModel):
     # y la integración ZeroTier está habilitada y configurada).
     zerotier_checked: bool = False
     zerotier_online: bool | None = None
+    internet_ok: bool | None = None
+    internet_checked_at: datetime | None = None
 
 
 class RouterTestResult(BaseModel):

@@ -6,9 +6,10 @@
 import { useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, CheckCircle2, Loader2, Shuffle, Waypoints, X, XCircle } from 'lucide-react'
+import { AlertTriangle, Bell, CheckCircle2, Loader2, Shuffle, Waypoints, X, XCircle } from 'lucide-react'
 import api from '@/services/api'
 import { NetworkIdentityPanel } from '@/pages/devices/shared/NetworkIdentityPanel'
+import { DeviceAlertsPanel } from '@/pages/devices/shared/DeviceAlertsPanel'
 import type { ApplyResult, LbInterface, LoadBalancer } from '../types'
 import { TopologyTab } from '../tabs/TopologyTab'
 import { BalancingSection, DeviceSection, LanSection, RoutesSection, WanSection } from './WizardSteps'
@@ -30,11 +31,11 @@ export function BalanceWizard({
 }: {
   lb: LoadBalancer
   interfaces?: LbInterface[]
-  initialTab?: 'balancing' | 'topology'
+  initialTab?: 'balancing' | 'topology' | 'alerts'
   onClose: () => void
 }) {
   const queryClient = useQueryClient()
-  const [wizardTab, setWizardTab] = useState<'balancing' | 'topology'>(initialTab)
+  const [wizardTab, setWizardTab] = useState<'balancing' | 'topology' | 'alerts'>(initialTab)
   const [edited, setEdited] = useState<WizardForm | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -150,6 +151,20 @@ export function BalanceWizard({
               <Waypoints className="w-3.5 h-3.5" />
               Ficha y Topología
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={wizardTab === 'alerts'}
+              onClick={() => setWizardTab('alerts')}
+              className={`px-4 py-2.5 text-xs font-semibold flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                wizardTab === 'alerts'
+                  ? 'border-brand-500 text-brand-400'
+                  : 'border-transparent text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Bell className="w-3.5 h-3.5" />
+              Alertas
+            </button>
           </div>
         </div>
 
@@ -158,6 +173,20 @@ export function BalanceWizard({
             <div className="flex-1 overflow-y-auto p-5 space-y-5">
               <NetworkIdentityPanel kind="load_balancer" device={lb} isAdmin />
               <TopologyTab lb={lb} interfaces={interfaces} />
+            </div>
+            <div className="flex justify-end border-t border-border/50 p-5 shrink-0">
+              <button type="button" onClick={onClose} className="btn-secondary">Cerrar</button>
+            </div>
+          </>
+        ) : wizardTab === 'alerts' ? (
+          <>
+            <div className="flex-1 overflow-y-auto p-5 space-y-4">
+              <DeviceAlertsPanel
+                key={`${lb.id}:${lb.alert_notifications}:${JSON.stringify(lb.alert_config ?? {})}`}
+                kind="load_balancer"
+                device={lb}
+                isAdmin
+              />
             </div>
             <div className="flex justify-end border-t border-border/50 p-5 shrink-0">
               <button type="button" onClick={onClose} className="btn-secondary">Cerrar</button>

@@ -50,7 +50,7 @@ function PortChip({ port, rates }: { port: TopologyPort; rates: InterfaceRates }
   )
 }
 
-const NEIGHBOR_STATUS = ['online', 'offline', 'tunnel_down', 'degraded', 'unknown'] as const
+const NEIGHBOR_STATUS = ['online', 'offline', 'tunnel_down', 'degraded', 'no_internet', 'unknown'] as const
 
 function NeighborCard({ neighbor, to }: { neighbor: TopologyNeighbor; to?: string }) {
   const status = (NEIGHBOR_STATUS as readonly string[]).includes(neighbor.status ?? '') ? neighbor.status as typeof NEIGHBOR_STATUS[number] : 'unknown'
@@ -204,7 +204,13 @@ export function TopologyTab({ routerId: id, router, interfaceRates, pollingPause
             </div>
           )}
           <div className={`mt-1 text-[11px] font-semibold ${online ? 'text-emerald-400' : 'text-red-400'}`}>
-            {online ? 'En línea' : router.status === 'offline' || router.status === 'tunnel_down' ? 'Fuera de línea' : 'Desconocido'}
+            {online
+              ? 'En línea'
+              : router.status === 'no_internet'
+                ? 'Sin Internet'
+                : router.status === 'offline' || router.status === 'tunnel_down'
+                  ? 'Fuera de línea'
+                  : 'Desconocido'}
           </div>
           {router.ros_version && <div className="text-[11px] text-muted-foreground">RouterOS {router.ros_version}</div>}
           {router.uptime && <div className="text-[11px] text-muted-foreground">Activo: {router.uptime}</div>}

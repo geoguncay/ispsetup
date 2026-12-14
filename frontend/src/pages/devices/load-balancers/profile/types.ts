@@ -1,4 +1,5 @@
 import type { NetworkFingerprint } from '@/pages/devices/shared/NetworkIdentityPanel'
+import type { DeviceAlertConfig } from '@/pages/devices/shared/DeviceAlertsPanel'
 
 export interface WanLink {
   interface: string
@@ -60,6 +61,7 @@ export interface LoadBalancer {
   effective_lan_ip?: string | null
   effective_access_type?: string | null
   network_fingerprint?: NetworkFingerprint | null
+  alert_config?: Partial<DeviceAlertConfig> | null
   algorithm: 'pcc' | 'failover'
   wan_links: WanLink[] | null
   lan_links?: LanLink[] | null
@@ -73,9 +75,12 @@ export interface LoadBalancer {
   last_script_source: string | null
   last_script_applied_at: string | null
   last_script_status: string | null
-  status?: 'online' | 'offline' | 'tunnel_down' | 'unknown' | null
+  alert_notifications?: boolean
+  status?: 'online' | 'offline' | 'tunnel_down' | 'degraded' | 'no_internet' | 'unknown' | null
   uptime?: string | null
   ros_version?: string | null
+  internet_ok?: boolean | null
+  wans_down?: string[]
 }
 
 export interface LbInterface {

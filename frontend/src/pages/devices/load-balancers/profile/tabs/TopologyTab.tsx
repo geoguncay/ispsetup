@@ -271,9 +271,9 @@ export function TopologyTab({ lb, interfaces }: TopologyTabProps) {
               )
               const displayIp = router.link_info?.child_ip || router.lan_ip || router.ip
               const showMgmt = displayIp !== router.ip
-              const badgeStatus = (['online', 'offline', 'tunnel_down', 'degraded', 'unknown'].includes(router.status ?? '')
+              const badgeStatus = (['online', 'offline', 'tunnel_down', 'degraded', 'no_internet', 'unknown'].includes(router.status ?? '')
                 ? router.status
-                : 'unknown') as 'online' | 'offline' | 'tunnel_down' | 'degraded' | 'unknown'
+                : 'unknown') as 'online' | 'offline' | 'tunnel_down' | 'degraded' | 'no_internet' | 'unknown'
               return (
                 <Link
                   key={router.id}

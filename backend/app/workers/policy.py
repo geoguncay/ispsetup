@@ -55,6 +55,8 @@ TASK_POLICY: dict[str, TaskPolicy] = {
     "app.workers.suspension.process_scheduled_suspensions": TaskPolicy(QUEUE_DEFAULT, 50, 60, expires=60),
     # Bajo demanda (la API lo encola y espera el resultado); no es periódica.
     "app.workers.backup.run_backup": TaskPolicy(QUEUE_DEFAULT, 330, 360),
+    # Despacho de alertas salientes (Telegram Bot) — nunca compite con el sondeo.
+    "app.workers.notifications.send_telegram_alert": TaskPolicy(QUEUE_DEFAULT, 20, 30),
     # Importación masiva de clientes (la API la encola; el asistente consulta el avance).
     "app.workers.client_import.run_client_import": TaskPolicy(QUEUE_DEFAULT, 3300, 3600),
     # Trabajos largos (hora / día).

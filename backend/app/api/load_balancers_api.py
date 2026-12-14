@@ -96,6 +96,9 @@ def _enrich_with_status(lb: LoadBalancer, cached: LoadBalancerStatus | None) -> 
         data["uptime"] = cached.uptime
         data["ros_version"] = cached.ros_version
         data["zerotier_online"] = cached.zerotier_online
+        data["internet_ok"] = cached.internet_ok
+        data["wans_down"] = cached.wans_down
+        data["internet_checked_at"] = cached.internet_checked_at
     else:
         data["status"] = "unknown"
     return data
@@ -129,6 +132,7 @@ def create_load_balancer(payload: LoadBalancerCreate, db: DBSession, current_use
         api_ssl=payload.api_ssl,
         api_debug=payload.api_debug,
         active=payload.active,
+        alert_notifications=payload.alert_notifications,
         hw_model=payload.hw_model,
         notes=payload.notes,
         latitude=payload.latitude,
@@ -294,12 +298,21 @@ async def update_load_balancer_network_identity(
     if not lb or not lb.active:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Balanceador no encontrado")
 
-    before = {"lan_ip": lb.lan_ip, "access_type": lb.access_type}
+    before = {
+        "lan_ip": lb.lan_ip,
+        "access_type": lb.access_type,
+        "alert_notifications": lb.alert_notifications,
+        "alert_config": lb.alert_config,
+    }
     fields_set = payload.model_fields_set
     if "lan_ip" in fields_set:
         lb.lan_ip = payload.lan_ip
     if "access_type" in fields_set:
         lb.access_type = payload.access_type
+    if "alert_notifications" in fields_set and payload.alert_notifications is not None:
+        lb.alert_notifications = payload.alert_notifications
+    if "alert_config" in fields_set:
+        lb.alert_config = payload.alert_config.model_dump() if payload.alert_config is not None else None
     db.commit()
     db.refresh(lb)
     log_event(
@@ -307,8 +320,13 @@ async def update_load_balancer_network_identity(
         entity_type="LoadBalancer", entity_id=str(lb.id), entity_name=lb.name,
         user_id=current_user.id, user_name=current_user.name,
         detail=audit_detail(
-            "Identidad de red actualizada",
-            changes={"network_identity": {"before": before, "after": {"lan_ip": lb.lan_ip, "access_type": lb.access_type}}},
+            "Identidad de red y alertas actualizadas",
+            changes={"network_identity": {"before": before, "after": {
+                "lan_ip": lb.lan_ip,
+                "access_type": lb.access_type,
+                "alert_notifications": lb.alert_notifications,
+                "alert_config": lb.alert_config,
+            }}},
         ),
     )
     cached = await get_cached_load_balancer_status(str(lb.id))
