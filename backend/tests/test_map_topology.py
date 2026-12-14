@@ -173,3 +173,187 @@ def test_move_router_and_client_locations(client: TestClient):
     moved = db.get(Router, router.id)
     assert (moved.latitude, moved.longitude) == (1.5, 2.5)
     db.close()
+
+
+def test_topology_snapshot_links_sync_and_alerts(client: TestClient):
+    from datetime import UTC, datetime
+    from app.models.ap_monitoring import AccessPointSnmpStatus
+    from app.models.client import Client
+    from app.models.load_balancer import LoadBalancer
+    from app.models.map_topology import MapAccessPoint
+    from app.models.router import Router
+    from app.models.site import Site
+
+    db = TestingSessionLocal()
+    site = Site(name="Torre Central", latitude=-0.18, longitude=-78.47)
+    db.add(site)
+    db.flush()
+
+    lb = LoadBalancer(
+        name="LB Core", ip="10.10.0.1", api_port=8728, api_username="a", password_enc="x",
+        site_id=site.id, latitude=-0.18, longitude=-78.47,
+        wan_links=[{"interface": "ether1", "gateway": "1.1.1.1"}],
+        lan_links=[{"interface": "ether2", "name": "LAN1"}],
+    )
+    db.add(lb)
+    db.flush()
+
+    r1 = Router(
+        name="Router Norte", ip="10.10.1.1", api_port=8728, api_username="a", password_enc="x",
+        site_id=site.id, latitude=-0.19, longitude=-78.48,
+    )
+    db.add(r1)
+    db.flush()
+
+    ap1 = MapAccessPoint(
+        name="Sector Norte 1", latitude=-0.19, longitude=-78.48, role="ap", link_mode="ptmp",
+        site_id=site.id, ip="10.10.2.10", frequency_mhz=5500, channel_width_mhz=40,
+        rotation_deg=45, beamwidth_deg=90, coverage_radius_m=2000,
+    )
+    db.add(ap1)
+    db.flush()
+
+    db.add(AccessPointSnmpStatus(
+        ap_id=ap1.id, status="online", reachable=True, signal_dbm=-82.0, ccq=92.0,
+        connected_stations=5, checked_at=datetime.now(UTC),
+    ))
+
+    c1 = Client(
+        full_name="Juan Perez", first_name="Juan", last_name="Perez",
+        cedula="1712345678", address="Av 1", router_id=r1.id,
+        medium="radio", latitude=-0.195, longitude=-78.485,
+    )
+    db.add(c1)
+    db.commit()
+    lb_id, r1_id, ap1_id, c1_id = str(lb.id), str(r1.id), str(ap1.id), str(c1.id)
+    db.close()
+
+    h = _auth(client)
+    login = client.post("/api/auth/login", json={"email": "admin@test.com", "password": "adminpass123"})
+    admin = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    # Mover LB: técnico 403, admin 204
+    assert client.put(f"/api/map/locations/load_balancer/{lb_id}", json={"latitude": -0.17, "longitude": -78.46}, headers=h).status_code == 403
+    assert client.put(f"/api/map/locations/load_balancer/{lb_id}", json={"latitude": -0.17, "longitude": -78.46}, headers=admin).status_code == 204
+
+    # Crear enlace LB -> Router y comprobar sincronización de uplink
+    l_lb_r = client.post("/api/map/links", json={
+        "kind": "uplink", "source_type": "load_balancer", "source_id": lb_id,
+        "target_type": "router", "target_id": r1_id, "label": "LAN1",
+    }, headers=h)
+    assert l_lb_r.status_code == 201
+
+    # Crear enlace Router -> AP y comprobar sincronización de router_id
+    l_r_ap = client.post("/api/map/links", json={
+        "kind": "ap", "source_type": "router", "source_id": r1_id,
+        "target_type": "ap", "target_id": ap1_id,
+    }, headers=h)
+    assert l_r_ap.status_code == 201
+
+    # Crear enlace AP -> Cliente y comprobar sincronización de access_point_id
+    l_ap_c = client.post("/api/map/links", json={
+        "kind": "ap", "source_type": "ap", "source_id": ap1_id,
+        "target_type": "client", "target_id": c1_id,
+    }, headers=h)
+    assert l_ap_c.status_code == 201
+
+    # Actualizar apertura y radio de cobertura del AP
+    upd_ap = client.put(f"/api/map/access-points/{ap1_id}", json={
+        "beamwidth_deg": 120, "coverage_radius_m": 3500,
+    }, headers=h)
+    assert upd_ap.status_code == 200
+    assert upd_ap.json()["beamwidth_deg"] == 120 and upd_ap.json()["coverage_radius_m"] == 3500
+
+    # Snapshot completo
+    snap = client.get("/api/map/topology-snapshot", headers=h)
+    assert snap.status_code == 200
+    data = snap.json()
+    assert len(data["sites"]) == 1
+    assert len(data["load_balancers"]) == 1
+    assert data["load_balancers"][0]["latitude"] == -0.17
+    assert len(data["routers"]) == 1
+    assert data["routers"][0]["uplink_type"] == "load_balancer"
+    assert data["routers"][0]["uplink_id"] == lb_id
+    assert data["routers"][0]["client_count"] == 1
+    assert len(data["access_points"]) == 1
+    assert data["access_points"][0]["router_id"] == r1_id
+    assert data["access_points"][0]["signal_dbm"] == -82.0
+    assert data["access_points"][0]["beamwidth_deg"] == 120
+    assert len(data["clients"]) == 1
+    assert data["clients"][0]["access_point_id"] == ap1_id
+    # 3 enlaces explícitos y sin duplicados derivados
+    assert len(data["links"]) == 3
+    assert all(not l["derived"] for l in data["links"])
+    # Alerta de señal débil (-82 dBm < -78 dBm)
+    assert any(a["code"] == f"ap_weak_signal:{ap1_id}" for a in data["alerts"])
+
+    # Eliminar enlace LB -> Router limpia uplink en Router
+    assert client.delete(f"/api/map/links/{l_lb_r.json()['id']}", headers=h).status_code == 204
+    snap2 = client.get("/api/map/topology-snapshot", headers=h).json()
+    assert snap2["routers"][0]["uplink_type"] is None
+
+
+def test_map_views_crud_and_default_exclusivity(client: TestClient):
+    h = _auth(client)
+    v1 = client.post("/api/map/views", json={
+        "name": "Vista Principal NOC",
+        "description": "Toda la red",
+        "is_default": True,
+        "view_mode": "split",
+        "map_style": "dark",
+        "node_positions": {"router:1": {"x": 120, "y": 240}},
+        "filters": {"medium": "all", "show_sectors": True},
+    }, headers=h)
+    assert v1.status_code == 201
+    v1_id = v1.json()["id"]
+    assert v1.json()["is_default"] is True
+
+    v2 = client.post("/api/map/views", json={
+        "name": "Presentación Torre Norte",
+        "is_default": True,
+        "view_mode": "topology",
+        "map_style": "satellite",
+        "included_nodes": ["router:1", "ap:2"],
+    }, headers=h)
+    assert v2.status_code == 201
+    v2_id = v2.json()["id"]
+
+    # v2 pasó a ser la única vista default
+    views = client.get("/api/map/views", headers=h).json()
+    assert len(views) == 2
+    by_id = {v["id"]: v for v in views}
+    assert by_id[v2_id]["is_default"] is True
+    assert by_id[v1_id]["is_default"] is False
+
+    # Actualizar posiciones y viewport
+    upd = client.put(f"/api/map/views/{v2_id}", json={
+        "node_positions": {"router:1": {"x": 10, "y": 20}, "ap:2": {"x": 300, "y": 20}},
+        "viewport": {"canvas": {"x": 0, "y": 0, "zoom": 1.1}},
+    }, headers=h)
+    assert upd.status_code == 200
+    assert upd.json()["node_positions"]["ap:2"] == {"x": 300, "y": 20}
+
+    assert client.delete(f"/api/map/views/{v1_id}", headers=h).status_code == 204
+    assert len(client.get("/api/map/views", headers=h).json()) == 1
+
+
+def test_elevation_endpoint_and_fallback(client: TestClient, monkeypatch):
+    h = _auth(client)
+    monkeypatch.setattr(
+        "app.api.map_topology_api._fetch_open_meteo_batch",
+        lambda coords: [1200.0 + i * 25.0 for i, _ in enumerate(coords)],
+    )
+    res = client.post(
+        "/api/map/elevation",
+        json={
+            "points": [
+                {"latitude": -2.97745, "longitude": -78.426},
+                {"latitude": -2.97499, "longitude": -78.42405},
+            ]
+        },
+        headers=h,
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["elevations"] == [1200.0, 1225.0]
+    assert body["source"] == "open-meteo"

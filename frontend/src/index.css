@@ -322,3 +322,74 @@
   0% { transform: scale(0.6); opacity: 1; }
   100% { transform: scale(1.4); opacity: 0.1; }
 }
+
+/* Animación de flujo de tráfico en enlaces del lienzo de topología NOC */
+@keyframes nocEdgeFlow {
+  from { stroke-dashoffset: 26; }
+  to { stroke-dashoffset: 0; }
+}
+
+/* Estilo NOC oscuro para controles y minimapa de React Flow */
+.react-flow__controls {
+  background: hsl(var(--card) / 0.92) !important;
+  border: 1px solid hsl(var(--border)) !important;
+  border-radius: 0.65rem !important;
+  overflow: hidden;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.45);
+}
+.react-flow__controls-button {
+  background: transparent !important;
+  border-bottom: 1px solid hsl(var(--border) / 0.6) !important;
+  color: hsl(var(--foreground)) !important;
+  fill: hsl(var(--foreground)) !important;
+}
+.react-flow__controls-button:hover {
+  background: hsl(var(--secondary)) !important;
+}
+.react-flow__minimap {
+  background: hsl(var(--card) / 0.92) !important;
+  border: 1px solid hsl(var(--border)) !important;
+  border-radius: 0.75rem !important;
+  overflow: hidden;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.45);
+}
+
+/* Tema claro para controles y minimapa del lienzo de topología */
+.canvas-theme-light .react-flow__controls {
+  background: rgba(255, 255, 255, 0.95) !important;
+  border: 1px solid #cbd5e1 !important;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.12);
+}
+.canvas-theme-light .react-flow__controls-button {
+  border-bottom: 1px solid #e2e8f0 !important;
+  color: #0f172a !important;
+  fill: #0f172a !important;
+}
+.canvas-theme-light .react-flow__controls-button:hover {
+  background: #f1f5f9 !important;
+}
+.canvas-theme-light .react-flow__minimap {
+  background: rgba(255, 255, 255, 0.95) !important;
+  border: 1px solid #cbd5e1 !important;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.12);
+}
+
+/* Tooltip compacto oscuro para etiquetas del mapa geográfico */
+.noc-map-tooltip {
+  background: rgba(10, 15, 28, 0.9) !important;
+  border: 1px solid rgba(148, 163, 184, 0.25) !important;
+  color: #e2e8f0 !important;
+  font-size: 10px !important;
+  font-family: 'JetBrains Mono', monospace;
+  padding: 2px 6px !important;
+  border-radius: 6px !important;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45) !important;
+}
+.noc-map-tooltip::before {
+  display: none !important;
+}
+
+/* Modo oscuro NOC sobre tiles OpenStreetMap (sin API key; no altera marcadores ni enlaces) */
+.noc-dark-tiles .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(90%) saturate(85%);
+}

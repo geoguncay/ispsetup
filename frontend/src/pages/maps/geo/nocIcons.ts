@@ -1,0 +1,132 @@
+/**
+ * Iconos NOC de alto contraste para Leaflet con indicador de estado en vivo y selección.
+ */
+import L from 'leaflet'
+import { statusHex } from '../types'
+
+const cache = new Map<string, L.DivIcon>()
+
+export function nocLoadBalancerIcon(status: string, selected: boolean): L.DivIcon {
+  const key = `lb:${status}:${selected}`
+  const hit = cache.get(key)
+  if (hit) return hit
+  const dot = statusHex(status)
+  const ring = selected ? 'box-shadow:0 0 0 4px rgba(167,139,250,0.45),0 6px 14px rgba(0,0,0,0.5);' : 'box-shadow:0 4px 12px rgba(0,0,0,0.45);'
+  const icon = L.divIcon({
+    className: '',
+    html: `<div style="position:relative;width:40px;height:40px;display:flex;align-items:center;justify-content:center;">
+      <div style="width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,#7c3aed,#5b21b6);border:2px solid ${selected ? '#e9d5ff' : 'rgba(255,255,255,0.85)'};display:flex;align-items:center;justify-content:center;${ring}">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/>
+          <polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/>
+          <line x1="4" y1="4" x2="9" y2="9"/>
+        </svg>
+      </div>
+      <span style="position:absolute;top:0;right:0;width:11px;height:11px;border-radius:9999px;background:${dot};border:2px solid #0a0f1c;"></span>
+    </div>`,
+    iconSize: [40, 40],
+    iconAnchor: [20, 20],
+  })
+  cache.set(key, icon)
+  return icon
+}
+
+export function nocRouterIcon(status: string, selected: boolean): L.DivIcon {
+  const key = `rt:${status}:${selected}`
+  const hit = cache.get(key)
+  if (hit) return hit
+  const dot = statusHex(status)
+  const ring = selected ? 'box-shadow:0 0 0 4px rgba(96,165,250,0.45),0 6px 14px rgba(0,0,0,0.5);' : 'box-shadow:0 4px 12px rgba(0,0,0,0.45);'
+  const icon = L.divIcon({
+    className: '',
+    html: `<div style="position:relative;width:40px;height:40px;display:flex;align-items:center;justify-content:center;">
+      <div style="width:36px;height:36px;border-radius:9999px;background:linear-gradient(135deg,#2563eb,#1d4ed8);border:2px solid ${selected ? '#bfdbfe' : 'rgba(255,255,255,0.85)'};display:flex;align-items:center;justify-content:center;${ring}">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="13" width="20" height="7" rx="2"/>
+          <path d="M6 13V8M18 13V8"/>
+          <circle cx="7" cy="16.5" r="1" fill="#86efac" stroke="none"/>
+          <circle cx="11" cy="16.5" r="1" fill="white" stroke="none"/>
+          <circle cx="15" cy="16.5" r="1" fill="white" stroke="none"/>
+        </svg>
+      </div>
+      <span style="position:absolute;top:0;right:0;width:11px;height:11px;border-radius:9999px;background:${dot};border:2px solid #0a0f1c;"></span>
+    </div>`,
+    iconSize: [40, 40],
+    iconAnchor: [20, 20],
+  })
+  cache.set(key, icon)
+  return icon
+}
+
+export function nocApIcon(role: 'ap' | 'station', status: string, rotationDeg: number, selected: boolean): L.DivIcon {
+  const rotBucket = Math.round(rotationDeg / 5) * 5
+  const key = `ap:${role}:${status}:${rotBucket}:${selected}`
+  const hit = cache.get(key)
+  if (hit) return hit
+  const bg = role === 'station' ? 'linear-gradient(135deg,#0d9488,#0f766e)' : 'linear-gradient(135deg,#f97316,#ea580c)'
+  const dot = statusHex(status)
+  const ringColor = role === 'station' ? 'rgba(45,212,191,0.48)' : 'rgba(251,146,60,0.48)'
+  const ring = selected ? `box-shadow:0 0 0 4px ${ringColor},0 6px 14px rgba(0,0,0,0.5);` : 'box-shadow:0 4px 12px rgba(0,0,0,0.45);'
+
+  const icon = L.divIcon({
+    className: '',
+    html: `<div style="position:relative;width:36px;height:36px;display:flex;align-items:center;justify-content:center;">
+      <div style="width:32px;height:32px;border-radius:9999px;background:${bg};border:2px solid ${selected ? '#fff' : 'rgba(255,255,255,0.85)'};display:flex;align-items:center;justify-content:center;transform:rotate(${rotBucket}deg);${ring}">
+        <svg viewBox="0 0 36 36" width="28" height="28">
+          <g stroke="white" stroke-width="2.2" stroke-linecap="round" fill="none">
+            <path d="M10.5 14.5a10.5 10.5 0 0 1 15 0M13.3 17.6a6.4 6.4 0 0 1 9.4 0"/>
+          </g>
+          <circle cx="18" cy="22" r="2.2" fill="white"/>
+        </svg>
+      </div>
+      <span style="position:absolute;top:0;right:0;width:10px;height:10px;border-radius:9999px;background:${dot};border:2px solid #0a0f1c;"></span>
+    </div>`,
+    iconSize: [36, 36],
+    iconAnchor: [18, 18],
+  })
+  cache.set(key, icon)
+  return icon
+}
+
+export function nocClientIcon(
+  active: boolean,
+  connectionOnline: boolean | null,
+  medium: string,
+  selected: boolean,
+  draggable = false,
+  moving = false,
+): L.DivIcon {
+  const key = `cli:${active}:${connectionOnline}:${medium}:${selected}:${draggable}:${moving}`
+  const hit = cache.get(key)
+  if (hit) return hit
+
+  const fill = !active
+    ? '#f59e0b'
+    : connectionOnline === false
+      ? '#ef4444'
+      : medium === 'fiber'
+        ? '#06b6d4'
+        : '#10b981'
+
+  const dotSize = moving ? 20 : selected ? 18 : draggable ? 16 : 14
+  const boxSize = draggable || moving || selected ? 32 : 24
+  const ring = moving
+    ? 'box-shadow:0 0 0 6px rgba(56,189,248,0.45),0 0 0 2px #ffffff,0 4px 12px rgba(0,0,0,0.55);'
+    : selected
+      ? 'box-shadow:0 0 0 4px rgba(56,189,248,0.45),0 2px 8px rgba(0,0,0,0.45);'
+      : draggable
+        ? 'box-shadow:0 0 0 3px rgba(251,191,36,0.35),0 2px 6px rgba(0,0,0,0.45);'
+        : 'box-shadow:0 2px 6px rgba(0,0,0,0.45);'
+  const cursor = moving || draggable ? 'cursor:grab;' : ''
+
+  const icon = L.divIcon({
+    className: '',
+    html: `<div style="width:${boxSize}px;height:${boxSize}px;display:flex;align-items:center;justify-content:center;${cursor}">
+      <div style="width:${dotSize}px;height:${dotSize}px;border-radius:9999px;background:${fill};border:2.5px solid ${selected || moving ? '#ffffff' : 'rgba(15,23,42,0.92)'};${ring}"></div>
+    </div>`,
+    iconSize: [boxSize, boxSize],
+    iconAnchor: [boxSize / 2, boxSize / 2],
+  })
+  cache.set(key, icon)
+  return icon
+}

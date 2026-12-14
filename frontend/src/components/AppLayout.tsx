@@ -2,7 +2,7 @@
  * AppLayout — Layout principal con sidebar y header.
  */
 import React, { useState, useEffect, useCallback, useRef } from 'react'
-import { NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
   LayoutDashboard, Router, Users,
@@ -186,6 +186,7 @@ function SidebarContent({
                       <NavLink
                         key={sub.to}
                         to={sub.to}
+                        end={sub.to === '/maps'}
                         id={`nav-${sub.label.toLowerCase()}`}
                         onClick={() => setSidebarOpen(false)}
                         className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
@@ -236,6 +237,8 @@ function SidebarContent({
 export function AppLayout() {
   const { user, logout } = useAuthStore()
   const navigate = useNavigate()
+  const location = useLocation()
+  const isFullBleed = location.pathname === '/maps' || location.pathname.startsWith('/maps/')
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
@@ -485,10 +488,16 @@ export function AppLayout() {
         </header>
 
         {/* Page content */}
-        <main className="flex-1 overflow-x-hidden overflow-y-auto p-6">
-          <div className="w-full max-w-screen-2xl min-w-0 mx-auto overflow-x-hidden">
-            <Outlet />
-          </div>
+        <main className={isFullBleed ? 'flex-1 min-h-0 overflow-hidden p-0' : 'flex-1 overflow-x-hidden overflow-y-auto p-6'}>
+          {isFullBleed ? (
+            <div className="h-full w-full min-h-0 min-w-0">
+              <Outlet />
+            </div>
+          ) : (
+            <div className="w-full max-w-screen-2xl min-w-0 mx-auto overflow-x-hidden">
+              <Outlet />
+            </div>
+          )}
         </main>
       </div>
     </div>

@@ -29,8 +29,7 @@ import { ClientsReportPage } from '@/pages/reports/ClientsReportPage'
 import { ConsumptionReportPage } from '@/pages/reports/ConsumptionReportPage'
 import { OverdueReportPage } from '@/pages/reports/OverdueReportPage'
 import { NetworkHealthReportPage } from '@/pages/reports/NetworkHealthReportPage'
-import { RadioMapPage } from '@/pages/maps/RadioMapPage'
-import { FiberMapPage } from '@/pages/maps/FiberMapPage'
+import { NetworkMapWorkspace } from '@/pages/maps/NetworkMapWorkspace'
 import { InventoryPage } from '@/pages/inventory/InventoryPage'
 import { ProvidersPage } from '@/pages/inventory/ProvidersPage'
 import { SettingsPage } from '@/pages/settings/SettingsPage'
@@ -113,8 +112,8 @@ function AppContent() {
           <Route path="/reports/overdue" element={<OverdueReportPage />} />
           <Route path="/reports/network-health" element={<NetworkHealthReportPage />} />
           <Route path="/maps" element={<Navigate to="/maps/radio" replace />} />
-          <Route path="/maps/radio" element={<RadioMapPage />} />
-          <Route path="/maps/fiber" element={<FiberMapPage />} />
+          <Route path="/maps/radio" element={<NetworkMapWorkspace initialMedium="radio" initialMode="map" />} />
+          <Route path="/maps/fiber" element={<NetworkMapWorkspace initialMedium="fiber" initialMode="map" />} />
           <Route path="/inventory" element={<InventoryPage />} />
           <Route path="/providers" element={<ProvidersPage />} />
           <Route path="/profile" element={<ProfilePage />} />
