@@ -2,7 +2,7 @@
  * GeoMapControls — Controles flotantes del mapa geográfico (banner de reubicación,
  * leyenda RF Weak→Strong, Zoom/Focus y leyenda de estados/enlaces).
  */
-import { Crosshair, Minus, Monitor, Moon, Plus, Sun } from 'lucide-react'
+import { ArrowLeftRight, Crosshair, Minus, Monitor, Moon, Plus, Sun } from 'lucide-react'
 import { statusHex, type CanvasTheme, type NodeType } from '../types'
 
 export interface MovingNodeTarget {
@@ -18,6 +18,8 @@ interface Props {
   presentation: boolean
   movingNode: MovingNodeTarget | null
   showRfLegend: boolean
+  invertRfPalette?: boolean
+  onToggleInvertRfPalette?: () => void
   onCancelMoving: () => void
   onZoomIn: () => void
   onZoomOut: () => void
@@ -37,6 +39,8 @@ export function GeoMapControls({
   presentation,
   movingNode,
   showRfLegend,
+  invertRfPalette = false,
+  onToggleInvertRfPalette,
   onCancelMoving,
   onZoomIn,
   onZoomOut,
@@ -60,10 +64,10 @@ export function GeoMapControls({
         </div>
       )}
 
-      {/* Leyenda Weak → Strong */}
+      {/* Leyenda interactiva Weak → Strong (con inversión rápida de escala) */}
       {showRfLegend && (
         <div
-          className={`pointer-events-none absolute top-[60px] right-2.5 sm:top-[68px] sm:right-3 z-[460] flex items-center gap-2 rounded-lg border px-2.5 sm:px-3 py-1.5 text-[10px] font-medium shadow-lg backdrop-blur-md ${
+          className={`absolute top-[60px] right-2.5 sm:top-[68px] sm:right-3 z-[460] flex items-center gap-2 rounded-lg border px-2.5 sm:px-3 py-1.5 text-[10px] font-medium shadow-lg backdrop-blur-md ${
             isLight
               ? 'border-slate-300 bg-white/95 text-slate-700'
               : 'border-border/70 bg-card/90 text-foreground'
@@ -71,13 +75,31 @@ export function GeoMapControls({
         >
           <span className={isLight ? 'text-slate-500' : 'text-muted-foreground'}>Weak</span>
           <div
-            className="h-1.5 w-24 rounded-full"
+            className="h-1.5 w-20 sm:w-24 rounded-full"
             style={{
-              background:
-                'linear-gradient(90deg, #22d3ee 0%, #22c55e 28%, #ca8a04 56%, #c2410c 80%, #991b1b 100%)',
+              background: invertRfPalette
+                ? 'linear-gradient(90deg, #991b1b 0%, #c2410c 24%, #ca8a04 48%, #22c55e 75%, #22d3ee 100%)'
+                : 'linear-gradient(90deg, #22d3ee 0%, #22c55e 28%, #ca8a04 56%, #c2410c 80%, #991b1b 100%)',
             }}
           />
           <span className={isLight ? 'text-slate-500' : 'text-muted-foreground'}>Strong</span>
+          {onToggleInvertRfPalette && (
+            <button
+              type="button"
+              onClick={onToggleInvertRfPalette}
+              className={`ml-0.5 rounded p-0.5 transition-colors ${
+                invertRfPalette
+                  ? 'bg-primary/20 text-primary'
+                  : isLight
+                    ? 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
+                    : 'text-muted-foreground hover:bg-secondary/80 hover:text-foreground'
+              }`}
+              title="Invertir escala de colores Weak ↔ Strong"
+              aria-label="Invertir Weak y Strong"
+            >
+              <ArrowLeftRight className="h-3 w-3" />
+            </button>
+          )}
         </div>
       )}
 

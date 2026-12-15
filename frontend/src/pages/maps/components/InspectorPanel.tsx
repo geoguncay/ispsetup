@@ -1,7 +1,7 @@
 /**
  * InspectorPanel — Panel lateral derecho estilo NOC con telemetría en vivo, perfil de enlace y acciones rápidas.
  */
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Activity,
@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react'
 import { RouterStatusBadge } from '@/pages/devices/shared/RouterStatusBadge'
+import type { SectorCoveragePatch } from '../geo/SectorCoverageLayer'
 import { bearingDeg } from '../radio/geo'
 import {
   formatBps,
@@ -50,7 +51,12 @@ interface Props {
   editing: boolean
   onClose: () => void
   onFocusNode: (type: NodeType, id: string) => void
-  onUpdateApCoverage?: (id: string, patch: { rotation_deg: number; beamwidth_deg: number; coverage_radius_m: number }) => void
+  liveCoverage?: Record<string, SectorCoveragePatch>
+  onPreviewApCoverage?: (id: string, patch: SectorCoveragePatch) => void
+  onUpdateApCoverage?: (
+    id: string,
+    patch: { rotation_deg?: number; beamwidth_deg?: number; coverage_radius_m?: number; antenna_height_m?: number | null },
+  ) => void
   onEditAp?: (ap: SnapshotAccessPoint) => void
   onDeleteAp?: (ap: SnapshotAccessPoint) => void
   onUpdateLink?: (id: string, patch: { kind?: LinkKind; label?: string | null }) => void
@@ -112,6 +118,8 @@ export function InspectorPanel({
   editing,
   onClose,
   onFocusNode,
+  liveCoverage,
+  onPreviewApCoverage,
   onUpdateApCoverage,
   onEditAp,
   onDeleteAp,
@@ -158,6 +166,8 @@ export function InspectorPanel({
           saving={saving}
           onClose={onClose}
           onFocusNode={onFocusNode}
+          livePatch={liveCoverage?.[selection.id]}
+          onPreviewCoverage={onPreviewApCoverage}
           onUpdateCoverage={onUpdateApCoverage}
           onEdit={onEditAp}
           onDelete={onDeleteAp}
@@ -461,6 +471,8 @@ function AccessPointDetails({
   saving,
   onClose,
   onFocusNode,
+  livePatch,
+  onPreviewCoverage,
   onUpdateCoverage,
   onEdit,
   onDelete,
@@ -474,36 +486,82 @@ function AccessPointDetails({
   saving: boolean
   onClose: () => void
   onFocusNode: (type: NodeType, id: string) => void
-  onUpdateCoverage?: (id: string, patch: { rotation_deg: number; beamwidth_deg: number; coverage_radius_m: number }) => void
+  livePatch?: SectorCoveragePatch
+  onPreviewCoverage?: (id: string, patch: SectorCoveragePatch) => void
+  onUpdateCoverage?: (
+    id: string,
+    patch: { rotation_deg?: number; beamwidth_deg?: number; coverage_radius_m?: number; antenna_height_m?: number | null },
+  ) => void
   onEdit?: (ap: SnapshotAccessPoint) => void
   onDelete?: (ap: SnapshotAccessPoint) => void
   onOpenRfProfile?: () => void
   isMoving?: boolean
   onStartMove?: (type: NodeType, id: string, name: string) => void
 }) {
-  const [rotation, setRotation] = useState(ap?.rotation_deg ?? 0)
-  const [beamwidth, setBeamwidth] = useState(ap?.beamwidth_deg ?? 90)
-  const [radius, setRadius] = useState(ap?.coverage_radius_m ?? 1500)
-  const syncKey = `${ap?.id ?? ''}|${ap?.rotation_deg ?? 0}|${ap?.beamwidth_deg ?? 90}|${ap?.coverage_radius_m ?? 1500}`
+  const [heightM, setHeightM] = useState(ap?.antenna_height_m != null ? String(ap.antenna_height_m) : '')
+  const syncKey = `${ap?.id ?? ''}|${ap?.antenna_height_m ?? ''}`
   const [prevSyncKey, setPrevSyncKey] = useState(syncKey)
   if (prevSyncKey !== syncKey) {
     setPrevSyncKey(syncKey)
     if (ap) {
-      setRotation(ap.rotation_deg ?? 0)
-      setBeamwidth(ap.beamwidth_deg ?? 90)
-      setRadius(ap.coverage_radius_m ?? 1500)
+      setHeightM(ap.antenna_height_m != null ? String(ap.antenna_height_m) : '')
     }
   }
 
+  const commitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pendingPatchRef = useRef<{ apId: string; patch: SectorCoveragePatch } | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (commitTimerRef.current) {
+        clearTimeout(commitTimerRef.current)
+        commitTimerRef.current = null
+      }
+      if (pendingPatchRef.current && onUpdateCoverage) {
+        onUpdateCoverage(pendingPatchRef.current.apId, pendingPatchRef.current.patch)
+        pendingPatchRef.current = null
+      }
+    }
+  }, [onUpdateCoverage])
+
   if (!ap) return null
+
+  const rotation = livePatch?.rotation_deg ?? ap.rotation_deg ?? 0
+  const beamwidth = livePatch?.beamwidth_deg ?? ap.beamwidth_deg ?? 90
+  const radius = livePatch?.coverage_radius_m ?? ap.coverage_radius_m ?? 1500
+
+  const handleSliderPreview = (next: SectorCoveragePatch) => {
+    onPreviewCoverage?.(ap.id, next)
+    pendingPatchRef.current = { apId: ap.id, patch: next }
+    if (commitTimerRef.current) clearTimeout(commitTimerRef.current)
+    commitTimerRef.current = setTimeout(() => {
+      commitTimerRef.current = null
+      if (pendingPatchRef.current && onUpdateCoverage) {
+        const { apId, patch } = pendingPatchRef.current
+        pendingPatchRef.current = null
+        onUpdateCoverage(apId, patch)
+      }
+    }, 380)
+  }
+
+  const flushSliderCommit = () => {
+    if (commitTimerRef.current) {
+      clearTimeout(commitTimerRef.current)
+      commitTimerRef.current = null
+    }
+    if (pendingPatchRef.current && onUpdateCoverage) {
+      const { apId, patch } = pendingPatchRef.current
+      pendingPatchRef.current = null
+      onUpdateCoverage(apId, patch)
+    }
+  }
 
   const isPtp = ap.link_mode === 'ptp' || ap.role === 'station'
   const linkedClients = snapshot.clients.filter((c) => c.access_point_id === ap.id)
   const parentRouter = ap.router_id ? snapshot.routers.find((r) => r.id === ap.router_id) : undefined
-  const coverageDirty =
-    rotation !== (ap.rotation_deg ?? 0) ||
-    beamwidth !== (ap.beamwidth_deg ?? 90) ||
-    radius !== (ap.coverage_radius_m ?? 1500)
+  const parsedHeight = heightM.trim() === '' ? null : Number(heightM)
+  const heightValid = parsedHeight === null || (Number.isFinite(parsedHeight) && parsedHeight >= 0.5 && parsedHeight <= 500)
+  const heightDirty = heightValid && parsedHeight !== (ap.antenna_height_m ?? null)
 
   return (
     <>
@@ -558,6 +616,10 @@ function AccessPointDetails({
             </div>
           )}
           {ap.cpu_load != null && <div><span className="text-muted-foreground">CPU:</span> {ap.cpu_load.toFixed(0)}%</div>}
+          <div>
+            <span className="text-muted-foreground">Altura antena:</span>{' '}
+            <span className="font-mono">{ap.antenna_height_m != null ? `${ap.antenna_height_m} m` : '12 m (defecto)'}</span>
+          </div>
           {ap.latitude != null && ap.longitude != null && (
             <div className="flex items-center gap-1 font-mono text-[11px] text-muted-foreground pt-0.5">
               <MapPin className="h-3 w-3" /> {ap.latitude.toFixed(5)}, {ap.longitude.toFixed(5)}
@@ -566,24 +628,18 @@ function AccessPointDetails({
           {ap.error && <div className="text-red-400 pt-1">Error SNMP: {ap.error}</div>}
         </div>
 
-        {/* Control interactivo de cobertura sectorial (PtMP) */}
-        {!isPtp && onUpdateCoverage && (
+        {/* Control interactivo de altura de torre y cobertura sectorial */}
+        {onUpdateCoverage && (
           <div className="rounded-lg border border-orange-500/25 bg-orange-500/5 p-3 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-orange-300">
-                <Compass className="h-3.5 w-3.5" /> Cono de cobertura
+                <Compass className="h-3.5 w-3.5" /> {isPtp ? 'Altura de instalación' : 'Torre y cobertura RF'}
               </span>
-              {coverageDirty && (
+              {heightDirty && (
                 <button
                   type="button"
-                  disabled={saving}
-                  onClick={() =>
-                    onUpdateCoverage(ap.id, {
-                      rotation_deg: rotation,
-                      beamwidth_deg: beamwidth,
-                      coverage_radius_m: radius,
-                    })
-                  }
+                  disabled={saving || !heightValid}
+                  onClick={() => onUpdateCoverage(ap.id, { antenna_height_m: parsedHeight })}
                   className="flex items-center gap-1 rounded-md bg-orange-500 px-2 py-1 text-[10px] font-semibold text-white hover:bg-orange-400 disabled:opacity-50"
                 >
                   <Save className="h-3 w-3" /> Aplicar
@@ -592,49 +648,99 @@ function AccessPointDetails({
             </div>
             <div className="space-y-2 text-xs">
               <div>
-                <div className="flex justify-between text-[11px] text-muted-foreground">
-                  <span>Azimut / Orientación</span>
-                  <span className="font-mono text-foreground">{rotation}°</span>
+                <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground mb-1">
+                  <span>Altura de torre / antena (AGL)</span>
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="number"
+                      min={0.5}
+                      max={500}
+                      step={0.5}
+                      value={heightM}
+                      onChange={(e) => setHeightM(e.target.value)}
+                      placeholder="12"
+                      className="w-16 rounded border border-border/60 bg-background/70 px-1.5 py-0.5 text-right font-mono text-[11px] text-foreground focus:outline-none focus:border-orange-400"
+                    />
+                    <span className="text-[10px]">m</span>
+                  </div>
                 </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={359}
-                  value={rotation}
-                  onChange={(e) => setRotation(Number(e.target.value))}
-                  className="w-full accent-orange-500 cursor-pointer"
-                />
               </div>
-              <div>
-                <div className="flex justify-between text-[11px] text-muted-foreground">
-                  <span>Apertura del sector</span>
-                  <span className="font-mono text-foreground">{beamwidth}°</span>
-                </div>
-                <input
-                  type="range"
-                  min={15}
-                  max={360}
-                  step={5}
-                  value={beamwidth}
-                  onChange={(e) => setBeamwidth(Number(e.target.value))}
-                  className="w-full accent-orange-500 cursor-pointer"
-                />
-              </div>
-              <div>
-                <div className="flex justify-between text-[11px] text-muted-foreground">
-                  <span>Alcance visual</span>
-                  <span className="font-mono text-foreground">{formatDistance(radius)}</span>
-                </div>
-                <input
-                  type="range"
-                  min={200}
-                  max={10000}
-                  step={100}
-                  value={radius}
-                  onChange={(e) => setRadius(Number(e.target.value))}
-                  className="w-full accent-orange-500 cursor-pointer"
-                />
-              </div>
+              {!isPtp && (
+                <>
+                  <div>
+                    <div className="flex justify-between text-[11px] text-muted-foreground">
+                      <span>Azimut / Orientación</span>
+                      <span className="font-mono text-foreground">{rotation}°</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={359}
+                      step={1}
+                      value={rotation}
+                      onChange={(e) =>
+                        handleSliderPreview({
+                          rotation_deg: Number(e.target.value),
+                          beamwidth_deg: beamwidth,
+                          coverage_radius_m: radius,
+                        })
+                      }
+                      onPointerUp={flushSliderCommit}
+                      onTouchEnd={flushSliderCommit}
+                      onKeyUp={flushSliderCommit}
+                      className="w-full accent-orange-500 cursor-pointer"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[11px] text-muted-foreground">
+                      <span>Apertura del sector</span>
+                      <span className="font-mono text-foreground">{beamwidth}°</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={10}
+                      max={360}
+                      step={1}
+                      value={beamwidth}
+                      onChange={(e) =>
+                        handleSliderPreview({
+                          rotation_deg: rotation,
+                          beamwidth_deg: Number(e.target.value),
+                          coverage_radius_m: radius,
+                        })
+                      }
+                      onPointerUp={flushSliderCommit}
+                      onTouchEnd={flushSliderCommit}
+                      onKeyUp={flushSliderCommit}
+                      className="w-full accent-orange-500 cursor-pointer"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[11px] text-muted-foreground">
+                      <span>Alcance visual</span>
+                      <span className="font-mono text-foreground">{formatDistance(radius)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={50}
+                      max={Math.max(10000, radius)}
+                      step={10}
+                      value={radius}
+                      onChange={(e) =>
+                        handleSliderPreview({
+                          rotation_deg: rotation,
+                          beamwidth_deg: beamwidth,
+                          coverage_radius_m: Number(e.target.value),
+                        })
+                      }
+                      onPointerUp={flushSliderCommit}
+                      onTouchEnd={flushSliderCommit}
+                      onKeyUp={flushSliderCommit}
+                      className="w-full accent-orange-500 cursor-pointer"
+                    />
+                  </div>
+                </>
+              )}
             </div>
           </div>
         )}

@@ -1,7 +1,3 @@
-/**
- * AlertsPanel — Panel flotante izquierdo colapsable con las alertas activas de red
- * en la misma posición y estilo que Capas y Visualización (FiltersPanel).
- */
 import { AlertTriangle, X } from 'lucide-react'
 import type { NodeType, SnapshotAlert } from '../types'
 
@@ -56,8 +52,7 @@ export function AlertsPanel({ open, onClose, alerts, onFocusNode }: Props) {
               className="flex w-full items-start gap-2 rounded-lg border border-transparent bg-secondary/30 px-2.5 py-2 text-left text-xs hover:border-border/70 hover:bg-secondary/70 transition-colors"
             >
               <span
-                className={`mt-1 h-2 w-2 shrink-0 rounded-full ${a.severity === 'critical' ? 'bg-red-500' : 'bg-amber-400'
-                  }`}
+                className={`mt-1 h-2 w-2 shrink-0 rounded-full ${a.severity === 'critical' ? 'bg-red-500' : 'bg-amber-400'}`}
               />
               <span className="min-w-0 flex-1">
                 <span className="block font-semibold text-foreground truncate">{a.node_name}</span>

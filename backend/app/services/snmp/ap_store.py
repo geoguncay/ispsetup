@@ -127,11 +127,17 @@ async def poll_targets_async(targets: list[ApPollTarget], concurrency: int = 16)
                     error="Sin community SNMP y sin respuesta en puerto de gestión",
                 )
             client = get_client(t)
-            limit = max(12, (t.timeout * 2) * 8)
+            limit = max(30, t.timeout * 20)
             try:
                 reading = await asyncio.wait_for(client.read_ap(t.ip, probe_port=t.probe_port), limit)
                 return t.ap_id, reading
             except TimeoutError:
+                if t.probe_port and await tcp_probe(t.ip, t.probe_port):
+                    return t.ap_id, ApReading(
+                        reachable=False,
+                        status="degraded",
+                        error="Responde por red pero el sondeo SNMP excedió el tiempo límite",
+                    )
                 return t.ap_id, ApReading(reachable=False, status="offline", error="Tiempo de espera SNMP agotado")
 
     try:

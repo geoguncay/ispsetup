@@ -69,13 +69,25 @@ export function filterSnapshot(
   })
   const matchedRouterIds = new Set(routers.map((r) => r.id))
 
-  // 2. Balanceadores filtrados (si se filtra por router, conservar su uplink LB)
+  // 2. Balanceadores filtrados (si se filtra por router, conservar su uplink LB o LB en la misma torre/sitio)
+  const matchedRouterSiteIds = new Set(
+    routers.map((r) => r.site_id).filter((sid): sid is string => Boolean(sid)),
+  )
   const upstreamLbIds = new Set(
     routers.filter((r) => r.uplink_type === 'load_balancer' && r.uplink_id).map((r) => r.uplink_id!),
   )
+  for (const l of snapshot.links) {
+    if (l.source_type === 'load_balancer' && l.target_type === 'router' && matchedRouterIds.has(l.target_id)) {
+      upstreamLbIds.add(l.source_id)
+    } else if (l.target_type === 'load_balancer' && l.source_type === 'router' && matchedRouterIds.has(l.source_id)) {
+      upstreamLbIds.add(l.target_id)
+    }
+  }
   let loadBalancers = snapshot.load_balancers.filter((lb) => {
     if (!isIncluded('load_balancer', lb.id)) return false
-    if (filters.routerId) return upstreamLbIds.has(lb.id)
+    if (filters.routerId) {
+      return upstreamLbIds.has(lb.id) || Boolean(lb.site_id && matchedRouterSiteIds.has(lb.site_id))
+    }
     if (filters.siteId && lb.site_id !== filters.siteId && !upstreamLbIds.has(lb.id)) return false
     return true
   })

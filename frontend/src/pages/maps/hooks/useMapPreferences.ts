@@ -17,6 +17,8 @@ const VALID_LAYOUT_DIRECTIONS: readonly LayoutDirection[] = ['TB', 'LR']
 export interface MapVisualPreferences {
   layers: MapFiltersState['layers']
   showSectors: boolean
+  sectorOpacity: number
+  sectorInvertPalette: boolean
   showTraffic: boolean
   layoutDirection: LayoutDirection
   mapStyle: MapStyle
@@ -26,6 +28,8 @@ export interface MapVisualPreferences {
 export const DEFAULT_MAP_PREFERENCES: MapVisualPreferences = {
   layers: { ...DEFAULT_FILTERS.layers },
   showSectors: DEFAULT_FILTERS.showSectors,
+  sectorOpacity: DEFAULT_FILTERS.sectorOpacity,
+  sectorInvertPalette: DEFAULT_FILTERS.sectorInvertPalette,
   showTraffic: DEFAULT_FILTERS.showTraffic,
   layoutDirection: DEFAULT_FILTERS.layoutDirection,
   mapStyle: 'streets',
@@ -61,6 +65,14 @@ export function readStoredMapPreferences(): MapVisualPreferences {
       },
       showSectors:
         typeof parsed.showSectors === 'boolean' ? parsed.showSectors : DEFAULT_FILTERS.showSectors,
+      sectorOpacity:
+        typeof parsed.sectorOpacity === 'number' && Number.isFinite(parsed.sectorOpacity)
+          ? Math.max(0.1, Math.min(1, parsed.sectorOpacity))
+          : DEFAULT_FILTERS.sectorOpacity,
+      sectorInvertPalette:
+        typeof parsed.sectorInvertPalette === 'boolean'
+          ? parsed.sectorInvertPalette
+          : DEFAULT_FILTERS.sectorInvertPalette,
       showTraffic:
         typeof parsed.showTraffic === 'boolean' ? parsed.showTraffic : DEFAULT_FILTERS.showTraffic,
       layoutDirection: VALID_LAYOUT_DIRECTIONS.includes(parsed.layoutDirection as LayoutDirection)

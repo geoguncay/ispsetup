@@ -29,6 +29,7 @@ class AccessPointCreate(BaseModel):
     rotation_deg: int | None = Field(default=None, ge=0, le=359)
     beamwidth_deg: int | None = Field(default=None, ge=5, le=360)
     coverage_radius_m: int | None = Field(default=None, ge=50, le=100000)
+    antenna_height_m: float | None = Field(default=None, ge=0.5, le=500)
     # Nodo del que cuelga este AP (router, AP o estación); crea el enlace automáticamente.
     connect_to: NodeRef | None = None
 
@@ -43,6 +44,7 @@ class AccessPointUpdate(BaseModel):
     rotation_deg: int | None = Field(default=None, ge=0, le=359)
     beamwidth_deg: int | None = Field(default=None, ge=5, le=360)
     coverage_radius_m: int | None = Field(default=None, ge=50, le=100000)
+    antenna_height_m: float | None = Field(default=None, ge=0.5, le=500)
 
 
 class AccessPointRead(BaseModel):
@@ -60,6 +62,7 @@ class AccessPointRead(BaseModel):
     rotation_deg: int = 0
     beamwidth_deg: int | None = None
     coverage_radius_m: int | None = None
+    antenna_height_m: float | None = None
     status: str | None = None
 
 
@@ -68,6 +71,7 @@ class PtpEnd(BaseModel):
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
     ip: str | None = Field(default=None, max_length=45)
+    antenna_height_m: float | None = Field(default=None, ge=0.5, le=500)
 
 
 class PtpCreate(BaseModel):
@@ -203,6 +207,7 @@ class SnapshotAccessPoint(BaseModel):
     rotation_deg: int = 0
     beamwidth_deg: int | None = None
     coverage_radius_m: int | None = None
+    antenna_height_m: float | None = None
     latitude: float | None = None
     longitude: float | None = None
     site_id: uuid.UUID | None = None

@@ -72,6 +72,7 @@ def _ap_to_map_read(ap: MapAccessPoint) -> AccessPointRead:
         rotation_deg=ap.rotation_deg or 0,
         beamwidth_deg=ap.beamwidth_deg,
         coverage_radius_m=ap.coverage_radius_m,
+        antenna_height_m=ap.antenna_height_m,
         status=ap.snmp_status.status if ap.snmp_status else None,
     )
 
@@ -292,6 +293,7 @@ async def get_topology_snapshot(db: DBSession, _: AdminOrTechnician) -> Topology
                 rotation_deg=ap.rotation_deg or 0,
                 beamwidth_deg=ap.beamwidth_deg,
                 coverage_radius_m=ap.coverage_radius_m,
+                antenna_height_m=ap.antenna_height_m,
                 latitude=ap_coords[0] if ap_coords else None,
                 longitude=ap_coords[1] if ap_coords else None,
                 site_id=ap.site_id,
@@ -551,6 +553,7 @@ def create_access_point(payload: AccessPointCreate, db: DBSession, _: AdminOrTec
         rotation_deg=payload.rotation_deg or 0,
         beamwidth_deg=payload.beamwidth_deg,
         coverage_radius_m=payload.coverage_radius_m,
+        antenna_height_m=payload.antenna_height_m,
         router_id=payload.connect_to.id if payload.connect_to and payload.connect_to.type == "router" else None,
     )
     db.add(ap)
@@ -584,6 +587,7 @@ def create_ptp(payload: PtpCreate, db: DBSession, _: AdminOrTechnician) -> dict:
         ip=(payload.ap.ip or "").strip() or None,
         frequency_mhz=payload.frequency_mhz,
         channel_width_mhz=payload.channel_width_mhz,
+        antenna_height_m=payload.ap.antenna_height_m,
         router_id=payload.connect_to.id if payload.connect_to and payload.connect_to.type == "router" else None,
     )
     station = MapAccessPoint(
@@ -595,6 +599,7 @@ def create_ptp(payload: PtpCreate, db: DBSession, _: AdminOrTechnician) -> dict:
         ip=(payload.station.ip or "").strip() or None,
         frequency_mhz=payload.frequency_mhz,
         channel_width_mhz=payload.channel_width_mhz,
+        antenna_height_m=payload.station.antenna_height_m,
     )
     db.add_all([ap, station])
     db.flush()
@@ -641,6 +646,8 @@ def update_access_point(
         ap.beamwidth_deg = payload.beamwidth_deg
     if "coverage_radius_m" in payload.model_fields_set:
         ap.coverage_radius_m = payload.coverage_radius_m
+    if "antenna_height_m" in payload.model_fields_set:
+        ap.antenna_height_m = payload.antenna_height_m
     db.commit()
     db.refresh(ap)
     return ap

@@ -63,9 +63,10 @@ class MapAccessPoint(Base):
     channel_width_mhz: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Orientación del icono en el mapa (grados desde el norte, sentido horario); solo PtMP
     rotation_deg: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
-    # Parámetros opcionales del cono de cobertura sectorial en el mapa (grados y metros)
+    # Parámetros opcionales del cono de cobertura sectorial y altura de instalación (grados y metros)
     beamwidth_deg: Mapped[int | None] = mapped_column(Integer, nullable=True)
     coverage_radius_m: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    antenna_height_m: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     # Acceso web rápido
     web_port: Mapped[int | None] = mapped_column(Integer, nullable=True)

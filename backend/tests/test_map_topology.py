@@ -357,3 +357,35 @@ def test_elevation_endpoint_and_fallback(client: TestClient, monkeypatch):
     body = res.json()
     assert body["elevations"] == [1200.0, 1225.0]
     assert body["source"] == "open-meteo"
+
+
+def test_ap_antenna_height_crud_and_snapshot(client: TestClient):
+    h = _auth(client)
+    create = client.post(
+        "/api/map/access-points",
+        json={
+            "name": "AP Torre Alta",
+            "latitude": -2.915,
+            "longitude": -78.977,
+            "frequency_mhz": 5800,
+            "antenna_height_m": 24.5,
+        },
+        headers=h,
+    )
+    assert create.status_code == 201, create.text
+    ap_id = create.json()["id"]
+    assert create.json()["antenna_height_m"] == 24.5
+
+    upd = client.put(
+        f"/api/map/access-points/{ap_id}",
+        json={"antenna_height_m": 30.0},
+        headers=h,
+    )
+    assert upd.status_code == 200, upd.text
+    assert upd.json()["antenna_height_m"] == 30.0
+
+    snap = client.get("/api/map/topology-snapshot", headers=h)
+    assert snap.status_code == 200
+    found = [a for a in snap.json()["access_points"] if a["id"] == ap_id]
+    assert len(found) == 1
+    assert found[0]["antenna_height_m"] == 30.0

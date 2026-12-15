@@ -29,6 +29,7 @@ function toEndpoint(raw: TopologySnapshot, type: NodeType, id: string): RfEndpoi
       ip: a.ip,
       frequencyMhz: a.frequency_mhz,
       channelWidthMhz: a.channel_width_mhz,
+      antennaHeightM: a.antenna_height_m,
       signalDbm: a.signal_dbm,
       noiseDbm: a.noise_dbm,
       ccq: a.ccq,
@@ -46,7 +47,7 @@ function toEndpoint(raw: TopologySnapshot, type: NodeType, id: string): RfEndpoi
       name: c.full_name,
       lat: c.latitude,
       lng: c.longitude,
-      kindLabel: 'Estación / Cliente',
+      kindLabel: 'Estación',
       ip: c.ip,
     }
   }

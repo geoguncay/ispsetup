@@ -5,6 +5,7 @@
 import { useMemo, useState } from 'react'
 import {
   ArrowDown,
+  ArrowLeftRight,
   ArrowRight,
   ChevronDown,
   ChevronRight,
@@ -62,6 +63,10 @@ export function FiltersPanel({
 }: Props) {
   const [expandedLayers, setExpandedLayers] = useState<Partial<Record<DeviceLayerKey, boolean>>>({})
   const [layerSearch, setLayerSearch] = useState<Partial<Record<DeviceLayerKey, string>>>({})
+  const [minimized, setMinimized] = useState(false)
+  if (!open && minimized) {
+    setMinimized(false)
+  }
 
   const hiddenSet = useMemo(() => new Set(filters.hiddenNodes ?? []), [filters.hiddenNodes])
 
@@ -145,9 +150,22 @@ export function FiltersPanel({
   const showTrafficOption = viewMode === 'topology' || viewMode === 'split'
 
   return (
-    <aside className="absolute inset-x-2 bottom-2 top-auto z-[550] max-h-[68dvh] overflow-y-auto rounded-2xl border border-border/70 bg-card/95 p-3.5 sm:p-4 shadow-2xl backdrop-blur-md space-y-4 sm:space-y-5 animate-fade-in md:inset-x-auto md:left-auto md:right-3 md:top-[68px] md:bottom-3 md:max-h-none md:w-72 md:rounded-xl">
-      <div className="mx-auto -mt-1 mb-1 h-1 w-10 rounded-full bg-border/80 md:hidden" />
-      <div className="flex items-center justify-between border-b border-border/50 pb-2.5">
+    <aside
+      className={`absolute inset-x-2 bottom-2 top-auto z-[550] max-h-[68dvh] overflow-y-auto rounded-2xl border border-border/70 bg-card/95 shadow-2xl backdrop-blur-md animate-fade-in md:inset-x-auto md:left-auto md:right-3 md:top-[68px] md:bottom-3 md:max-h-none md:w-72 md:rounded-xl md:p-4 md:space-y-5 ${
+        minimized ? 'px-3.5 py-2.5' : 'p-3.5 sm:p-4 space-y-4 sm:space-y-5'
+      }`}
+    >
+      <button
+        type="button"
+        onClick={() => setMinimized((v) => !v)}
+        className="mx-auto -mt-1 mb-1 block h-1 w-10 rounded-full bg-border/80 md:hidden"
+        aria-label={minimized ? 'Expandir capas y visualización' : 'Minimizar capas y visualización'}
+      />
+      <div
+        className={`flex items-center justify-between md:border-b md:border-border/50 md:pb-2.5 ${
+          minimized ? '' : 'border-b border-border/50 pb-2.5'
+        }`}
+      >
         <span className="text-xs font-semibold uppercase tracking-wider text-foreground">Capas y Visualización</span>
         <div className="flex items-center gap-1">
           <button
@@ -157,26 +175,41 @@ export function FiltersPanel({
                 ...filters,
                 layers: { ...DEFAULT_FILTERS.layers },
                 showSectors: DEFAULT_FILTERS.showSectors,
+                sectorOpacity: DEFAULT_FILTERS.sectorOpacity,
+                sectorInvertPalette: DEFAULT_FILTERS.sectorInvertPalette,
                 showTraffic: DEFAULT_FILTERS.showTraffic,
                 layoutDirection: DEFAULT_FILTERS.layoutDirection,
                 hiddenNodes: [],
               })
             }
-            className="rounded-md p-1 text-muted-foreground hover:bg-secondary/70 hover:text-foreground"
+            className={`rounded-md p-1 text-muted-foreground hover:bg-secondary/70 hover:text-foreground ${
+              minimized ? 'hidden md:inline-flex' : ''
+            }`}
             title="Restablecer capas y visualización"
           >
             <RotateCcw className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
+            onClick={() => setMinimized((v) => !v)}
+            className="rounded-md p-1 text-muted-foreground hover:bg-secondary/70 hover:text-foreground md:hidden"
+            title={minimized ? 'Expandir capas y visualización' : 'Minimizar capas y visualización'}
+            aria-label={minimized ? 'Expandir capas y visualización' : 'Minimizar capas y visualización'}
+          >
+            <ChevronDown className={`h-3.5 w-3.5 transition-transform ${minimized ? 'rotate-180' : ''}`} />
+          </button>
+          <button
+            type="button"
             onClick={onClose}
             className="rounded-md p-1 text-muted-foreground hover:bg-secondary/70 hover:text-foreground"
+            aria-label="Cerrar capas y visualización"
           >
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
 
+      <div className={minimized ? 'hidden md:block space-y-4 sm:space-y-5' : 'space-y-4 sm:space-y-5'}>
       {/* Estilo de mapa base */}
       {(viewMode === 'map' || viewMode === 'split') && (
         <div className="space-y-2">
@@ -251,15 +284,71 @@ export function FiltersPanel({
           <label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Visualización</label>
           <div className="space-y-1.5 text-xs">
             {showSectorsOption && (
-              <label className="flex items-center justify-between rounded-lg bg-secondary/30 px-2.5 py-1.5 cursor-pointer">
-                <span className="text-foreground">Conos de cobertura</span>
-                <input
-                  type="checkbox"
-                  checked={filters.showSectors}
-                  onChange={(e) => onChange({ ...filters, showSectors: e.target.checked })}
-                  className="accent-primary cursor-pointer"
-                />
-              </label>
+              <div className="rounded-lg bg-secondary/30 p-2.5 space-y-2.5">
+                <label className="flex items-center justify-between cursor-pointer">
+                  <span className="text-foreground">Conos de cobertura</span>
+                  <input
+                    type="checkbox"
+                    checked={filters.showSectors}
+                    onChange={(e) => onChange({ ...filters, showSectors: e.target.checked })}
+                    className="accent-primary cursor-pointer"
+                  />
+                </label>
+                {filters.showSectors && (
+                  <div className="space-y-2 border-t border-border/50 pt-2">
+                    <div>
+                      <div className="flex items-center justify-between text-[11px] text-muted-foreground mb-1">
+                        <span>Opacidad de conos</span>
+                        <span className="font-mono text-foreground">
+                          {Math.round((filters.sectorOpacity ?? 0.56) * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={10}
+                        max={100}
+                        step={5}
+                        value={Math.round((filters.sectorOpacity ?? 0.56) * 100)}
+                        onChange={(e) =>
+                          onChange({
+                            ...filters,
+                            sectorOpacity: Math.max(0.1, Math.min(1, Number(e.target.value) / 100)),
+                          })
+                        }
+                        className="w-full accent-primary cursor-pointer"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-[10.5px] text-muted-foreground">
+                        <span>Weak</span>
+                        <span
+                          className="inline-block h-1.5 w-14 rounded-full"
+                          style={{
+                            background: filters.sectorInvertPalette
+                              ? 'linear-gradient(90deg, #991b1b 0%, #c2410c 24%, #ca8a04 48%, #22c55e 75%, #22d3ee 100%)'
+                              : 'linear-gradient(90deg, #22d3ee 0%, #22c55e 28%, #ca8a04 56%, #c2410c 80%, #991b1b 100%)',
+                          }}
+                        />
+                        <span>Strong</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChange({ ...filters, sectorInvertPalette: !filters.sectorInvertPalette })
+                        }
+                        className={`flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-medium transition-colors ${
+                          filters.sectorInvertPalette
+                            ? 'border-primary/60 bg-primary/15 text-primary'
+                            : 'border-border/60 bg-background/60 text-muted-foreground hover:text-foreground'
+                        }`}
+                        title="Invertir escala de colores Weak ↔ Strong"
+                      >
+                        <ArrowLeftRight className="h-3 w-3" /> Invertir
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             )}
             {showTrafficOption && (
               <label className="flex items-center justify-between rounded-lg bg-secondary/30 px-2.5 py-1.5 cursor-pointer">
@@ -454,6 +543,7 @@ export function FiltersPanel({
             </span>
           </button>
         </div>
+      </div>
       </div>
     </aside>
   )

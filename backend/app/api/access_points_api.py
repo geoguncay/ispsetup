@@ -214,6 +214,7 @@ def _to_read(
         latitude=ap.latitude,
         longitude=ap.longitude,
         rotation_deg=ap.rotation_deg or 0,
+        antenna_height_m=ap.antenna_height_m,
         web_port=ap.web_port,
         web_https=bool(ap.web_https),
         snmp_enabled=bool(ap.snmp_enabled),
@@ -736,6 +737,7 @@ def create_access_point(
         latitude=payload.latitude,
         longitude=payload.longitude,
         rotation_deg=payload.rotation_deg,
+        antenna_height_m=payload.antenna_height_m,
         web_port=payload.web_port,
         web_https=payload.web_https,
         snmp_enabled=payload.snmp_enabled,
@@ -809,6 +811,7 @@ def create_ptp_pair(
         channel_width_mhz=payload.channel_width_mhz,
         latitude=payload.ap.latitude,
         longitude=payload.ap.longitude,
+        antenna_height_m=payload.ap.antenna_height_m,
         web_port=payload.ap.web_port,
         web_https=payload.ap.web_https,
         snmp_enabled=payload.snmp_enabled,
@@ -832,6 +835,7 @@ def create_ptp_pair(
         channel_width_mhz=payload.channel_width_mhz,
         latitude=payload.station.latitude,
         longitude=payload.station.longitude,
+        antenna_height_m=payload.station.antenna_height_m,
         web_port=payload.station.web_port,
         web_https=payload.station.web_https,
         snmp_enabled=payload.snmp_enabled,
@@ -929,7 +933,7 @@ def update_access_point(
             setattr(ap, str_field, _clean_str(getattr(payload, str_field)))
     for plain_field in (
         "frequency_mhz", "channel_width_mhz", "latitude", "longitude",
-        "rotation_deg", "web_port", "web_https", "snmp_enabled", "snmp_port",
+        "rotation_deg", "antenna_height_m", "web_port", "web_https", "snmp_enabled", "snmp_port",
     ):
         if plain_field in fields_set:
             val = getattr(payload, plain_field)

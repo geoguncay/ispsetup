@@ -41,6 +41,8 @@ export interface MapAccessPoint {
   channel_width_mhz?: number | null
   /** Orientación del icono en grados desde el norte (solo AP suelto). */
   rotation_deg?: number
+  /** Altura de instalación sobre el suelo (metros). */
+  antenna_height_m?: number | null
   status?: 'online' | 'offline' | 'degraded' | 'unknown' | null
 }
 

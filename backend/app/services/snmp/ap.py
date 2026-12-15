@@ -15,6 +15,7 @@ import asyncio
 import ipaddress
 import logging
 import re
+import time
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -365,7 +366,7 @@ def parse_ap_reading(
     return reading
 
 
-async def tcp_probe(ip: str, port: int, timeout: float = 1.5) -> bool:
+async def tcp_probe(ip: str, port: int, timeout: float = 2.5) -> bool:
     """Comprueba si el equipo responde por TCP en su puerto de gestión (ej. 443 u 80)."""
     try:
         _, writer = await asyncio.wait_for(asyncio.open_connection(ip, port), timeout=timeout)
@@ -379,15 +380,45 @@ async def tcp_probe(ip: str, port: int, timeout: float = 1.5) -> bool:
         return False
 
 
+# Caché ligero por IP de la última versión SNMP que respondió (evita perder 4 s probando v2c en
+# equipos airOS solo-v1 en cada ronda de sondeo).
+_SNMP_VERSION_CACHE: dict[str, str] = {}
+_SNMP_VERSION_CACHE_MAX = 2048
+
+
+def _remember_snmp_version(ip: str, version: str) -> None:
+    if ip not in _SNMP_VERSION_CACHE and len(_SNMP_VERSION_CACHE) >= _SNMP_VERSION_CACHE_MAX:
+        _SNMP_VERSION_CACHE.pop(next(iter(_SNMP_VERSION_CACHE)), None)
+    _SNMP_VERSION_CACHE[ip] = version
+
+
+def _candidate_versions(ip: str) -> tuple[str, ...]:
+    cached = _SNMP_VERSION_CACHE.get(ip)
+    if cached == "v1":
+        return ("v1", "v2c")
+    return ("v2c", "v1")
+
+
 class ApSnmpClient(SnmpClient):
     """Cliente SNMP con soporte de WALK para tablas de estaciones e interfaces de APs."""
 
-    async def walk_column(self, ip: str, base_oid: str, version: str = "v2c", max_rows: int = 128) -> dict[str, Any]:
+    async def walk_column(
+        self,
+        ip: str,
+        base_oid: str,
+        version: str = "v2c",
+        max_rows: int = 128,
+        *,
+        start_oid: str | None = None,
+        deadline: float | None = None,
+    ) -> dict[str, Any]:
         """Recorre una columna MIB y devuelve `{sufijo: valor}`."""
         prefix = base_oid + "."
-        current = base_oid
+        current = start_oid or base_oid
         result: dict[str, Any] = {}
         for _ in range(max_rows):
+            if deadline is not None and time.monotonic() >= deadline:
+                break
             try:
                 var_binds = await self._next(ip, {"c": current}, version)
             except (SnmpError, SnmpStatusError):
@@ -405,18 +436,69 @@ class ApSnmpClient(SnmpClient):
         return result
 
     async def walk_table(
-        self, ip: str, columns: dict[str, str], version: str = "v2c", max_rows: int = 128
+        self,
+        ip: str,
+        columns: dict[str, str],
+        version: str = "v2c",
+        max_rows: int = 128,
+        *,
+        deadline: float | None = None,
     ) -> dict[str, dict[str, Any]]:
-        """Recorre varias columnas de una tabla y agrupa los valores por sufijo de índice."""
+        """Recorre varias columnas en paralelo por fila (multi-varbind GETNEXT).
+
+        Reduce las rondas de `columnas * filas` a `filas` paquetes; si el agente responde con
+        error SNMP de estado (ej. `noSuchName` en v1), cae limpiamente a caminar las columnas
+        restantes de forma individual sin descartar las filas ya leídas.
+        """
+        if not columns or max_rows <= 0:
+            return {}
         rows: dict[str, dict[str, Any]] = {}
-        for col_name, oid in columns.items():
-            col_values = await self.walk_column(ip, oid, version=version, max_rows=max_rows)
-            for suffix, val in col_values.items():
-                rows.setdefault(suffix, {})[col_name] = val
+        active: dict[str, str] = dict(columns)
+        prefixes = {name: oid + "." for name, oid in columns.items()}
+
+        for step in range(max_rows):
+            if not active:
+                break
+            if deadline is not None and time.monotonic() >= deadline:
+                break
+            col_names = list(active.keys())
+            try:
+                var_binds = await self._next(ip, active, version)
+            except SnmpStatusError:
+                remaining_rows = max_rows - step
+                for col_name in col_names:
+                    col_values = await self.walk_column(
+                        ip,
+                        columns[col_name],
+                        version=version,
+                        max_rows=remaining_rows,
+                        start_oid=active[col_name],
+                        deadline=deadline,
+                    )
+                    for suffix, val in col_values.items():
+                        rows.setdefault(suffix, {})[col_name] = val
+                break
+            except SnmpError:
+                # Algunos firmwares (p. ej. Ubiquiti airOS) no contestan al pasar el último OID
+                # de la tabla: devolvemos todas las filas ya recolectadas sin perder el sondeo.
+                break
+
+            next_active: dict[str, str] = {}
+            for col_name, (oid, raw_value) in zip(col_names, var_binds, strict=False):
+                dotted = ".".join(str(n) for n in tuple(oid))
+                prefix = prefixes[col_name]
+                if not dotted.startswith(prefix) or dotted == active[col_name]:
+                    continue
+                val = _to_python(raw_value)
+                if val is not None:
+                    rows.setdefault(dotted[len(prefix):], {})[col_name] = val
+                next_active[col_name] = dotted
+            active = next_active
+
         return rows
 
     async def _enrich_stations_ccq_from_cpe(
-        self, stations: list[dict[str, Any]], vendor: str, preferred_version: str
+        self, stations: list[dict[str, Any]], vendor: str, preferred_version: str, *, budget_seconds: float = 6.0
     ) -> None:
         """
         Cuando el AP (p. ej. Ubiquiti airOS 8 / airMAX AC) no reporta un CCQ válido por estación,
@@ -443,7 +525,7 @@ class ApSnmpClient(SnmpClient):
                     try:
                         vals = await asyncio.wait_for(
                             self.first_rows(sta_ip, {"ccq": oid}, ver),
-                            timeout=2.0,
+                            timeout=1.8,
                         )
                         ccq_val = _valid_ccq(vals.get("ccq"))
                         if ccq_val is not None:
@@ -455,15 +537,70 @@ class ApSnmpClient(SnmpClient):
                     except Exception:  # noqa: BLE001
                         return
 
-        await asyncio.gather(*(_probe_one(st) for st in pending))
+        tasks = [asyncio.create_task(_probe_one(st)) for st in pending]
+        try:
+            await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=budget_seconds)
+        except TimeoutError:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _read_cpu_loads(self, ip: str, version: str, budget_seconds: float) -> list[float]:
+        try:
+            cpu_map = await asyncio.wait_for(
+                self.walk_column(ip, HR_PROCESSOR_LOAD, version=version, max_rows=16, deadline=time.monotonic() + budget_seconds),
+                timeout=budget_seconds + 1.0,
+            )
+            return [v for v in (_number(x) for x in cpu_map.values()) if v is not None]
+        except Exception:  # noqa: BLE001
+            return []
+
+    async def _read_if_octets(self, ip: str, version: str, budget_seconds: float) -> tuple[int | None, int | None]:
+        deadline = time.monotonic() + budget_seconds
+        try:
+            in_oid = IF_HC_IN_OCTETS if version == "v2c" else IF_IN_OCTETS
+            out_oid = IF_HC_OUT_OCTETS if version == "v2c" else IF_OUT_OCTETS
+            rows = await asyncio.wait_for(
+                self.walk_table(
+                    ip,
+                    {"descr": IF_DESCR, "in": in_oid, "out": out_oid},
+                    version=version,
+                    max_rows=32,
+                    deadline=deadline,
+                ),
+                timeout=budget_seconds + 1.0,
+            )
+            descrs = {idx: row["descr"] for idx, row in rows.items() if "descr" in row}
+            in_map = {idx: row["in"] for idx, row in rows.items() if "in" in row}
+            out_map = {idx: row["out"] for idx, row in rows.items() if "out" in row}
+            if descrs and not in_map and version == "v2c" and time.monotonic() < deadline:
+                fallback = await asyncio.wait_for(
+                    self.walk_table(
+                        ip,
+                        {"in": IF_IN_OCTETS, "out": IF_OUT_OCTETS},
+                        version=version,
+                        max_rows=32,
+                        deadline=deadline,
+                    ),
+                    timeout=max(1.5, deadline - time.monotonic() + 1.0),
+                )
+                in_map = {idx: row["in"] for idx, row in fallback.items() if "in" in row}
+                out_map = {idx: row["out"] for idx, row in fallback.items() if "out" in row}
+            if descrs:
+                return pick_primary_interface(descrs, in_map, out_map)
+        except Exception:  # noqa: BLE001
+            pass
+        return None, None
 
     async def read_ap(
         self, ip: str, probe_port: int | None = None, *, include_stations: bool = True
     ) -> ApReading:
         system, version, error = None, None, None
-        for version in ("v2c", "v1"):
+        for version in _candidate_versions(ip):
             try:
                 system = await self.get(ip, [SYS_OBJECT_ID, SYS_DESCR, SYS_UPTIME, SYS_NAME], version)
+                _remember_snmp_version(ip, version)
                 break
             except SnmpError as exc:
                 error = _short_error(str(exc))
@@ -486,52 +623,76 @@ class ApSnmpClient(SnmpClient):
         metrics: dict[str, Any] = {}
         stations: list[dict[str, Any]] = []
 
+        metrics_budget = max(6.0, self.timeout * 4.0)
+        stations_budget = max(16.0, self.timeout * 9.0)
+
         try:
             if vendor == "ubiquiti":
-                metrics = await self.first_rows(ip, UBNT_AP_COLUMNS, version)
+                metrics = await asyncio.wait_for(
+                    self.first_rows(ip, UBNT_AP_COLUMNS, version),
+                    timeout=metrics_budget,
+                )
                 if include_stations:
-                    sta_rows = await self.walk_table(ip, UBNT_STA_COLUMNS, version=version, max_rows=128)
+                    sta_hint = _number(metrics.get("connected_stations"))
+                    if sta_hint is not None and sta_hint <= 0:
+                        sta_rows: dict[str, dict[str, Any]] = {}
+                    else:
+                        # Limitar al número reportado evita el GETNEXT extra tras la última estación,
+                        # donde airOS 8 suele no responder y provocar un timeout innecesario.
+                        sta_max = min(128, int(sta_hint)) if sta_hint and sta_hint > 0 else 128
+                        sta_rows = await self.walk_table(
+                            ip,
+                            UBNT_STA_COLUMNS,
+                            version=version,
+                            max_rows=sta_max,
+                            deadline=time.monotonic() + stations_budget,
+                        )
                     stations = _parse_ubnt_stations(sta_rows)
             elif vendor == "mikrotik":
-                ap_metrics = await self.first_rows(ip, MTX_AP_COLUMNS, version)
-                stat_metrics = await self.first_rows(ip, MTX_STAT_COLUMNS, version)
+                ap_metrics = await asyncio.wait_for(
+                    self.first_rows(ip, MTX_AP_COLUMNS, version),
+                    timeout=metrics_budget,
+                )
+                stat_metrics = await asyncio.wait_for(
+                    self.first_rows(ip, MTX_STAT_COLUMNS, version),
+                    timeout=metrics_budget,
+                )
                 # Priorizamos tabla AP si existe, completando con tabla Estación (PtP station)
                 metrics = {**stat_metrics, **ap_metrics}
                 if include_stations:
-                    rtab_rows = await self.walk_table(ip, MTX_RTAB_COLUMNS, version=version, max_rows=128)
+                    sta_hint = _number(metrics.get("connected_stations"))
+                    sta_max = min(128, int(sta_hint)) if sta_hint and sta_hint > 0 else 128
+                    rtab_rows = await self.walk_table(
+                        ip,
+                        MTX_RTAB_COLUMNS,
+                        version=version,
+                        max_rows=sta_max,
+                        deadline=time.monotonic() + stations_budget,
+                    )
                     stations = _parse_mtx_stations(rtab_rows)
         except Exception as exc:  # noqa: BLE001
-            logger.debug("SNMP AP: sin métricas inalámbricas de %s: %s", ip, exc)
-
-        if include_stations and stations:
-            try:
-                await self._enrich_stations_ccq_from_cpe(stations, vendor, version)
-            except Exception as exc:  # noqa: BLE001
-                logger.debug("SNMP AP: respaldo de CCQ desde estaciones en %s falló: %s", ip, exc)
+            logger.debug("SNMP AP: sin métricas inalámbricas completas de %s: %s", ip, exc)
 
         cpu_loads: list[float] = []
-        if include_stations:
-            try:
-                cpu_map = await self.walk_column(ip, HR_PROCESSOR_LOAD, version=version, max_rows=16)
-                cpu_loads = [v for v in (_number(x) for x in cpu_map.values()) if v is not None]
-            except Exception:  # noqa: BLE001
-                pass
-
         if_octets: tuple[int | None, int | None] = (None, None)
+
         if include_stations:
-            try:
-                descrs = await self.walk_column(ip, IF_DESCR, version=version, max_rows=32)
-                if descrs:
-                    in_oid = IF_HC_IN_OCTETS if version == "v2c" else IF_IN_OCTETS
-                    out_oid = IF_HC_OUT_OCTETS if version == "v2c" else IF_OUT_OCTETS
-                    in_map = await self.walk_column(ip, in_oid, version=version, max_rows=32)
-                    out_map = await self.walk_column(ip, out_oid, version=version, max_rows=32)
-                    if not in_map and version == "v2c":
-                        in_map = await self.walk_column(ip, IF_IN_OCTETS, version=version, max_rows=32)
-                        out_map = await self.walk_column(ip, IF_OUT_OCTETS, version=version, max_rows=32)
-                    if_octets = pick_primary_interface(descrs, in_map, out_map)
-            except Exception:  # noqa: BLE001
-                pass
+            # Las consultas de CCQ a los CPE van a IPs distintas del AP, así que corren en paralelo
+            # con la lectura de interfaces/CPU del AP para no sumar latencia ni superar el presupuesto.
+            async def _read_ap_extras() -> tuple[list[float], tuple[int | None, int | None]]:
+                octets = await self._read_if_octets(ip, version, budget_seconds=max(6.0, self.timeout * 4.0))
+                loads = await self._read_cpu_loads(ip, version, budget_seconds=max(3.0, self.timeout * 2.0))
+                return loads, octets
+
+            async def _enrich_ccq() -> None:
+                if not stations:
+                    return
+                try:
+                    await self._enrich_stations_ccq_from_cpe(stations, vendor, version, budget_seconds=6.0)
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("SNMP AP: respaldo de CCQ desde estaciones en %s falló: %s", ip, exc)
+
+            (cpu_loads, if_octets), _ = await asyncio.gather(_read_ap_extras(), _enrich_ccq())
 
         reading = parse_ap_reading(system, metrics, stations=stations, cpu_loads=cpu_loads, if_octets=if_octets)
         reading.snmp_version = version

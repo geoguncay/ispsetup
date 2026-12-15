@@ -1,10 +1,15 @@
 /**
- * Agrupación espacial por torre/proximidad en pantalla (EPSG:3857) y cálculo de
- * despliegue en abanico (spiderfy) para equipos de infraestructura cercanos o colocalizados.
+ * Agrupación espacial por torre/proximidad física y en pantalla (EPSG:3857) y cálculo de
+ * despliegue en abanico (spiderfy) para equipos de infraestructura (Balanceadores, Routers, APs y PtP)
+ * que comparten ubicación o están cerca de una misma torre.
  */
-import type { NodeType } from '../types'
+import { haversineMeters, type NodeType } from '../types'
 
 const TILE_SIZE = 256
+/** Distancia física máxima (metros) para considerar siempre dos equipos parte de la misma torre, incluso a zoom máximo. */
+const SAME_TOWER_METERS = 45
+/** Distancia física máxima (metros) cuando dos equipos además comparten el mismo `siteId`. */
+const SAME_SITE_TOWER_METERS = 120
 
 export type InfraNodeType = Exclude<NodeType, 'client'>
 
@@ -16,6 +21,7 @@ export interface InfraDeviceItem {
   sub: string | null
   kindLabel: string
   status: string
+  siteId: string | null
   siteName: string | null
   isPtp: boolean
   pos: [number, number]
@@ -35,6 +41,7 @@ export interface InfraGroupingResult {
   standaloneKeys: Set<string>
   clusters: InfraCluster[]
   clusterById: Map<string, InfraCluster>
+  clusterByMemberKey: Map<string, InfraCluster>
 }
 
 const TYPE_ORDER: Record<InfraNodeType, number> = {
@@ -95,22 +102,22 @@ function pickClusterLabel(items: InfraDeviceItem[]): string {
       topCount = count
     }
   }
-  if (topSite && topCount >= Math.ceil(items.length / 2)) {
+  if (topSite) {
     return `Torre ${topSite}`
   }
   return `${items.length} equipos cercanos`
 }
 
 /**
- * Agrupa equipos de infraestructura cuya separación en pantalla al `zoom` actual
- * sea menor o igual a `thresholdPx`. Los equipos en `pinnedKeys` siempre permanecen
- * fuera de cualquier grupo (seleccionados, en movimiento, extremos PtP activos o en arrastre).
+ * Agrupa equipos de infraestructura (balanceadores, routers y APs) mediante componentes conexas
+ * (Union-Find) si están a <= 45 m físicos (o <= 120 m compartiendo el mismo Sitio) o si su separación
+ * visual en pantalla al `zoom` actual es <= `thresholdPx`.
  */
 export function groupNearbyInfra(
   items: InfraDeviceItem[],
   zoom: number,
   pinnedKeys: Set<string>,
-  thresholdPx = 38,
+  thresholdPx = 42,
 ): InfraGroupingResult {
   const standaloneKeys = new Set<string>()
   const unpinned: { item: InfraDeviceItem; px: [number, number] }[] = []
@@ -124,37 +131,61 @@ export function groupNearbyInfra(
     }
   }
 
-  const rawGroups: { anchorPx: [number, number]; members: InfraDeviceItem[] }[] = []
+  const n = unpinned.length
+  const parent = Array.from({ length: n }, (_, idx) => idx)
+  const find = (x: number): number => {
+    let r = x
+    while (parent[r] !== r) r = parent[r]
+    let cur = x
+    while (cur !== r) {
+      const nxt = parent[cur]
+      parent[cur] = r
+      cur = nxt
+    }
+    return r
+  }
+  const union = (a: number, b: number) => {
+    const ra = find(a)
+    const rb = find(b)
+    if (ra !== rb) parent[rb] = ra
+  }
 
-  for (const entry of unpinned) {
-    let bestGroup: (typeof rawGroups)[number] | null = null
-    let bestDist = Infinity
-
-    for (const g of rawGroups) {
-      const dist = Math.hypot(entry.px[0] - g.anchorPx[0], entry.px[1] - g.anchorPx[1])
-      if (dist <= thresholdPx && dist < bestDist) {
-        bestDist = dist
-        bestGroup = g
+  for (let i = 0; i < n; i++) {
+    const a = unpinned[i]
+    for (let j = i + 1; j < n; j++) {
+      const b = unpinned[j]
+      const pxDist = Math.hypot(a.px[0] - b.px[0], a.px[1] - b.px[1])
+      if (pxDist <= thresholdPx) {
+        union(i, j)
+        continue
+      }
+      const meters = haversineMeters(a.item.pos, b.item.pos)
+      const sameSite = Boolean(a.item.siteId && a.item.siteId === b.item.siteId)
+      if (meters <= SAME_TOWER_METERS || (sameSite && meters <= SAME_SITE_TOWER_METERS)) {
+        union(i, j)
       }
     }
+  }
 
-    if (bestGroup) {
-      bestGroup.members.push(entry.item)
-    } else {
-      rawGroups.push({ anchorPx: entry.px, members: [entry.item] })
-    }
+  const buckets = new Map<number, InfraDeviceItem[]>()
+  for (let i = 0; i < n; i++) {
+    const root = find(i)
+    const list = buckets.get(root)
+    if (list) list.push(unpinned[i].item)
+    else buckets.set(root, [unpinned[i].item])
   }
 
   const clusters: InfraCluster[] = []
   const clusterById = new Map<string, InfraCluster>()
+  const clusterByMemberKey = new Map<string, InfraCluster>()
 
-  for (const g of rawGroups) {
-    if (g.members.length === 1) {
-      standaloneKeys.add(g.members[0].key)
+  for (const members of buckets.values()) {
+    if (members.length === 1) {
+      standaloneKeys.add(members[0].key)
       continue
     }
 
-    const ordered = [...g.members].sort((a, b) => {
+    const ordered = [...members].sort((a, b) => {
       const tDiff = TYPE_ORDER[a.nodeType] - TYPE_ORDER[b.nodeType]
       if (tDiff !== 0) return tDiff
       if (a.isPtp !== b.isPtp) return a.isPtp ? 1 : -1
@@ -184,13 +215,16 @@ export function groupNearbyInfra(
 
     clusters.push(cluster)
     clusterById.set(id, cluster)
+    for (const it of ordered) {
+      clusterByMemberKey.set(it.key, cluster)
+    }
   }
 
-  return { standaloneKeys, clusters, clusterById }
+  return { standaloneKeys, clusters, clusterById, clusterByMemberKey }
 }
 
 /**
- * Calcula posiciones visuales en abanico (círculo o espiral si hay >8 equipos)
+ * Calcula posiciones visuales en abanico (círculo o dos anillos si hay >8 equipos)
  * en espacio de píxeles al `zoom` actual para que los íconos nunca se solapen al abrir una torre.
  */
 export function computeSpiderfyPositions(
@@ -202,7 +236,7 @@ export function computeSpiderfyPositions(
   const count = cluster.items.length
 
   if (count <= 8) {
-    const radiusPx = Math.max(48, Math.min(82, 34 + count * 6))
+    const radiusPx = Math.max(48, Math.min(84, 34 + count * 6))
     for (let i = 0; i < count; i++) {
       const angle = -Math.PI / 2 + (2 * Math.PI * i) / count
       const px = cx + Math.cos(angle) * radiusPx

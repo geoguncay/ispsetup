@@ -25,6 +25,7 @@ import { PresentationHud } from './components/PresentationHud'
 import { RfLinkProfileDock } from './components/RfLinkProfileDock'
 import { TopologyCanvas } from './canvas/TopologyCanvas'
 import { GeoMapView, type GeoTool, type MovingNodeTarget } from './geo/GeoMapView'
+import type { SectorCoveragePatch } from './geo/SectorCoverageLayer'
 import {
   DEFAULT_FILTERS,
   makeNodeKey,
@@ -68,6 +69,8 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
       medium: initialMedium,
       layers: stored.layers,
       showSectors: stored.showSectors,
+      sectorOpacity: stored.sectorOpacity,
+      sectorInvertPalette: stored.sectorInvertPalette,
       showTraffic: stored.showTraffic,
       layoutDirection: stored.layoutDirection,
       hiddenNodes: stored.hiddenNodes,
@@ -95,6 +98,7 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
   const [draftApPos, setDraftApPos] = useState<{ lat: number; lng: number } | null>(null)
   const [draftStationPos, setDraftStationPos] = useState<{ lat: number; lng: number } | null>(null)
   const [editingAp, setEditingAp] = useState<SnapshotAccessPoint | null>(null)
+  const [liveCoverage, setLiveCoverage] = useState<Record<string, SectorCoveragePatch>>({})
   const [modalError, setModalError] = useState<string | null>(null)
 
   const workspaceRef = useRef<HTMLDivElement>(null)
@@ -124,6 +128,8 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
     persistMapPreferences({
       layers: next.layers,
       showSectors: next.showSectors,
+      sectorOpacity: next.sectorOpacity,
+      sectorInvertPalette: next.sectorInvertPalette,
       showTraffic: next.showTraffic,
       layoutDirection: next.layoutDirection,
       hiddenNodes: next.hiddenNodes,
@@ -418,18 +424,30 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
     [snap.moveLocation, showToast],
   )
 
+  const handlePreviewApCoverage = useCallback((id: string, patch: SectorCoveragePatch) => {
+    setLiveCoverage((prev) => ({ ...prev, [id]: patch }))
+  }, [])
+
   const handleUpdateApCoverage = useCallback(
     (
       id: string,
-      patch: { rotation_deg: number; beamwidth_deg: number; coverage_radius_m: number },
+      patch: { rotation_deg?: number; beamwidth_deg?: number; coverage_radius_m?: number; antenna_height_m?: number | null },
       onSettled?: () => void,
     ) => {
       snap.updateAp.mutate(
         { id, ...patch },
         {
-          onSuccess: () => showToast('ok', 'Cobertura sectorial actualizada'),
+          onSuccess: () => showToast('ok', 'Parámetros del AP actualizados'),
           onError: (err) => showToast('err', extractApiError(err, 'No se pudo actualizar el AP')),
-          onSettled,
+          onSettled: () => {
+            setLiveCoverage((prev) => {
+              if (!(id in prev)) return prev
+              const next = { ...prev }
+              delete next[id]
+              return next
+            })
+            onSettled?.()
+          },
         },
       )
     },
@@ -493,6 +511,7 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
         frequency_mhz: v.frequency_mhz,
         channel_width_mhz: v.channel_width_mhz,
         rotation_deg: v.rotation_deg,
+        antenna_height_m: v.antenna_height_m,
         connect_to: v.connect_to,
       },
       {
@@ -535,6 +554,7 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
         frequency_mhz: v.frequency_mhz,
         channel_width_mhz: v.channel_width_mhz,
         rotation_deg: v.rotation_deg,
+        antenna_height_m: v.antenna_height_m,
       },
       {
         onSuccess: () => {
@@ -566,6 +586,7 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
           frequency_mhz: a.frequency_mhz,
           channel_width_mhz: a.channel_width_mhz,
           rotation_deg: a.rotation_deg,
+          antenna_height_m: a.antenna_height_m,
         })),
     [snap.snapshot?.access_points],
   )
@@ -681,6 +702,16 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
         />
       )}
 
+      {/* Panel flotante de alertas de red */}
+      {!presentation && (
+        <AlertsPanel
+          open={alertsOpen}
+          onClose={() => setAlertsOpen(false)}
+          alerts={filtered.alerts}
+          onFocusNode={handleFocusNode}
+        />
+      )}
+
       {/* Panel flotante de filtros y capas */}
       {!presentation && (
         <FiltersPanel
@@ -695,16 +726,6 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
           layerDevices={layerDevices}
           onAutoLayout={handleAutoLayout}
           hasCustomPositions={Object.keys(savedPositions).length > 0}
-        />
-      )}
-
-      {/* Panel flotante de alertas de red */}
-      {!presentation && (
-        <AlertsPanel
-          open={alertsOpen}
-          onClose={() => setAlertsOpen(false)}
-          alerts={filtered.alerts}
-          onFocusNode={handleFocusNode}
         />
       )}
 
@@ -725,6 +746,12 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
             <GeoMapView
               filtered={filtered}
               filters={filters}
+              onToggleInvertSectorPalette={() =>
+                handleVisualFiltersChange({
+                  ...filters,
+                  sectorInvertPalette: !filters.sectorInvertPalette,
+                })
+              }
               mapStyle={mapStyle}
               mapTheme={mapTheme}
               onMapThemeChange={setMapTheme}
@@ -735,6 +762,8 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
               onSelect={handleSelectTarget}
               onMoveLocation={handleMoveLocation}
               onStartMoveNode={handleStartMoveNode}
+              liveCoverage={liveCoverage}
+              onPreviewApCoverage={handlePreviewApCoverage}
               onUpdateApCoverage={handleUpdateApCoverage}
               movingNode={movingNode}
               onCancelMoving={() => setMovingNode(null)}
@@ -790,6 +819,8 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
           editing={editing}
           onClose={() => setSelection(null)}
           onFocusNode={handleFocusNode}
+          liveCoverage={liveCoverage}
+          onPreviewApCoverage={handlePreviewApCoverage}
           onUpdateApCoverage={handleUpdateApCoverage}
           onEditAp={(ap) => setEditingAp(ap)}
           onDeleteAp={handleDeleteAp}
@@ -915,6 +946,7 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
             frequency_mhz: editingAp.frequency_mhz,
             channel_width_mhz: editingAp.channel_width_mhz,
             rotation_deg: editingAp.rotation_deg,
+            antenna_height_m: editingAp.antenna_height_m,
           }}
           excludeApIds={[editingAp.id]}
           routers={modalRouters}
@@ -960,7 +992,7 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
         }}
       />
 
-      {/* Modal de exportación PNG / SVG / PDF */}
+      {/* Modal de exportación PNG / SVG / PDF / KMZ */}
       <ExportModal
         open={exportModalOpen}
         onClose={() => setExportModalOpen(false)}
@@ -969,6 +1001,13 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
         defaultTitle={activeView ? activeView.name : `${companyName} — Topología de Red`}
         viewMode={viewMode}
         statsSummary={statsSummary}
+        filtered={filtered}
+        sites={
+          filters.siteId
+            ? (snap.snapshot?.sites ?? []).filter((s) => s.id === filters.siteId)
+            : (snap.snapshot?.sites ?? [])
+        }
+        defaultIncludeSectors={filters.showSectors}
         backgroundColor={
           (viewMode === 'topology' && canvasIsLight) || (viewMode === 'map' && mapIsLight)
             ? '#f1f5f9'

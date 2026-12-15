@@ -36,6 +36,7 @@ export function useMapSnapshot(paused = false) {
       rotation_deg?: number
       beamwidth_deg?: number | null
       coverage_radius_m?: number | null
+      antenna_height_m?: number | null
       connect_to?: NodeRef | null
     }) => (await api.post('/map/access-points', body)).data,
     onSuccess: refresh,
@@ -43,8 +44,8 @@ export function useMapSnapshot(paused = false) {
 
   const createPtp = useMutation({
     mutationFn: async (body: {
-      ap: { name: string; latitude: number; longitude: number; ip?: string | null }
-      station: { name: string; latitude: number; longitude: number; ip?: string | null }
+      ap: { name: string; latitude: number; longitude: number; ip?: string | null; antenna_height_m?: number | null }
+      station: { name: string; latitude: number; longitude: number; ip?: string | null; antenna_height_m?: number | null }
       frequency_mhz?: number | null
       channel_width_mhz?: number | null
       connect_to?: NodeRef | null
@@ -67,6 +68,7 @@ export function useMapSnapshot(paused = false) {
       rotation_deg?: number
       beamwidth_deg?: number | null
       coverage_radius_m?: number | null
+      antenna_height_m?: number | null
     }) => (await api.put(`/map/access-points/${id}`, body)).data,
     onSuccess: refresh,
   })

@@ -146,6 +146,7 @@ class AccessPointDeviceCreate(BaseModel):
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)
     rotation_deg: int = Field(default=0, ge=0, le=359)
+    antenna_height_m: float | None = Field(default=None, ge=0.5, le=500)
     web_port: int | None = Field(default=None, ge=1, le=65535)
     web_https: bool = True
     snmp_enabled: bool = True
@@ -172,6 +173,7 @@ class AccessPointDeviceUpdate(BaseModel):
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)
     rotation_deg: int | None = Field(default=None, ge=0, le=359)
+    antenna_height_m: float | None = Field(default=None, ge=0.5, le=500)
     web_port: int | None = Field(default=None, ge=1, le=65535)
     web_https: bool | None = None
     snmp_enabled: bool | None = None
@@ -191,6 +193,7 @@ class PtpDeviceEndCreate(BaseModel):
     mac_address: str | None = Field(default=None, max_length=17)
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)
+    antenna_height_m: float | None = Field(default=None, ge=0.5, le=500)
     web_port: int | None = Field(default=None, ge=1, le=65535)
     web_https: bool = True
 
@@ -229,6 +232,7 @@ class AccessPointDeviceRead(BaseModel):
     latitude: float | None = None
     longitude: float | None = None
     rotation_deg: int = 0
+    antenna_height_m: float | None = None
     web_port: int | None = None
     web_https: bool = True
     snmp_enabled: bool = True

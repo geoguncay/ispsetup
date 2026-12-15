@@ -455,7 +455,7 @@ export function TopCommandBar({
               <span className="status-dot offline" /> {health.offline}
             </span>
             <span className="h-3.5 w-px bg-border/60" />
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-foreground">
               {filtered.clients.length} clientes
             </span>
           </div>
@@ -464,11 +464,10 @@ export function TopCommandBar({
           <button
             type="button"
             onClick={() => setMobileSearchOpen((v) => !v)}
-            className={`relative flex lg:hidden items-center justify-center rounded-xl border p-2 text-xs shadow-xl backdrop-blur-md transition-colors ${
-              mobileSearchOpen || hasQuickFilters
-                ? 'border-primary/60 bg-primary/20 text-primary'
-                : 'border-border/70 bg-card/95 text-foreground hover:bg-secondary/70'
-            }`}
+            className={`relative flex lg:hidden items-center justify-center rounded-xl border p-2 text-xs shadow-xl backdrop-blur-md transition-colors ${mobileSearchOpen || hasQuickFilters
+              ? 'border-primary/60 bg-primary/20 text-primary'
+              : 'border-border/70 bg-card/95 text-foreground hover:bg-secondary/70'
+              }`}
             title="Buscar y filtrar por sitio o router"
             aria-label="Buscar y filtrar"
           >
@@ -516,20 +515,20 @@ export function TopCommandBar({
               type="button"
               onClick={onToggleEditing}
               className={`flex items-center gap-1 sm:gap-1.5 rounded-lg px-2 sm:px-2.5 py-1.5 text-xs font-medium transition-colors ${editing
-                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                ? 'bg-amber-500/20 text-amber-300'
                 : 'text-muted-foreground hover:bg-secondary/70 hover:text-foreground'
                 }`}
               title={editing ? 'Salir de modo edición' : 'Editar posiciones, APs y conexiones'}
             >
               <Pencil className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">{editing ? 'Editando' : 'Editar'}</span>
+              <span className="hidden md:inline">{editing ? 'Guardar' : 'Editar'}</span>
             </button>
 
             <button
               type="button"
               onClick={onOpenExportModal}
               className="hidden sm:flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-secondary/70 hover:text-foreground transition-colors"
-              title="Exportar PNG / SVG / PDF"
+              title="Exportar KMZ / PDF / PNG / SVG"
             >
               <Download className="h-3.5 w-3.5" />
             </button>
@@ -636,10 +635,21 @@ export function TopCommandBar({
               <span className="flex items-center gap-1 text-red-400 font-semibold">
                 <span className="status-dot offline" /> {health.offline}
               </span>
-              <span>· {filtered.clients.length} clientes</span>
+              <span className="text-foreground">· {filtered.clients.length} clientes</span>
             </div>
 
             <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileSearchOpen(false)
+                  onOpenExportModal()
+                }}
+                className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-muted-foreground hover:bg-secondary/70 hover:text-foreground"
+                title="Exportar KMZ / PDF / PNG / SVG"
+              >
+                <Download className="h-3 w-3" /> Exportar
+              </button>
               {hasQuickFilters && (
                 <button
                   type="button"

@@ -6,7 +6,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
-import { List, X } from 'lucide-react'
 import { CircleMarker, MapContainer, Marker, Pane, Polyline, TileLayer, Tooltip } from 'react-leaflet'
 import { MarkerCluster } from '../MarkerCluster'
 import { DEFAULT_CENTER } from '../mapTypes'
@@ -52,6 +51,7 @@ export type { MovingNodeTarget }
 interface Props {
   filtered: FilteredTopology
   filters: MapFiltersState
+  onToggleInvertSectorPalette?: () => void
   mapStyle: MapStyle
   mapTheme: CanvasTheme
   onMapThemeChange: (t: CanvasTheme) => void
@@ -62,6 +62,8 @@ interface Props {
   onSelect: (target: SelectionTarget) => void
   onMoveLocation: (type: NodeType, id: string, lat: number, lng: number, onSettled?: () => void) => void
   onStartMoveNode: (type: NodeType, id: string, name: string) => void
+  liveCoverage: Record<string, SectorCoveragePatch>
+  onPreviewApCoverage: (id: string, patch: SectorCoveragePatch) => void
   onUpdateApCoverage: (id: string, patch: SectorCoveragePatch, onSettled?: () => void) => void
   movingNode: MovingNodeTarget | null
   onCancelMoving: () => void
@@ -81,6 +83,7 @@ interface Props {
 export function GeoMapView({
   filtered,
   filters,
+  onToggleInvertSectorPalette,
   mapStyle,
   mapTheme,
   onMapThemeChange,
@@ -91,6 +94,8 @@ export function GeoMapView({
   onSelect,
   onMoveLocation,
   onStartMoveNode,
+  liveCoverage,
+  onPreviewApCoverage,
   onUpdateApCoverage,
   movingNode,
   onCancelMoving,
@@ -119,11 +124,11 @@ export function GeoMapView({
     startRotation?: number
   } | null>(null)
   const [ptpHoverPos, setPtpHoverPos] = useState<[number, number] | null>(null)
-  const [liveCoverage, setLiveCoverage] = useState<Record<string, SectorCoveragePatch>>({})
   const [contextMenu, setContextMenu] = useState<{ lat: number; lng: number } | null>(null)
   const [spiderfiedClusterId, setSpiderfiedClusterId] = useState<string | null>(null)
   const [towerSheetClusterId, setTowerSheetClusterId] = useState<string | null>(null)
   const [prevMedium, setPrevMedium] = useState(filters.medium)
+  const [prevFocusNonce, setPrevFocusNonce] = useState<number | null>(null)
 
   if (prevMedium !== filters.medium) {
     setPrevMedium(filters.medium)
@@ -235,6 +240,7 @@ export function GeoMapView({
         sub: lb.lan_ip || lb.ip,
         kindLabel: 'Balanceador',
         status: lb.status,
+        siteId: lb.site_id,
         siteName: lb.site_name,
         isPtp: false,
         pos,
@@ -252,6 +258,7 @@ export function GeoMapView({
         sub: r.lan_ip || r.ip,
         kindLabel: 'Router',
         status: r.status,
+        siteId: r.site_id,
         siteName: r.site_name,
         isPtp: false,
         pos,
@@ -270,6 +277,7 @@ export function GeoMapView({
         sub: ap.ip ?? (ap.signal_dbm != null ? `${ap.signal_dbm.toFixed(0)} dBm` : null),
         kindLabel: ap.role === 'station' ? 'Estación PtP' : isPtp ? 'AP PtP' : 'AP Sector',
         status: ap.status,
+        siteId: ap.site_id,
         siteName: ap.site_name,
         isPtp,
         pos,
@@ -281,26 +289,42 @@ export function GeoMapView({
   const activeDragKey = activeMarkerDrag?.key ?? null
   const pinnedInfraKeys = useMemo(() => {
     const pinned = new Set<string>()
-    if (selectedNodeKey) pinned.add(selectedNodeKey)
     if (movingNodeKey) pinned.add(movingNodeKey)
     if (activeDragKey) pinned.add(activeDragKey)
-    for (const k of selectedPtpNodeKeys) pinned.add(k)
+    if (!spiderfiedClusterId) {
+      for (const k of selectedPtpNodeKeys) pinned.add(k)
+    }
     return pinned
-  }, [selectedNodeKey, movingNodeKey, activeDragKey, selectedPtpNodeKeys])
+  }, [movingNodeKey, activeDragKey, selectedPtpNodeKeys, spiderfiedClusterId])
 
   const infraGrouping = useMemo(
-    () => groupNearbyInfra(infraItems, mapZoom, pinnedInfraKeys, 38),
+    () => groupNearbyInfra(infraItems, mapZoom, pinnedInfraKeys, 42),
     [infraItems, mapZoom, pinnedInfraKeys],
   )
 
-  const activeSpiderCluster =
-    !presentation && spiderfiedClusterId
-      ? infraGrouping.clusterById.get(spiderfiedClusterId) ?? null
-      : null
-  const activeSheetCluster =
-    !presentation && towerSheetClusterId
-      ? infraGrouping.clusterById.get(towerSheetClusterId) ?? null
-      : null
+  const resolveCluster = (clusterId: string | null) => {
+    if (presentation || !clusterId) return null
+    const direct = infraGrouping.clusterById.get(clusterId)
+    if (direct) return direct
+    const sampleKeys = clusterId.startsWith('tower:') ? clusterId.slice(6).split('|') : []
+    for (const k of sampleKeys) {
+      const found = infraGrouping.clusterByMemberKey.get(k)
+      if (found) return found
+    }
+    return null
+  }
+
+  const activeSpiderCluster = resolveCluster(spiderfiedClusterId)
+  const activeSheetCluster = resolveCluster(towerSheetClusterId)
+
+  if (focusTarget && focusTarget.nonce !== prevFocusNonce) {
+    setPrevFocusNonce(focusTarget.nonce)
+    const targetCluster = infraGrouping.clusterByMemberKey.get(focusTarget.key)
+    if (targetCluster) {
+      setSpiderfiedClusterId(targetCluster.id)
+      setTowerSheetClusterId(null)
+    }
+  }
 
   const spiderPositions = useMemo(
     () => (activeSpiderCluster ? computeSpiderfyPositions(activeSpiderCluster, mapZoom) : new Map<string, [number, number]>()),
@@ -341,13 +365,6 @@ export function GeoMapView({
       return next
     })
 
-  const clearLiveCoverage = (apId: string) =>
-    setLiveCoverage((prev) => {
-      const next = { ...prev }
-      delete next[apId]
-      return next
-    })
-
   const closeTowerOverlays = () => {
     setSpiderfiedClusterId(null)
     setTowerSheetClusterId(null)
@@ -356,9 +373,8 @@ export function GeoMapView({
   return (
     <div
       ref={containerRef}
-      className={`relative h-full w-full ${isLight ? 'map-theme-light bg-[#f1f5f9]' : 'bg-[#060911]'} ${
-        darkTilesActive ? 'noc-dark-tiles' : ''
-      } ${movingNode ? 'cursor-crosshair' : ''}`}
+      className={`relative h-full w-full ${isLight ? 'map-theme-light bg-[#f1f5f9]' : 'bg-[#060911]'} ${darkTilesActive ? 'noc-dark-tiles' : ''
+        } ${movingNode ? 'cursor-crosshair' : ''}`}
     >
       <MapContainer
         center={DEFAULT_CENTER}
@@ -426,7 +442,11 @@ export function GeoMapView({
           .filter((ap) => {
             if (filtered.ptpApIds.has(ap.id)) return false
             const key = makeNodeKey('ap', ap.id)
-            return filters.showSectors || (editing && !presentation && selectedNodeKey === key)
+            return (
+              filters.showSectors ||
+              Boolean(liveCoverage[ap.id]) ||
+              (editing && !presentation && selectedNodeKey === key)
+            )
           })
           .map((ap) => {
             const key = makeNodeKey('ap', ap.id)
@@ -444,6 +464,8 @@ export function GeoMapView({
                 isDarkTiles={darkTilesActive}
                 selected={isSelected}
                 editable={isEditable}
+                opacity={filters.sectorOpacity}
+                invertPalette={filters.sectorInvertPalette}
                 overrideCoverage={liveCoverage[ap.id] ?? null}
                 onSelect={() => {
                   if (!presentation && geoTool === 'select' && !movingNode) {
@@ -451,10 +473,10 @@ export function GeoMapView({
                     onSelect({ kind: 'node', nodeType: 'ap', id: ap.id })
                   }
                 }}
-                onPreviewCoverage={(patch) => setLiveCoverage((prev) => ({ ...prev, [ap.id]: patch }))}
+                onPreviewCoverage={(patch) => onPreviewApCoverage(ap.id, patch)}
                 onCommitCoverage={(patch) => {
-                  setLiveCoverage((prev) => ({ ...prev, [ap.id]: patch }))
-                  onUpdateApCoverage(ap.id, patch, () => clearLiveCoverage(ap.id))
+                  onPreviewApCoverage(ap.id, patch)
+                  onUpdateApCoverage(ap.id, patch)
                 }}
               />
             )
@@ -582,12 +604,12 @@ export function GeoMapView({
               eventHandlers={{
                 click: (e) => {
                   L.DomEvent.stopPropagation(e)
-                  setSpiderfiedClusterId(null)
+                  closeTowerOverlays()
                 },
               }}
             >
               <Tooltip direction="top" offset={[0, -14]} className="noc-map-tooltip">
-                Cerrar abanico ({activeSpiderCluster.label})
+                Cerrar torre ({activeSpiderCluster.label})
               </Tooltip>
             </Marker>
           </>
@@ -619,13 +641,12 @@ export function GeoMapView({
                     L.DomEvent.stopPropagation(e)
                     if (presentation || geoTool !== 'select' || movingNode) return
                     setContextMenu(null)
-                    const isMobile = typeof window !== 'undefined' && window.innerWidth < 768
-                    if (isMobile) {
-                      setSpiderfiedClusterId(null)
-                      setTowerSheetClusterId((cur) => (cur === cluster.id ? null : cluster.id))
+                    onSelect(null)
+                    if (activeSpiderCluster?.id === cluster.id && activeSheetCluster?.id === cluster.id) {
+                      closeTowerOverlays()
                     } else {
-                      setTowerSheetClusterId(null)
-                      setSpiderfiedClusterId((cur) => (cur === cluster.id ? null : cluster.id))
+                      setSpiderfiedClusterId(cluster.id)
+                      setTowerSheetClusterId(cluster.id)
                     }
                   },
                 }}
@@ -720,7 +741,8 @@ export function GeoMapView({
                 click: (e) => {
                   L.DomEvent.stopPropagation(e)
                   if (!presentation && geoTool === 'select' && !movingNode) {
-                    closeTowerOverlays()
+                    if (isSpiderfied) setTowerSheetClusterId(null)
+                    else closeTowerOverlays()
                     onSelect({ kind: 'node', nodeType: 'load_balancer', id: lb.id })
                   }
                 },
@@ -734,7 +756,7 @@ export function GeoMapView({
                 dragend: (e) => {
                   const ll = e.target.getLatLng()
                   setActiveMarkerDrag(null)
-                  setSpiderfiedClusterId(null)
+                  closeTowerOverlays()
                   setLiveDrag((p) => ({ ...p, [key]: [ll.lat, ll.lng] }))
                   onMoveLocation('load_balancer', lb.id, ll.lat, ll.lng, () => clearLive(key))
                   if (movingNodeKey === key) onCancelMoving()
@@ -773,7 +795,8 @@ export function GeoMapView({
                 click: (e) => {
                   L.DomEvent.stopPropagation(e)
                   if (!presentation && geoTool === 'select' && !movingNode) {
-                    closeTowerOverlays()
+                    if (isSpiderfied) setTowerSheetClusterId(null)
+                    else closeTowerOverlays()
                     onSelect({ kind: 'node', nodeType: 'router', id: r.id })
                   }
                 },
@@ -787,7 +810,7 @@ export function GeoMapView({
                 dragend: (e) => {
                   const ll = e.target.getLatLng()
                   setActiveMarkerDrag(null)
-                  setSpiderfiedClusterId(null)
+                  closeTowerOverlays()
                   setLiveDrag((p) => ({ ...p, [key]: [ll.lat, ll.lng] }))
                   onMoveLocation('router', r.id, ll.lat, ll.lng, () => clearLive(key))
                   if (movingNodeKey === key) onCancelMoving()
@@ -851,7 +874,8 @@ export function GeoMapView({
                 click: (e) => {
                   L.DomEvent.stopPropagation(e)
                   if (!presentation && geoTool === 'select' && !movingNode) {
-                    closeTowerOverlays()
+                    if (isSpiderfied) setTowerSheetClusterId(null)
+                    else closeTowerOverlays()
                     onSelect({ kind: 'node', nodeType: 'ap', id: ap.id })
                   }
                 },
@@ -865,7 +889,7 @@ export function GeoMapView({
                 dragend: (e) => {
                   const ll = e.target.getLatLng()
                   setActiveMarkerDrag(null)
-                  setSpiderfiedClusterId(null)
+                  closeTowerOverlays()
                   setLiveDrag((p) => ({ ...p, [key]: [ll.lat, ll.lng] }))
                   onMoveLocation('ap', ap.id, ll.lat, ll.lng, () => clearLive(key))
                   if (isMoving) onCancelMoving()
@@ -949,56 +973,20 @@ export function GeoMapView({
         })()}
       </MapContainer>
 
-      {/* Píldora flotante cuando una torre está abierta en abanico (permite cambiar a Lista rápida) */}
-      {activeSpiderCluster && !activeSheetCluster && !presentation && (
-        <div
-          className={`absolute top-[60px] sm:top-[68px] left-1/2 z-[520] -translate-x-1/2 flex items-center gap-2 rounded-full border px-3 py-1 text-xs shadow-xl backdrop-blur-md animate-fade-in ${
-            isLight
-              ? 'border-slate-300 bg-white/95 text-slate-800'
-              : 'border-sky-500/40 bg-card/95 text-foreground'
-          }`}
-        >
-          <span className="font-semibold">{activeSpiderCluster.label}</span>
-          <span className="font-mono text-[10px] text-muted-foreground">
-            ({activeSpiderCluster.items.length})
-          </span>
-          <button
-            type="button"
-            onClick={() => setTowerSheetClusterId(activeSpiderCluster.id)}
-            className="flex items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/25 transition-colors"
-          >
-            <List className="h-3 w-3" /> Lista
-          </button>
-          <button
-            type="button"
-            onClick={() => setSpiderfiedClusterId(null)}
-            className="rounded-full p-0.5 text-muted-foreground hover:bg-secondary/70 hover:text-foreground"
-            title="Cerrar abanico (Esc)"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
-
-      {/* Lista rápida flotante de equipos de la torre (bottom sheet en móvil / panel compacto en escritorio) */}
+      {/* Lista rápida flotante de equipos de la torre (sincronizada con el abanico sobre el mapa) */}
       {activeSheetCluster && !presentation && (
         <GeoTowerSheet
           cluster={activeSheetCluster}
           isAdmin={isAdmin}
-          isSpiderfied={activeSpiderCluster?.id === activeSheetCluster.id}
           onSelectDevice={(type, id) => {
-            closeTowerOverlays()
+            setTowerSheetClusterId(null)
             onSelect({ kind: 'node', nodeType: type, id })
           }}
           onStartMoveNode={(type, id, name) => {
             closeTowerOverlays()
             onStartMoveNode(type, id, name)
           }}
-          onOpenSpiderfy={() => {
-            setSpiderfiedClusterId(activeSheetCluster.id)
-            setTowerSheetClusterId(null)
-          }}
-          onClose={() => setTowerSheetClusterId(null)}
+          onClose={closeTowerOverlays}
         />
       )}
 
@@ -1009,6 +997,8 @@ export function GeoMapView({
         presentation={presentation}
         movingNode={movingNode}
         showRfLegend={filters.showSectors && geoAps.some((ap) => !filtered.ptpApIds.has(ap.id))}
+        invertRfPalette={filters.sectorInvertPalette}
+        onToggleInvertRfPalette={onToggleInvertSectorPalette}
         onCancelMoving={onCancelMoving}
         onZoomIn={() => mapRef.current?.zoomIn()}
         onZoomOut={() => mapRef.current?.zoomOut()}

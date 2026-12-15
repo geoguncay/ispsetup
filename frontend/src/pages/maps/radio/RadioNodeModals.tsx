@@ -120,6 +120,11 @@ function ChannelWidthSelect({ value, onChange }: { value: string; onChange: (v: 
 }
 
 const parseFreq = (v: string) => (v.trim() ? parseInt(v, 10) : null)
+const parseHeight = (v: string) => {
+  if (!v.trim()) return null
+  const n = Number(v)
+  return Number.isFinite(n) && n >= 0.5 && n <= 500 ? Math.round(n * 10) / 10 : null
+}
 
 export interface ApFormValues {
   name: string
@@ -127,11 +132,15 @@ export interface ApFormValues {
   frequency_mhz: number | null
   channel_width_mhz: number | null
   rotation_deg: number
+  antenna_height_m: number | null
   connect_to: NodeRef | null
 }
 
 /** Datos de un AP existente (modo edición). */
-export type ApInitial = Pick<MapAccessPoint, 'name' | 'ip' | 'frequency_mhz' | 'channel_width_mhz' | 'rotation_deg'>
+export type ApInitial = Pick<
+  MapAccessPoint,
+  'name' | 'ip' | 'frequency_mhz' | 'channel_width_mhz' | 'rotation_deg' | 'antenna_height_m'
+>
 
 export function ApFormModal({ pos, initial, initialConnect = '', onSave, onDelete, ...base }: BaseProps & {
   pos: Pos
@@ -149,12 +158,13 @@ export function ApFormModal({ pos, initial, initialConnect = '', onSave, onDelet
   const [freq, setFreq] = useState(initial?.frequency_mhz?.toString() ?? '')
   const [width, setWidth] = useState(initial?.channel_width_mhz?.toString() ?? '')
   const [rotation, setRotation] = useState(initial?.rotation_deg ?? 0)
+  const [height, setHeight] = useState(initial?.antenna_height_m?.toString() ?? '')
   const [connect, setConnect] = useState(initialConnect)
 
   return (
     <ModalShell
       title={initial ? 'Editar AP' : 'Agregar AP'} icon={Radio} onClose={base.onClose} onDelete={onDelete} saving={base.saving} error={base.error}
-      onSubmit={() => name.trim() && onSave({ name: name.trim(), ip: ip.trim() || null, frequency_mhz: parseFreq(freq), channel_width_mhz: parseFreq(width), rotation_deg: rotation, connect_to: parseRef(connect) })}
+      onSubmit={() => name.trim() && onSave({ name: name.trim(), ip: ip.trim() || null, frequency_mhz: parseFreq(freq), channel_width_mhz: parseFreq(width), rotation_deg: rotation, antenna_height_m: parseHeight(height), connect_to: parseRef(connect) })}
     >
       <Field label="Nombre del AP *">
         <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="AP Torre Norte" className="input-field" required />
@@ -167,7 +177,12 @@ export function ApFormModal({ pos, initial, initialConnect = '', onSave, onDelet
           <input type="number" min={1} value={freq} onChange={(e) => setFreq(e.target.value)} placeholder="5800" className="input-field" />
         </Field>
       </div>
-      <ChannelWidthSelect value={width} onChange={setWidth} />
+      <div className="grid grid-cols-2 gap-3">
+        <ChannelWidthSelect value={width} onChange={setWidth} />
+        <Field label="Altura torre / antena (m)">
+          <input type="number" min={0.5} max={500} step={0.5} value={height} onChange={(e) => setHeight(e.target.value)} placeholder="12" className="input-field" />
+        </Field>
+      </div>
       <Field label={`Orientación del icono: ${rotation}°`}>
         <div className="flex items-center gap-3">
           <input
@@ -199,8 +214,8 @@ export function ApFormModal({ pos, initial, initialConnect = '', onSave, onDelet
 }
 
 export interface PtpFormValues {
-  ap: { name: string; ip: string | null }
-  station: { name: string; ip: string | null }
+  ap: { name: string; ip: string | null; antenna_height_m: number | null }
+  station: { name: string; ip: string | null; antenna_height_m: number | null }
   frequency_mhz: number | null
   channel_width_mhz: number | null
   connect_to: NodeRef | null
@@ -226,8 +241,10 @@ export function PtpFormModal({ apPos, stationPos, initial, initialConnect = '', 
 }) {
   const [apName, setApName] = useState(initial?.ap.name ?? '')
   const [apIp, setApIp] = useState(initial?.ap.ip ?? '')
+  const [apHeight, setApHeight] = useState(initial?.ap.antenna_height_m?.toString() ?? '')
   const [stName, setStName] = useState(initial?.station.name ?? '')
   const [stIp, setStIp] = useState(initial?.station.ip ?? '')
+  const [stHeight, setStHeight] = useState(initial?.station.antenna_height_m?.toString() ?? '')
   const [freq, setFreq] = useState(initial?.ap.frequency_mhz?.toString() ?? '')
   const [width, setWidth] = useState(initial?.ap.channel_width_mhz?.toString() ?? '')
   const [connect, setConnect] = useState(initialConnect)
@@ -236,8 +253,8 @@ export function PtpFormModal({ apPos, stationPos, initial, initialConnect = '', 
     <ModalShell
       title={initial ? 'Editar enlace PtP' : 'Agregar enlace PtP'} icon={ArrowLeftRight} onClose={base.onClose} onDelete={onDelete} saving={base.saving} error={base.error}
       onSubmit={() => apName.trim() && stName.trim() && onSave({
-        ap: { name: apName.trim(), ip: apIp.trim() || null },
-        station: { name: stName.trim(), ip: stIp.trim() || null },
+        ap: { name: apName.trim(), ip: apIp.trim() || null, antenna_height_m: parseHeight(apHeight) },
+        station: { name: stName.trim(), ip: stIp.trim() || null, antenna_height_m: parseHeight(stHeight) },
         frequency_mhz: parseFreq(freq),
         channel_width_mhz: parseFreq(width),
         connect_to: parseRef(connect),
@@ -255,6 +272,12 @@ export function PtpFormModal({ apPos, stationPos, initial, initialConnect = '', 
         </Field>
         <Field label="IP de la estación">
           <input value={stIp} onChange={(e) => setStIp(e.target.value)} placeholder="10.10.1.2" className="input-field font-mono" />
+        </Field>
+        <Field label="Altura AP (m)">
+          <input type="number" min={0.5} max={500} step={0.5} value={apHeight} onChange={(e) => setApHeight(e.target.value)} placeholder="12" className="input-field" />
+        </Field>
+        <Field label="Altura estación (m)">
+          <input type="number" min={0.5} max={500} step={0.5} value={stHeight} onChange={(e) => setStHeight(e.target.value)} placeholder="10" className="input-field" />
         </Field>
       </div>
       <div className="grid grid-cols-2 gap-3">

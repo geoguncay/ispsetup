@@ -681,3 +681,154 @@ def test_probe_access_point_autofill(client: TestClient, monkeypatch):
     assert data["channel_width_mhz"] == 20
     assert data["web_https"] is True
     assert data["web_port"] == 443
+
+
+def test_walk_table_multi_varbind_and_resilience(monkeypatch):
+    import asyncio
+    from app.services.snmp.ap import ApSnmpClient, _SNMP_VERSION_CACHE
+    from app.services.snmp.cpe import SnmpError, SnmpStatusError
+
+    _SNMP_VERSION_CACHE.clear()
+
+    def _oid(s: str) -> tuple[int, ...]:
+        return tuple(int(p) for p in s.split("."))
+
+    # 1. Multi-varbind walk lee varias columnas por fila y conserva las filas si el paso final
+    #    devuelve SnmpError (comportamiento real de airOS al superar la última estación).
+    client_snmp = ApSnmpClient.__new__(ApSnmpClient)
+    client_snmp.timeout = 2
+    client_snmp.retries = 1
+    calls = []
+
+    async def fake_next(ip, columns, version):
+        calls.append(dict(columns))
+        if len(calls) == 1:
+            return [
+                (_oid("1.3.6.1.4.1.41112.1.4.7.1.1.1"), "AA:BB:CC:DD:EE:01"),
+                (_oid("1.3.6.1.4.1.41112.1.4.7.1.2.1"), "Sta 1"),
+            ]
+        if len(calls) == 2:
+            return [
+                (_oid("1.3.6.1.4.1.41112.1.4.7.1.1.2"), "AA:BB:CC:DD:EE:02"),
+                (_oid("1.3.6.1.4.1.41112.1.4.7.1.2.2"), "Sta 2"),
+            ]
+        raise SnmpError("No SNMP response received before timeout")
+
+    monkeypatch.setattr(client_snmp, "_next", fake_next)
+    rows = asyncio.run(client_snmp.walk_table(
+        "192.168.10.5",
+        {"mac": "1.3.6.1.4.1.41112.1.4.7.1.1", "name": "1.3.6.1.4.1.41112.1.4.7.1.2"},
+        version="v1",
+        max_rows=10,
+    ))
+    assert len(rows) == 2
+    assert rows["1"]["name"] == "Sta 1"
+    assert rows["2"]["name"] == "Sta 2"
+
+    # 2. Si _next devuelve SnmpStatusError (noSuchName en v1), cae a walk_column por columna sin perder datos
+    async def fake_next_status_err(ip, columns, version):
+        if len(columns) > 1:
+            raise SnmpStatusError("noSuchName")
+        oid = next(iter(columns.values()))
+        if oid == "1.3.6.1.4.1.41112.1.4.7.1.1":
+            return [(_oid("1.3.6.1.4.1.41112.1.4.7.1.1.1"), b"\xaa\xbb\xcc\xdd\xee\x01")]
+        return [(_oid("1.3.6.1.4.1.41112.1.4.7.2.0"), 0)]
+
+    monkeypatch.setattr(client_snmp, "_next", fake_next_status_err)
+    rows_fb = asyncio.run(client_snmp.walk_table(
+        "192.168.10.5",
+        {"mac": "1.3.6.1.4.1.41112.1.4.7.1.1", "missing": "1.3.6.1.4.1.41112.1.4.7.1.99"},
+        version="v1",
+        max_rows=5,
+    ))
+    assert list(rows_fb.keys()) == ["1"]
+    assert "mac" in rows_fb["1"]
+
+
+def test_read_ap_stays_online_when_enrichment_slow_and_caches_version(monkeypatch):
+    import asyncio
+    from app.services.snmp.ap import ApSnmpClient, _SNMP_VERSION_CACHE
+    from app.services.snmp.cpe import SnmpError
+
+    _SNMP_VERSION_CACHE.clear()
+    client_snmp = ApSnmpClient.__new__(ApSnmpClient)
+    client_snmp.timeout = 2
+    client_snmp.retries = 1
+
+    tried_versions: list[str] = []
+    seen_max_rows: list[int] = []
+
+    async def fake_get(ip, oids, version="v2c"):
+        tried_versions.append(version)
+        if version == "v2c":
+            raise SnmpError("No SNMP response received before timeout")
+        return {
+            SYS_OBJECT_ID: "1.3.6.1.4.1.41112.1.4",
+            SYS_DESCR: b"Linux 2.6.32.68 WA.v8.7.22",
+            SYS_NAME: b"GEO",
+            SYS_UPTIME: 12000,
+        }
+
+    async def fake_first_rows(ip, cols, version="v2c"):
+        return {"ssid": b"GEO", "connected_stations": 3, "noise_dbm": -95}
+
+    async def fake_walk_table(ip, cols, version="v2c", max_rows=128, *, deadline=None):
+        if "mac" in cols:
+            seen_max_rows.append(max_rows)
+            return {"1": {"mac": b"\xaa\xbb\xcc\xdd\xee\x01", "name": b"C1", "signal_dbm": -60}}
+        raise TimeoutError()
+
+    async def fake_walk_column(ip, base_oid, version="v2c", max_rows=128, *, start_oid=None, deadline=None):
+        raise TimeoutError()
+
+    monkeypatch.setattr(client_snmp, "get", fake_get)
+    monkeypatch.setattr(client_snmp, "first_rows", fake_first_rows)
+    monkeypatch.setattr(client_snmp, "walk_table", fake_walk_table)
+    monkeypatch.setattr(client_snmp, "walk_column", fake_walk_column)
+
+    # Primera consulta: descubre v1 y limita walk_table a connected_stations=3; sigue online aunque IF/CPU fallen
+    r1 = asyncio.run(client_snmp.read_ap("192.168.10.5", probe_port=443))
+    assert r1.reachable is True and r1.status == "online"
+    assert r1.snmp_version == "v1"
+    assert tried_versions == ["v2c", "v1"]
+    assert seen_max_rows == [3]
+
+    # Segunda consulta: usa caché de versión v1 directamente sin desperdiciar intento en v2c
+    tried_versions.clear()
+    r2 = asyncio.run(client_snmp.read_ap("192.168.10.5", probe_port=443))
+    assert r2.reachable is True and r2.status == "online"
+    assert tried_versions == ["v1"]
+
+
+def test_poll_targets_timeout_falls_back_to_degraded_when_tcp_open(monkeypatch):
+    import asyncio
+
+    async def slow_read_ap(self, ip, probe_port=None, *, include_stations=True):
+        await asyncio.sleep(5)
+        return ApReading(reachable=True, status="online")
+
+    async def fake_wait_for(coro, timeout):
+        coro.close()
+        raise TimeoutError()
+
+    async def fake_tcp(ip, port, timeout=2.5):
+        return True
+
+    monkeypatch.setattr(ap_store.ApSnmpClient, "read_ap", slow_read_ap)
+    monkeypatch.setattr(ap_store.asyncio, "wait_for", fake_wait_for)
+    monkeypatch.setattr(ap_store, "tcp_probe", fake_tcp)
+
+    target = ap_store.ApPollTarget(
+        ap_id=uuid.uuid4(),
+        name="GEO",
+        ip="192.168.10.5",
+        community="public",
+        port=161,
+        timeout=2,
+        probe_port=443,
+    )
+    readings = asyncio.run(ap_store.poll_targets_async([target]))
+    r = readings[target.ap_id]
+    assert r.reachable is False
+    assert r.status == "degraded"
+    assert "tiempo límite" in (r.error or "")

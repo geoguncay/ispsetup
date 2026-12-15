@@ -77,6 +77,7 @@ export interface SnapshotAccessPoint {
   rotation_deg: number
   beamwidth_deg: number | null
   coverage_radius_m: number | null
+  antenna_height_m: number | null
   latitude: number | null
   longitude: number | null
   site_id: string | null
@@ -163,6 +164,8 @@ export interface MapFiltersState {
     links: boolean
   }
   showSectors: boolean
+  sectorOpacity: number
+  sectorInvertPalette: boolean
   showTraffic: boolean
   layoutDirection: LayoutDirection
   hiddenNodes: string[]
@@ -181,6 +184,8 @@ export const DEFAULT_FILTERS: MapFiltersState = {
     links: true,
   },
   showSectors: false,
+  sectorOpacity: 0.56,
+  sectorInvertPalette: false,
   showTraffic: true,
   layoutDirection: 'TB',
   hiddenNodes: [],

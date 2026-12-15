@@ -29,6 +29,8 @@ interface Props {
   isDarkTiles?: boolean
   selected: boolean
   editable?: boolean
+  opacity?: number
+  invertPalette?: boolean
   overrideCoverage?: SectorCoveragePatch | null
   onSelect: () => void
   onPreviewCoverage?: (patch: SectorCoveragePatch) => void
@@ -64,6 +66,8 @@ export function SectorCoverageLayer({
   isDarkTiles,
   selected,
   editable = false,
+  opacity = 0.56,
+  invertPalette = false,
   overrideCoverage = null,
   onSelect,
   onPreviewCoverage,
@@ -126,7 +130,7 @@ export function SectorCoverageLayer({
       const { data } = await api.post<{ elevations: number[] }>('/map/elevation', { points: samplePoints })
       return data.elevations
     },
-    enabled: !isDragging,
+    enabled: !isDragging && !overrideCoverage,
     staleTime: 10 * 60 * 1000,
     retry: 0,
   })
@@ -186,7 +190,8 @@ export function SectorCoverageLayer({
     // Precalcular señal dBm en cada nodo polar (RAYS x RINGS)
     const gridDbm: number[][] = Array.from({ length: RAYS }, () => new Array<number>(RINGS).fill(-120))
     const hasElev = Boolean(elevations && elevations.length === samplePoints.length)
-    const apElev = hasElev ? elevations![0] + DEFAULT_AP_HEIGHT_M : DEFAULT_AP_HEIGHT_M
+    const apHeightM = ap.antenna_height_m ?? DEFAULT_AP_HEIGHT_M
+    const apElev = hasElev ? elevations![0] + apHeightM : apHeightM
     // EIRP típico WISP 5GHz (~38 dBm) + ganancia CPE (~18 dBi) = 56 dBm base
     const linkBudgetBase = ap.status === 'offline' ? 30 : 56
 
@@ -258,7 +263,7 @@ export function SectorCoverageLayer({
         const v11 = gridDbm[r0 + 1][k0 + 1]
         const dbm = (v00 * (1 - rf) + v10 * rf) * (1 - kf) + (v01 * (1 - rf) + v11 * rf) * kf
 
-        const [R, G, B, A] = signalToHeatmapRgba(dbm)
+        const [R, G, B, A] = signalToHeatmapRgba(dbm, -88, -52, invertPalette)
         if (A === 0) continue
 
         const offset = (py * CANVAS_PX + px) * 4
@@ -271,7 +276,7 @@ export function SectorCoverageLayer({
 
     ctx.putImageData(img, 0, 0)
     return canvas.toDataURL('image/png')
-  }, [isDragging, bounds, elevations, samplePoints.length, lat, lng, rotation, beamwidth, radiusM, freqMhz, ap.status, selected])
+  }, [isDragging, bounds, elevations, samplePoints.length, lat, lng, rotation, beamwidth, radiusM, freqMhz, ap.status, ap.antenna_height_m, selected, invertPalette])
 
   const isLightMap = isDarkTiles !== undefined ? !isDarkTiles && mapStyle !== 'satellite' : mapStyle === 'streets' || mapStyle === 'topo'
   const outlineColor = selected
@@ -321,7 +326,7 @@ export function SectorCoverageLayer({
         <ImageOverlay
           url={overlayUrl}
           bounds={bounds}
-          opacity={isDragging ? 0.16 : 0.56}
+          opacity={isDragging ? Math.min(0.22, opacity * 0.35) : opacity}
           pane="rf-coverage-pane"
         />
       )}

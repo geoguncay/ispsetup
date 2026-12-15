@@ -48,6 +48,7 @@ export interface RfEndpoint {
   ip?: string | null
   frequencyMhz?: number | null
   channelWidthMhz?: number | null
+  antennaHeightM?: number | null
   signalDbm?: number | null
   noiseDbm?: number | null
   ccq?: number | null
@@ -155,8 +156,10 @@ function RfLinkProfileDockInner({
   onBackToInspector,
   onClose,
 }: Props & { target: RfEndpoint; onSelectTargetId: (id: string) => void }) {
-  const [heightA, setHeightA] = useState(12)
-  const [heightB, setHeightB] = useState(10)
+  const defaultHeightA = source.antennaHeightM ?? (source.nodeType === 'client' ? 6 : 12)
+  const defaultHeightB = target.antennaHeightM ?? (target.nodeType === 'client' ? 6 : 10)
+  const [heightA, setHeightA] = useState(defaultHeightA)
+  const [heightB, setHeightB] = useState(defaultHeightB)
   const [rfNoiseDbm, setRfNoiseDbm] = useState(-95)
   const [showLegend, setShowLegend] = useState(false)
   const [showProperties, setShowProperties] = useState(false)
@@ -166,12 +169,14 @@ function RfLinkProfileDockInner({
   // Estado local para editar propiedades del enlace dentro de la misma ventana
   const [linkKind, setLinkKind] = useState<LinkKind>(link?.kind ?? 'ap')
   const [linkLabel, setLinkLabel] = useState(link?.label ?? '')
-  const linkSyncKey = `${link?.id ?? ''}|${link?.kind ?? ''}|${link?.label ?? ''}`
+  const linkSyncKey = `${link?.id ?? ''}|${link?.kind ?? ''}|${link?.label ?? ''}|${source.id}|${target.id}|${defaultHeightA}|${defaultHeightB}`
   const [prevLinkSyncKey, setPrevLinkSyncKey] = useState(linkSyncKey)
   if (prevLinkSyncKey !== linkSyncKey) {
     setPrevLinkSyncKey(linkSyncKey)
     setLinkKind(link?.kind ?? 'ap')
     setLinkLabel(link?.label ?? '')
+    setHeightA(defaultHeightA)
+    setHeightB(defaultHeightB)
     setShowProperties(false)
   }
 

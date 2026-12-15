@@ -93,30 +93,37 @@ export function estimateLinkCapacityMbps(
 }
 
 /**
- * Mapea señal dBm a RGBA [r, g, b, a] siguiendo la escala UISP:
- * Weak (-86 dBm cyan) → green → yellow → orange → Strong (-50 dBm rojo cálido).
+ * Mapea señal dBm a RGBA [r, g, b, a]:
+ * - Por defecto (UISP): Weak (-86 dBm cyan) → green → yellow → orange → Strong (-50 dBm rojo cálido).
+ * - Si `invertPalette = true`: Weak (rojo cálido) → orange → yellow → green → Strong (cyan).
  */
-export function signalToHeatmapRgba(dbm: number, minDbm = -88, maxDbm = -52): [number, number, number, number] {
+export function signalToHeatmapRgba(
+  dbm: number,
+  minDbm = -88,
+  maxDbm = -52,
+  invertPalette = false,
+): [number, number, number, number] {
   if (dbm < minDbm) return [0, 0, 0, 0]
   const t = Math.max(0, Math.min(1, (dbm - minDbm) / (maxDbm - minDbm)))
+  const colorT = invertPalette ? 1 - t : t
 
   // Paradas de color fieles a la leyenda Weak → Strong
   const stops: [number, [number, number, number]][] = [
-    [0.0, [34, 211, 238]], // Cyan (Weak)
+    [0.0, [34, 211, 238]], // Cyan
     [0.25, [34, 197, 94]], // Green
     [0.52, [202, 138, 4]], // Amber / Yellow-Gold
     [0.76, [194, 65, 12]], // Orange-Rust
-    [1.0, [153, 27, 27]],  // Deep Red (Strong)
+    [1.0, [153, 27, 27]],  // Deep Red
   ]
 
   let c0 = stops[0][1]
   let c1 = stops[stops.length - 1][1]
   let local = 0
   for (let i = 0; i < stops.length - 1; i++) {
-    if (t >= stops[i][0] && t <= stops[i + 1][0]) {
+    if (colorT >= stops[i][0] && colorT <= stops[i + 1][0]) {
       c0 = stops[i][1]
       c1 = stops[i + 1][1]
-      local = (t - stops[i][0]) / (stops[i + 1][0] - stops[i][0])
+      local = (colorT - stops[i][0]) / (stops[i + 1][0] - stops[i][0])
       break
     }
   }

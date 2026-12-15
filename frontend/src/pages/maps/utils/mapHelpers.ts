@@ -44,6 +44,8 @@ export function mergeFilters(
       ...(incoming.layers ?? {}),
     },
     showSectors: incoming.showSectors ?? base.showSectors,
+    sectorOpacity: incoming.sectorOpacity ?? base.sectorOpacity,
+    sectorInvertPalette: incoming.sectorInvertPalette ?? base.sectorInvertPalette,
     showTraffic: incoming.showTraffic ?? base.showTraffic,
     layoutDirection: incoming.layoutDirection ?? base.layoutDirection,
     hiddenNodes: Array.isArray(incoming.hiddenNodes) ? incoming.hiddenNodes : base.hiddenNodes,
