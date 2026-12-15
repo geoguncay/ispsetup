@@ -3,7 +3,7 @@
  * reúne extremos (IP/GPS/perfil), telemetría SNMP (CCQ/tráfico/señal), elevación real del terreno,
  * Línea de Vista, 1.ª Zona de Fresnel, despeje 60%, capacidad/ruido y edición/eliminación del enlace.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -14,6 +14,7 @@ import {
   ExternalLink,
   Info,
   Minus,
+  Move,
   Plus,
   Radio,
   Save,
@@ -61,6 +62,8 @@ interface Props {
   initialTargetId?: string
   saving?: boolean
   onFocusNode?: (type: NodeType, id: string) => void
+  movingNodeKey?: string | null
+  onStartMoveNode?: (type: NodeType, id: string, name: string) => void
   onUpdateLink?: (id: string, patch: { kind?: LinkKind; label?: string | null }) => void
   onDeleteLink?: (id: string) => void
   onMaterializeLink?: (link: SnapshotLink) => void
@@ -116,20 +119,42 @@ function SignalModulationBar({ dbm }: { dbm: number }) {
   )
 }
 
-export function RfLinkProfileDock({
+export function RfLinkProfileDock(props: Props) {
+  const { targets, initialTargetId } = props
+  const [selectedTargetId, setSelectedTargetId] = useState(initialTargetId ?? targets[0]?.id ?? '')
+
+  const activeTarget =
+    (initialTargetId && targets.find((t) => t.id === initialTargetId)) ||
+    targets.find((t) => t.id === selectedTargetId) ||
+    targets[0]
+
+  if (!activeTarget) return null
+
+  return (
+    <RfLinkProfileDockInner
+      {...props}
+      target={activeTarget}
+      onSelectTargetId={setSelectedTargetId}
+    />
+  )
+}
+
+function RfLinkProfileDockInner({
   source,
   targets,
+  target,
+  onSelectTargetId,
   link,
-  initialTargetId,
   saving = false,
   onFocusNode,
+  movingNodeKey,
+  onStartMoveNode,
   onUpdateLink,
   onDeleteLink,
   onMaterializeLink,
   onBackToInspector,
   onClose,
-}: Props) {
-  const [targetId, setTargetId] = useState(initialTargetId ?? targets[0]?.id ?? '')
+}: Props & { target: RfEndpoint; onSelectTargetId: (id: string) => void }) {
   const [heightA, setHeightA] = useState(12)
   const [heightB, setHeightB] = useState(10)
   const [rfNoiseDbm, setRfNoiseDbm] = useState(-95)
@@ -141,23 +166,14 @@ export function RfLinkProfileDock({
   // Estado local para editar propiedades del enlace dentro de la misma ventana
   const [linkKind, setLinkKind] = useState<LinkKind>(link?.kind ?? 'ap')
   const [linkLabel, setLinkLabel] = useState(link?.label ?? '')
-
-  useEffect(() => {
+  const linkSyncKey = `${link?.id ?? ''}|${link?.kind ?? ''}|${link?.label ?? ''}`
+  const [prevLinkSyncKey, setPrevLinkSyncKey] = useState(linkSyncKey)
+  if (prevLinkSyncKey !== linkSyncKey) {
+    setPrevLinkSyncKey(linkSyncKey)
     setLinkKind(link?.kind ?? 'ap')
     setLinkLabel(link?.label ?? '')
     setShowProperties(false)
-  }, [link?.id, link?.kind, link?.label])
-
-  useEffect(() => {
-    if (initialTargetId && targets.some((t) => t.id === initialTargetId)) {
-      setTargetId(initialTargetId)
-    } else if (targets.length > 0 && !targets.some((t) => t.id === targetId)) {
-      setTargetId(targets[0].id)
-    }
-  }, [initialTargetId, targets, targetId])
-
-  const target = targets.find((t) => t.id === targetId) ?? targets[0]
-  if (!target) return null
+  }
 
   const freqMhz = source.frequencyMhz || target.frequencyMhz || 5500
   const channelWidth = source.channelWidthMhz || target.channelWidthMhz || 40
@@ -212,7 +228,9 @@ export function RfLinkProfileDock({
     let maxElev = Math.max(startAnt, endAnt)
     let minClearanceRatio = Infinity
 
-    const pts = elevations.map((rawGround, i) => {
+    const pts = []
+    for (let i = 0; i < elevations.length; i++) {
+      const rawGround = elevations[i]
       const t = i / (SAMPLES - 1)
       const bulge = earthBulgeM(distanceM, t)
       const terrain = rawGround + bulge
@@ -227,8 +245,8 @@ export function RfLinkProfileDock({
 
       minElev = Math.min(minElev, terrain - 8)
       maxElev = Math.max(maxElev, los + r1 + 6, terrain + 6)
-      return { t, distM: distanceM * t, terrain, los, r1, r60 }
-    })
+      pts.push({ t, distM: distanceM * t, terrain, los, r1, r60 })
+    }
 
     if (!Number.isFinite(minClearanceRatio)) minClearanceRatio = 1
     const losBlocked = minClearanceRatio < 0
@@ -272,27 +290,26 @@ export function RfLinkProfileDock({
   const xOf = (t: number) => padL + t * plotW
   const yOf = (elev: number) => padT + (1 - (elev - profile.minElev) / elevRange) * plotH
 
-  const terrainPath = useMemo(() => {
-    const top = profile.pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${xOf(p.t).toFixed(1)} ${yOf(p.terrain).toFixed(1)}`).join(' ')
-    return `${top} L ${xOf(1).toFixed(1)} ${H} L ${xOf(0).toFixed(1)} ${H} Z`
-  }, [profile.pts, elevRange, profile.minElev])
-
-  const terrainStroke = useMemo(
-    () => profile.pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${xOf(p.t).toFixed(1)} ${yOf(p.terrain).toFixed(1)}`).join(' '),
-    [profile.pts, elevRange, profile.minElev],
-  )
-
-  const fresnelPolygon = (factor: number) => {
-    const upper = profile.pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${xOf(p.t).toFixed(1)} ${yOf(p.los + p.r1 * factor).toFixed(1)}`).join(' ')
-    const lower = [...profile.pts]
-      .reverse()
-      .map((p) => `L ${xOf(p.t).toFixed(1)} ${yOf(p.los - p.r1 * factor).toFixed(1)}`)
-      .join(' ')
-    return `${upper} ${lower} Z`
-  }
-
-  const fresnel1Path = useMemo(() => fresnelPolygon(1), [profile.pts, elevRange, profile.minElev])
-  const fresnel60Path = useMemo(() => fresnelPolygon(0.6), [profile.pts, elevRange, profile.minElev])
+  const { terrainPath, terrainStroke, fresnel1Path, fresnel60Path } = useMemo(() => {
+    const px = (t: number) => padL + t * plotW
+    const py = (elev: number) => padT + (1 - (elev - profile.minElev) / elevRange) * plotH
+    const stroke = profile.pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${px(p.t).toFixed(1)} ${py(p.terrain).toFixed(1)}`).join(' ')
+    const fill = `${stroke} L ${px(1).toFixed(1)} ${H} L ${px(0).toFixed(1)} ${H} Z`
+    const fresnel = (factor: number) => {
+      const upper = profile.pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${px(p.t).toFixed(1)} ${py(p.los + p.r1 * factor).toFixed(1)}`).join(' ')
+      const lower = [...profile.pts]
+        .reverse()
+        .map((p) => `L ${px(p.t).toFixed(1)} ${py(p.los - p.r1 * factor).toFixed(1)}`)
+        .join(' ')
+      return `${upper} ${lower} Z`
+    }
+    return {
+      terrainPath: fill,
+      terrainStroke: stroke,
+      fresnel1Path: fresnel(1),
+      fresnel60Path: fresnel(0.6),
+    }
+  }, [profile.pts, profile.minElev, elevRange, padL, padT, plotW, plotH, H])
 
   const yTicks = useMemo(() => {
     const step = elevRange > 300 ? 100 : elevRange > 120 ? 50 : elevRange > 50 ? 25 : 10
@@ -318,9 +335,9 @@ export function RfLinkProfileDock({
   const linkDirty = Boolean(link && !link.derived && (linkKind !== link.kind || (linkLabel.trim() || null) !== (link.label || null)))
 
   return (
-    <div className="pointer-events-auto absolute bottom-3 left-1/2 z-[560] w-[min(1120px,calc(100%-1.5rem))] -translate-x-1/2 rounded-2xl border border-slate-700/80 bg-[#0d1119]/95 text-slate-100 shadow-2xl backdrop-blur-md animate-fade-in">
+    <div className="pointer-events-auto absolute bottom-2 sm:bottom-3 left-1/2 z-[560] flex max-h-[75dvh] sm:max-h-[82dvh] w-[min(1120px,calc(100%-1rem))] sm:w-[min(1120px,calc(100%-1.5rem))] -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-slate-700/80 bg-[#0d1119]/95 text-slate-100 shadow-2xl backdrop-blur-md animate-fade-in">
       {/* Encabezado unificado con métricas SNMP, estado Fresnel y acciones del enlace */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 px-4 py-2">
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 px-3 sm:px-4 py-2">
         <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
           {onBackToInspector && (
             <button
@@ -346,12 +363,12 @@ export function RfLinkProfileDock({
             {formatDistance(distanceM)} · {freqMhz} MHz / {channelWidth} MHz
           </span>
           {liveCcq != null && (
-            <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-mono text-emerald-300">
+            <span className="hidden sm:inline-flex rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-mono text-emerald-300">
               CCQ {liveCcq.toFixed(0)}%
             </span>
           )}
           {(liveRxBps != null || liveTxBps != null) && (
-            <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-mono text-sky-300">
+            <span className="hidden sm:inline-flex rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-mono text-sky-300">
               ↓{formatBps(liveRxBps)} {liveTxBps != null ? `· ↑${formatBps(liveTxBps)}` : ''}
             </span>
           )}
@@ -480,7 +497,7 @@ export function RfLinkProfileDock({
       )}
 
       {!minimized && (
-        <div className="grid grid-cols-1 gap-3 p-3 lg:grid-cols-[260px_1fr_260px]">
+        <div className="overflow-y-auto overscroll-contain grid grid-cols-1 gap-2.5 sm:gap-3 p-2.5 sm:p-3 lg:grid-cols-[260px_1fr_260px]">
           {/* Columna izquierda: AP / Origen */}
           <div className="flex flex-col justify-between rounded-xl border border-slate-800 bg-[#131823] p-3 space-y-2.5">
             <div className="space-y-1.5">
@@ -491,6 +508,24 @@ export function RfLinkProfileDock({
                   {source.ip && <div className="font-mono text-[10px] text-sky-400">{source.ip}</div>}
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
+                  {onStartMoveNode && (
+                    <button
+                      type="button"
+                      onClick={() => onStartMoveNode(source.nodeType, source.nodeId, source.name)}
+                      className={`rounded-lg p-1.5 transition-colors ${
+                        movingNodeKey === source.id
+                          ? 'bg-sky-500/25 text-sky-300 ring-1 ring-sky-400/60'
+                          : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700 hover:text-white'
+                      }`}
+                      title={
+                        movingNodeKey === source.id
+                          ? 'Haz clic en el mapa para ubicar este extremo (Esc para cancelar)'
+                          : 'Mover ubicación en el mapa'
+                      }
+                    >
+                      <Move className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                   {onFocusNode && (
                     <button
                       type="button"
@@ -724,7 +759,7 @@ export function RfLinkProfileDock({
                   {targets.length > 1 ? (
                     <select
                       value={target.id}
-                      onChange={(e) => setTargetId(e.target.value)}
+                      onChange={(e) => onSelectTargetId(e.target.value)}
                       className="mt-0.5 w-full rounded bg-slate-900 px-1.5 py-0.5 text-xs font-bold text-white border border-slate-700 cursor-pointer"
                     >
                       {targets.map((t, idx) => (
@@ -739,6 +774,24 @@ export function RfLinkProfileDock({
                   {target.ip && <div className="font-mono text-[10px] text-teal-400">{target.ip}</div>}
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
+                  {onStartMoveNode && (
+                    <button
+                      type="button"
+                      onClick={() => onStartMoveNode(target.nodeType, target.nodeId, target.name)}
+                      className={`rounded-lg p-1.5 transition-colors ${
+                        movingNodeKey === target.id
+                          ? 'bg-sky-500/25 text-sky-300 ring-1 ring-sky-400/60'
+                          : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700 hover:text-white'
+                      }`}
+                      title={
+                        movingNodeKey === target.id
+                          ? 'Haz clic en el mapa para ubicar este extremo (Esc para cancelar)'
+                          : 'Mover ubicación en el mapa'
+                      }
+                    >
+                      <Move className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                   {onFocusNode && (
                     <button
                       type="button"

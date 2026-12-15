@@ -1,27 +1,24 @@
 /**
- * FiltersPanel — Panel flotante izquierdo colapsable con capas visibles, visualización, mapa base y lienzo.
+ * FiltersPanel — Panel flotante colapsable con tema, mapa base, lienzo,
+ * visualización contextual y capas visibles con control individual por dispositivo.
  */
+import { useMemo, useState } from 'react'
 import {
   ArrowDown,
   ArrowRight,
-  Compass,
+  ChevronDown,
+  ChevronRight,
   Eye,
   EyeOff,
   LayoutGrid,
   Map as MapIcon,
-  Monitor,
-  Moon,
   RotateCcw,
-  Sun,
+  Search,
   X,
 } from 'lucide-react'
-import type {
-  CanvasTheme,
-  MapFiltersState,
-  MapStyle,
-  ViewMode,
-} from '../types'
-import { DEFAULT_FILTERS } from '../types'
+import type { MapFiltersState, MapStyle, ViewMode } from '../types'
+import { DEFAULT_FILTERS, statusHex } from '../types'
+import type { DeviceLayerKey, LayerDeviceEntry } from '../utils/mapHelpers'
 
 interface Props {
   open: boolean
@@ -30,8 +27,6 @@ interface Props {
   onChange: (next: MapFiltersState) => void
   mapStyle: MapStyle
   onMapStyleChange: (s: MapStyle) => void
-  canvasTheme: CanvasTheme
-  onCanvasThemeChange: (t: CanvasTheme) => void
   viewMode: ViewMode
   counts: {
     load_balancers: number
@@ -41,13 +36,13 @@ interface Props {
     clients: number
     links: number
   }
+  layerDevices: Record<DeviceLayerKey, LayerDeviceEntry[]>
   onAutoLayout: () => void
   hasCustomPositions: boolean
 }
 
 const MAP_STYLES: { id: MapStyle; label: string }[] = [
   { id: 'streets', label: 'OpenStreetMap' },
-  { id: 'dark', label: 'Oscuro NOC' },
   { id: 'satellite', label: 'Satélite' },
   { id: 'topo', label: 'Relieve' },
 ]
@@ -59,33 +54,99 @@ export function FiltersPanel({
   onChange,
   mapStyle,
   onMapStyleChange,
-  canvasTheme,
-  onCanvasThemeChange,
   viewMode,
   counts,
+  layerDevices,
   onAutoLayout,
   hasCustomPositions,
 }: Props) {
+  const [expandedLayers, setExpandedLayers] = useState<Partial<Record<DeviceLayerKey, boolean>>>({})
+  const [layerSearch, setLayerSearch] = useState<Partial<Record<DeviceLayerKey, string>>>({})
+
+  const hiddenSet = useMemo(() => new Set(filters.hiddenNodes ?? []), [filters.hiddenNodes])
+
   if (!open) return null
 
+  const toggleExpand = (key: DeviceLayerKey) => {
+    setExpandedLayers((prev) => ({ ...prev, [key]: !prev[key] }))
+  }
+
   const toggleLayer = (key: keyof MapFiltersState['layers']) => {
+    const currentlyOn = filters.layers[key]
+    if (!currentlyOn && key !== 'links') {
+      const deviceKeys = new Set(layerDevices[key].map((d) => d.key))
+      onChange({
+        ...filters,
+        layers: { ...filters.layers, [key]: true },
+        hiddenNodes: (filters.hiddenNodes ?? []).filter((k) => !deviceKeys.has(k)),
+      })
+      return
+    }
     onChange({
       ...filters,
-      layers: { ...filters.layers, [key]: !filters.layers[key] },
+      layers: { ...filters.layers, [key]: !currentlyOn },
     })
   }
 
-  const layerItems: { key: keyof MapFiltersState['layers']; label: string; color: string; count: number }[] = [
+  const toggleDevice = (layerKey: DeviceLayerKey, nodeKey: string) => {
+    const layerOn = filters.layers[layerKey]
+    const nextHidden = new Set(filters.hiddenNodes ?? [])
+
+    if (!layerOn) {
+      for (const d of layerDevices[layerKey]) {
+        if (d.key !== nodeKey) nextHidden.add(d.key)
+      }
+      nextHidden.delete(nodeKey)
+      onChange({
+        ...filters,
+        layers: { ...filters.layers, [layerKey]: true },
+        hiddenNodes: Array.from(nextHidden),
+      })
+      return
+    }
+
+    if (nextHidden.has(nodeKey)) nextHidden.delete(nodeKey)
+    else nextHidden.add(nodeKey)
+
+    onChange({
+      ...filters,
+      hiddenNodes: Array.from(nextHidden),
+    })
+  }
+
+  const setAllInLayer = (layerKey: DeviceLayerKey, visible: boolean) => {
+    const nextHidden = new Set(filters.hiddenNodes ?? [])
+    if (visible) {
+      for (const d of layerDevices[layerKey]) nextHidden.delete(d.key)
+      onChange({
+        ...filters,
+        layers: { ...filters.layers, [layerKey]: true },
+        hiddenNodes: Array.from(nextHidden),
+      })
+    } else {
+      for (const d of layerDevices[layerKey]) nextHidden.add(d.key)
+      onChange({
+        ...filters,
+        hiddenNodes: Array.from(nextHidden),
+      })
+    }
+  }
+
+  const deviceLayerItems: { key: DeviceLayerKey; label: string; color: string; count: number }[] = [
     { key: 'load_balancers', label: 'Balanceadores', color: 'bg-violet-400', count: counts.load_balancers },
     { key: 'routers', label: 'Routers', color: 'bg-blue-400', count: counts.routers },
     { key: 'aps', label: 'APs Sectoriales', color: 'bg-orange-400', count: counts.aps },
     { key: 'ptp', label: 'Enlaces PtP / Estaciones', color: 'bg-teal-400', count: counts.ptp },
     { key: 'clients', label: 'Clientes', color: 'bg-emerald-400', count: counts.clients },
-    { key: 'links', label: 'Conexiones / Enlaces', color: 'bg-cyan-400', count: counts.links },
   ]
 
+  const linksOn = filters.layers.links
+  const showSectorsOption = (viewMode === 'map' || viewMode === 'split') && filters.medium !== 'fiber'
+  const showTrafficOption = viewMode === 'topology' || viewMode === 'split'
+
   return (
-    <aside className="absolute left-3 top-[68px] bottom-3 z-[550] w-72 overflow-y-auto rounded-xl border border-border/70 bg-card/95 p-4 shadow-2xl backdrop-blur-md space-y-5 animate-fade-in">
+    <aside className="absolute inset-x-2 bottom-2 top-auto z-[550] max-h-[68dvh] overflow-y-auto rounded-2xl border border-border/70 bg-card/95 p-3.5 sm:p-4 shadow-2xl backdrop-blur-md space-y-4 sm:space-y-5 animate-fade-in md:inset-x-auto md:left-auto md:right-3 md:top-[68px] md:bottom-3 md:max-h-none md:w-72 md:rounded-xl">
+      <div className="mx-auto -mt-1 mb-1 h-1 w-10 rounded-full bg-border/80 md:hidden" />
       <div className="flex items-center justify-between border-b border-border/50 pb-2.5">
         <span className="text-xs font-semibold uppercase tracking-wider text-foreground">Capas y Visualización</span>
         <div className="flex items-center gap-1">
@@ -96,9 +157,9 @@ export function FiltersPanel({
                 ...filters,
                 layers: { ...DEFAULT_FILTERS.layers },
                 showSectors: DEFAULT_FILTERS.showSectors,
-                showLabels: DEFAULT_FILTERS.showLabels,
                 showTraffic: DEFAULT_FILTERS.showTraffic,
                 layoutDirection: DEFAULT_FILTERS.layoutDirection,
+                hiddenNodes: [],
               })
             }
             className="rounded-md p-1 text-muted-foreground hover:bg-secondary/70 hover:text-foreground"
@@ -116,74 +177,6 @@ export function FiltersPanel({
         </div>
       </div>
 
-      {/* Capas visibles */}
-      <div className="space-y-2">
-        <label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Capas visibles</label>
-        <div className="space-y-1">
-          {layerItems.map((item) => {
-            const on = filters.layers[item.key]
-            return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => toggleLayer(item.key)}
-                className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
-                  on
-                    ? 'border-border/70 bg-secondary/50 text-foreground'
-                    : 'border-transparent bg-transparent text-muted-foreground/60 hover:bg-secondary/30'
-                }`}
-              >
-                <span className="flex items-center gap-2">
-                  <span className={`h-2 w-2 rounded-full ${on ? item.color : 'bg-slate-600'}`} />
-                  <span>{item.label}</span>
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="font-mono text-[10px] text-muted-foreground">{item.count}</span>
-                  {on ? <Eye className="h-3 w-3 text-brand-400" /> : <EyeOff className="h-3 w-3" />}
-                </span>
-              </button>
-            )
-          })}
-        </div>
-      </div>
-
-      {/* Opciones visuales */}
-      <div className="space-y-2">
-        <label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Visualización</label>
-        <div className="space-y-1.5 text-xs">
-          <label className="flex items-center justify-between rounded-lg bg-secondary/30 px-2.5 py-1.5 cursor-pointer">
-            <span className="flex items-center gap-2 text-foreground">
-              <Compass className="h-3.5 w-3.5 text-orange-400" />
-              Conos de cobertura (AP)
-            </span>
-            <input
-              type="checkbox"
-              checked={filters.showSectors}
-              onChange={(e) => onChange({ ...filters, showSectors: e.target.checked })}
-              className="accent-primary cursor-pointer"
-            />
-          </label>
-          <label className="flex items-center justify-between rounded-lg bg-secondary/30 px-2.5 py-1.5 cursor-pointer">
-            <span className="text-foreground">Etiquetas en enlaces</span>
-            <input
-              type="checkbox"
-              checked={filters.showLabels}
-              onChange={(e) => onChange({ ...filters, showLabels: e.target.checked })}
-              className="accent-primary cursor-pointer"
-            />
-          </label>
-          <label className="flex items-center justify-between rounded-lg bg-secondary/30 px-2.5 py-1.5 cursor-pointer">
-            <span className="text-foreground">Animar tráfico activo</span>
-            <input
-              type="checkbox"
-              checked={filters.showTraffic}
-              onChange={(e) => onChange({ ...filters, showTraffic: e.target.checked })}
-              className="accent-primary cursor-pointer"
-            />
-          </label>
-        </div>
-      </div>
-
       {/* Estilo de mapa base */}
       {(viewMode === 'map' || viewMode === 'split') && (
         <div className="space-y-2">
@@ -191,12 +184,14 @@ export function FiltersPanel({
             <MapIcon className="h-3.5 w-3.5" /> Mapa base
           </label>
           <div className="grid grid-cols-2 gap-1.5">
-            {MAP_STYLES.map((st) => (
+            {MAP_STYLES.map((st, idx) => (
               <button
                 key={st.id}
                 type="button"
                 onClick={() => onMapStyleChange(st.id)}
                 className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                  idx === 0 ? 'col-span-2' : ''
+                } ${
                   mapStyle === st.id
                     ? 'border-primary/60 bg-primary/15 text-primary'
                     : 'border-border/50 bg-secondary/30 text-muted-foreground hover:text-foreground'
@@ -247,39 +242,219 @@ export function FiltersPanel({
           >
             <LayoutGrid className="h-3.5 w-3.5" /> Auto-organizar lienzo
           </button>
+        </div>
+      )}
 
-          <div className="pt-1 space-y-1.5">
-            <label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Tema del lienzo
-            </label>
-            <div className="grid grid-cols-3 gap-1 rounded-lg bg-secondary/60 p-1">
-              {(
-                [
-                  { id: 'dark', label: 'Oscuro', icon: Moon },
-                  { id: 'light', label: 'Claro', icon: Sun },
-                  { id: 'system', label: 'Sistema', icon: Monitor },
-                ] as const
-              ).map((t) => {
-                const Icon = t.icon
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => onCanvasThemeChange(t.id)}
-                    className={`flex items-center justify-center gap-1 rounded-md py-1 text-[11px] font-medium transition-colors ${
-                      canvasTheme === t.id
-                        ? 'bg-primary text-primary-foreground shadow-sm'
-                        : 'text-muted-foreground hover:text-foreground'
-                    }`}
-                  >
-                    <Icon className="h-3 w-3" /> {t.label}
-                  </button>
-                )
-              })}
-            </div>
+      {/* Opciones visuales (según vista activa: Mapa vs Topología) */}
+      {(showSectorsOption || showTrafficOption) && (
+        <div className="space-y-2">
+          <label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Visualización</label>
+          <div className="space-y-1.5 text-xs">
+            {showSectorsOption && (
+              <label className="flex items-center justify-between rounded-lg bg-secondary/30 px-2.5 py-1.5 cursor-pointer">
+                <span className="text-foreground">Conos de cobertura</span>
+                <input
+                  type="checkbox"
+                  checked={filters.showSectors}
+                  onChange={(e) => onChange({ ...filters, showSectors: e.target.checked })}
+                  className="accent-primary cursor-pointer"
+                />
+              </label>
+            )}
+            {showTrafficOption && (
+              <label className="flex items-center justify-between rounded-lg bg-secondary/30 px-2.5 py-1.5 cursor-pointer">
+                <span className="text-foreground">Animar tráfico activo</span>
+                <input
+                  type="checkbox"
+                  checked={filters.showTraffic}
+                  onChange={(e) => onChange({ ...filters, showTraffic: e.target.checked })}
+                  className="accent-primary cursor-pointer"
+                />
+              </label>
+            )}
           </div>
         </div>
       )}
+
+      {/* Capas visibles (expandibles por dispositivo) */}
+      <div className="space-y-2">
+        <label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Capas visibles</label>
+        <div className="space-y-1">
+          {deviceLayerItems.map((item) => {
+            const on = filters.layers[item.key]
+            const devices = layerDevices[item.key]
+            const visibleCount = on ? devices.filter((d) => !hiddenSet.has(d.key)).length : 0
+            const hasPartialHidden = on && devices.length > 0 && visibleCount < devices.length
+            const expanded = Boolean(expandedLayers[item.key]) && devices.length > 0
+            const query = (layerSearch[item.key] ?? '').trim().toLowerCase()
+            const filteredDevices = query
+              ? devices.filter(
+                  (d) =>
+                    d.name.toLowerCase().includes(query) ||
+                    (d.sub && d.sub.toLowerCase().includes(query)),
+                )
+              : devices
+
+            return (
+              <div key={item.key} className="space-y-1">
+                <div
+                  className={`flex w-full items-center justify-between rounded-lg border px-2 py-1.5 text-xs transition-colors ${
+                    on && visibleCount > 0
+                      ? 'border-border/70 bg-secondary/50 text-foreground'
+                      : on
+                        ? 'border-border/50 bg-secondary/30 text-muted-foreground'
+                        : 'border-transparent bg-transparent text-muted-foreground/60 hover:bg-secondary/30'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => (devices.length > 0 ? toggleExpand(item.key) : toggleLayer(item.key))}
+                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                    title={devices.length > 0 ? 'Desplegar dispositivos de esta capa' : undefined}
+                  >
+                    {devices.length > 0 ? (
+                      expanded ? (
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                      ) : (
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                      )
+                    ) : (
+                      <span className="w-3.5 shrink-0" />
+                    )}
+                    <span className={`h-2 w-2 shrink-0 rounded-full ${on && visibleCount > 0 ? item.color : 'bg-slate-600'}`} />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+
+                  <div className="flex items-center gap-1.5 pl-1 shrink-0">
+                    <span
+                      className={`font-mono text-[10px] ${
+                        hasPartialHidden ? 'text-amber-300 font-semibold' : 'text-muted-foreground'
+                      }`}
+                    >
+                      {hasPartialHidden ? `${visibleCount}/${devices.length}` : item.count}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => toggleLayer(item.key)}
+                      className="rounded p-0.5 hover:bg-secondary/80 transition-colors"
+                      title={on ? `Ocultar todos (${item.label})` : `Mostrar todos (${item.label})`}
+                    >
+                      {on && (devices.length === 0 || visibleCount > 0) ? (
+                        <Eye className="h-3.5 w-3.5 text-brand-400" />
+                      ) : (
+                        <EyeOff className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {expanded && (
+                  <div className="ml-2.5 border-l border-border/60 pl-2 py-1 space-y-1">
+                    {devices.length > 1 && (
+                      <div className="flex items-center justify-between gap-1 px-1 pb-0.5 text-[10px]">
+                        <span className="text-muted-foreground">
+                          {visibleCount} de {devices.length} visibles
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setAllInLayer(item.key, true)}
+                            className="text-brand-400 hover:underline"
+                          >
+                            Todos
+                          </button>
+                          <span className="text-border">·</span>
+                          <button
+                            type="button"
+                            onClick={() => setAllInLayer(item.key, false)}
+                            className="text-muted-foreground hover:text-foreground hover:underline"
+                          >
+                            Ninguno
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {devices.length > 6 && (
+                      <div className="relative">
+                        <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
+                        <input
+                          type="text"
+                          value={layerSearch[item.key] ?? ''}
+                          onChange={(e) =>
+                            setLayerSearch((prev) => ({ ...prev, [item.key]: e.target.value }))
+                          }
+                          placeholder={`Filtrar ${item.label.toLowerCase()}...`}
+                          className="w-full rounded-md border border-border/60 bg-background/60 py-1 pl-6 pr-2 text-[11px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus:outline-none"
+                        />
+                      </div>
+                    )}
+
+                    <div className="max-h-48 overflow-y-auto space-y-0.5 pr-0.5">
+                      {filteredDevices.length === 0 ? (
+                        <p className="px-2 py-1.5 text-[11px] text-muted-foreground">Sin coincidencias.</p>
+                      ) : (
+                        filteredDevices.map((dev) => {
+                          const devVisible = on && !hiddenSet.has(dev.key)
+                          const dotColor = dev.status ? statusHex(dev.status) : undefined
+                          return (
+                            <button
+                              key={dev.key}
+                              type="button"
+                              onClick={() => toggleDevice(item.key, dev.key)}
+                              className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-[11px] transition-colors ${
+                                devVisible
+                                  ? 'bg-secondary/35 text-foreground hover:bg-secondary/65'
+                                  : 'text-muted-foreground/55 hover:bg-secondary/25 hover:text-muted-foreground'
+                              }`}
+                              title={devVisible ? `Ocultar ${dev.name}` : `Mostrar ${dev.name}`}
+                            >
+                              <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                                <span
+                                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                  style={{
+                                    backgroundColor: devVisible ? dotColor ?? '#94a3b8' : '#475569',
+                                  }}
+                                />
+                                <span className="truncate font-medium">{dev.name}</span>
+                              </span>
+                              {devVisible ? (
+                                <Eye className="h-3 w-3 shrink-0 text-brand-400" />
+                              ) : (
+                                <EyeOff className="h-3 w-3 shrink-0" />
+                              )}
+                            </button>
+                          )
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+
+          {/* Conexiones / Enlaces */}
+          <button
+            type="button"
+            onClick={() => toggleLayer('links')}
+            className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
+              linksOn
+                ? 'border-border/70 bg-secondary/50 text-foreground'
+                : 'border-transparent bg-transparent text-muted-foreground/60 hover:bg-secondary/30'
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <span className={`h-2 w-2 rounded-full ${linksOn ? 'bg-cyan-400' : 'bg-slate-600'}`} />
+              <span>Conexiones / Enlaces</span>
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="font-mono text-[10px] text-muted-foreground">{counts.links}</span>
+              {linksOn ? <Eye className="h-3.5 w-3.5 text-brand-400" /> : <EyeOff className="h-3.5 w-3.5" />}
+            </span>
+          </button>
+        </div>
+      </div>
     </aside>
   )
 }

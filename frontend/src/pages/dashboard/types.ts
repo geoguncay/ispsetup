@@ -1,6 +1,6 @@
 /** Tipos de las respuestas de /api/dashboard/*. Reflejan backend/app/schemas/dashboard.py. */
 
-export type DeviceStatus = 'online' | 'offline' | 'tunnel_down' | 'degraded' | 'unknown'
+export type DeviceStatus = 'online' | 'offline' | 'tunnel_down' | 'degraded' | 'no_internet' | 'unknown'
 
 export interface StatusCounts {
   total: number
@@ -8,6 +8,7 @@ export interface StatusCounts {
   offline: number
   tunnel_down: number
   degraded: number
+  no_internet?: number
   unknown: number
 }
 

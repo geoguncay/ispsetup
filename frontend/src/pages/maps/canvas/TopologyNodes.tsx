@@ -325,11 +325,3 @@ export const ClientNode = memo(function ClientNode({ data, selected }: NodeProps
     </div>
   )
 })
-
-export const TOPOLOGY_NODE_TYPES = {
-  loadBalancer: LoadBalancerNode,
-  router: RouterNode,
-  accessPoint: AccessPointNode,
-  clientGroup: ClientGroupNode,
-  client: ClientNode,
-}

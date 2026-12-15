@@ -41,8 +41,12 @@ export function filterSnapshot(
   }
 
   const includedSet = includedNodes && includedNodes.length > 0 ? new Set(includedNodes) : null
-  const isIncluded = (type: 'load_balancer' | 'router' | 'ap' | 'client', id: string) =>
-    !includedSet || includedSet.has(makeNodeKey(type, id))
+  const hiddenSet = filters.hiddenNodes && filters.hiddenNodes.length > 0 ? new Set(filters.hiddenNodes) : null
+  const isIncluded = (type: 'load_balancer' | 'router' | 'ap' | 'client', id: string) => {
+    const key = makeNodeKey(type, id)
+    if (hiddenSet?.has(key)) return false
+    return !includedSet || includedSet.has(key)
+  }
 
   // Detectar qué APs pertenecen a enlaces PtP
   const ptpApIds = new Set<string>()
@@ -108,7 +112,7 @@ export function filterSnapshot(
     }
   }
 
-  let accessPoints = snapshot.access_points.filter((ap) => {
+  const accessPoints = snapshot.access_points.filter((ap) => {
     if (!isIncluded('ap', ap.id)) return false
     if (filters.medium === 'fiber') return false
     if (filters.routerId && !apConnectedToRouter.has(ap.id)) return false

@@ -45,6 +45,7 @@ from app.schemas.map_topology import (
     TopologySnapshotRead,
 )
 from app.services.load_balancer.health import get_cached_load_balancer_status
+from app.services.map_coords import resolve_device_coordinates
 from app.services.router.health import get_cached_router_status
 
 router = APIRouter(prefix="/map", tags=["map"])
@@ -134,6 +135,7 @@ async def get_topology_snapshot(db: DBSession, _: AdminOrTechnician) -> Topology
         asyncio.gather(*(_safe_lb_status(str(lb.id)) for lb in load_balancers)),
         asyncio.gather(*(_safe_router_status(str(r.id)) for r in routers)),
     )
+    device_coords = resolve_device_coordinates(load_balancers, routers, aps)
 
     # Conteos agregados de clientes por router y por AP
     router_client_total: dict[uuid.UUID, int] = {}
@@ -163,6 +165,7 @@ async def get_topology_snapshot(db: DBSession, _: AdminOrTechnician) -> Topology
         st = cached.status if cached else "unknown"
         wan_links = lb.wan_links if isinstance(lb.wan_links, list) else []
         lan_links = lb.lan_links if isinstance(lb.lan_links, list) else []
+        lb_coords = device_coords.get(f"load_balancer:{lb.id}")
         lb_items.append(
             SnapshotLoadBalancer(
                 id=lb.id,
@@ -173,8 +176,8 @@ async def get_topology_snapshot(db: DBSession, _: AdminOrTechnician) -> Topology
                 algorithm=lb.algorithm or "pcc",
                 status=st,
                 uptime=cached.uptime if cached else None,
-                latitude=lb.latitude,
-                longitude=lb.longitude,
+                latitude=lb_coords[0] if lb_coords else None,
+                longitude=lb_coords[1] if lb_coords else None,
                 site_id=lb.site_id,
                 site_name=lb.site_name,
                 wan_count=len(wan_links),
@@ -183,14 +186,20 @@ async def get_topology_snapshot(db: DBSession, _: AdminOrTechnician) -> Topology
                 lan_links=lan_links,
             )
         )
-        if st in ("offline", "tunnel_down"):
+        if st in ("offline", "tunnel_down", "no_internet"):
             alerts.append(
                 SnapshotAlert(
                     code=f"lb_offline:{lb.id}",
                     severity="critical",
                     node_key=f"load_balancer:{lb.id}",
                     node_name=lb.name,
-                    message="Balanceador fuera de línea" if st == "offline" else "Túnel del balanceador caído",
+                    message=(
+                        "Balanceador sin salida a Internet"
+                        if st == "no_internet"
+                        else "Balanceador fuera de línea"
+                        if st == "offline"
+                        else "Túnel del balanceador caído"
+                    ),
                 )
             )
         elif st == "degraded":
@@ -209,6 +218,7 @@ async def get_topology_snapshot(db: DBSession, _: AdminOrTechnician) -> Topology
     for r, cached in zip(routers, router_statuses):
         router_ids.add(r.id)
         st = cached.status if cached else "unknown"
+        r_coords = device_coords.get(f"router:{r.id}")
         router_items.append(
             SnapshotRouter(
                 id=r.id,
@@ -219,8 +229,8 @@ async def get_topology_snapshot(db: DBSession, _: AdminOrTechnician) -> Topology
                 status=st,
                 uptime=cached.uptime if cached else None,
                 ros_version=cached.ros_version if cached else None,
-                latitude=r.latitude,
-                longitude=r.longitude,
+                latitude=r_coords[0] if r_coords else None,
+                longitude=r_coords[1] if r_coords else None,
                 site_id=r.site_id,
                 site_name=r.site_name,
                 uplink_type=r.uplink_type,
@@ -231,14 +241,20 @@ async def get_topology_snapshot(db: DBSession, _: AdminOrTechnician) -> Topology
                 online_client_count=router_client_online.get(r.id, 0),
             )
         )
-        if st in ("offline", "tunnel_down"):
+        if st in ("offline", "tunnel_down", "no_internet"):
             alerts.append(
                 SnapshotAlert(
                     code=f"router_offline:{r.id}",
                     severity="critical",
                     node_key=f"router:{r.id}",
                     node_name=r.name,
-                    message="Router fuera de línea" if st == "offline" else "Túnel del router caído",
+                    message=(
+                        "Router sin salida a Internet"
+                        if st == "no_internet"
+                        else "Router fuera de línea"
+                        if st == "offline"
+                        else "Túnel del router caído"
+                    ),
                 )
             )
         elif st == "degraded":
@@ -260,6 +276,7 @@ async def get_topology_snapshot(db: DBSession, _: AdminOrTechnician) -> Topology
         st = st_row.status if st_row and st_row.status else "unknown"
         signal = st_row.signal_dbm if st_row else None
         ccq = st_row.ccq if st_row else None
+        ap_coords = device_coords.get(f"ap:{ap.id}")
         ap_items.append(
             SnapshotAccessPoint(
                 id=ap.id,
@@ -275,8 +292,8 @@ async def get_topology_snapshot(db: DBSession, _: AdminOrTechnician) -> Topology
                 rotation_deg=ap.rotation_deg or 0,
                 beamwidth_deg=ap.beamwidth_deg,
                 coverage_radius_m=ap.coverage_radius_m,
-                latitude=ap.latitude,
-                longitude=ap.longitude,
+                latitude=ap_coords[0] if ap_coords else None,
+                longitude=ap_coords[1] if ap_coords else None,
                 site_id=ap.site_id,
                 site_name=ap.site_name,
                 router_id=ap.router_id,

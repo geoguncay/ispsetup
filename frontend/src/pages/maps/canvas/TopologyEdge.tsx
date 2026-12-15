@@ -79,7 +79,3 @@ export function TopologyEdge({
     </>
   )
 }
-
-export const TOPOLOGY_EDGE_TYPES = {
-  topology: TopologyEdge,
-}

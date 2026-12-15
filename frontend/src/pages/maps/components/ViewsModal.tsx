@@ -13,6 +13,7 @@ import {
   type ViewMode,
 } from '../types'
 import type { MapViewPayload } from '../hooks/useMapViews'
+import { extractApiError } from '../utils/mapHelpers'
 
 interface Props {
   open: boolean
@@ -85,8 +86,8 @@ export function ViewsModal({
       setIsDefault(false)
       setCuratedOnly(false)
       setSelectedNodes(new Set())
-    } catch (err: any) {
-      setError(err?.response?.data?.detail ?? 'No se pudo guardar la vista')
+    } catch (err) {
+      setError(extractApiError(err, 'No se pudo guardar la vista'))
     }
   }
 

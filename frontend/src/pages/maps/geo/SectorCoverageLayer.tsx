@@ -1,22 +1,38 @@
 /**
  * SectorCoverageLayer — Cobertura RF estilo UISP (Weak → Strong) con contorno punteado,
  * atenuación FSPL + patrón de antena + bloqueo real por terreno vía /api/map/elevation.
+ * En modo edición (editable), muestra handles arrastrables para girar, extender el alcance
+ * y ajustar la apertura (beamwidth) del cono directamente sobre el mapa.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import L from 'leaflet'
 import { useQuery } from '@tanstack/react-query'
-import { CircleMarker, ImageOverlay, Polygon } from 'react-leaflet'
+import { CircleMarker, ImageOverlay, Marker, Polygon, Polyline, Tooltip } from 'react-leaflet'
 import api from '@/services/api'
+import { bearingDeg } from '../radio/geo'
+import { formatDistance, haversineMeters, type MapStyle, type SnapshotAccessPoint } from '../types'
 import { sectorPolygonPoints } from './mapTiles'
+import { nocSectorEdgeHandleIcon, nocSectorTipHandleIcon } from './nocIcons'
 import { destinationPoint, earthBulgeM, fsplDb, signalToHeatmapRgba, signedAngleDiff } from './rfPhysics'
-import type { MapStyle, SnapshotAccessPoint } from '../types'
+
+export interface SectorCoveragePatch {
+  rotation_deg: number
+  beamwidth_deg: number
+  coverage_radius_m: number
+}
 
 interface Props {
   ap: SnapshotAccessPoint
   lat: number
   lng: number
   mapStyle: MapStyle
+  isDarkTiles?: boolean
   selected: boolean
+  editable?: boolean
+  overrideCoverage?: SectorCoveragePatch | null
   onSelect: () => void
+  onPreviewCoverage?: (patch: SectorCoveragePatch) => void
+  onCommitCoverage?: (patch: SectorCoveragePatch) => void
 }
 
 const RAYS = 18
@@ -25,11 +41,61 @@ const CANVAS_PX = 240
 const DEFAULT_AP_HEIGHT_M = 12
 const DEFAULT_CPE_HEIGHT_M = 6
 
-export function SectorCoverageLayer({ ap, lat, lng, mapStyle, selected, onSelect }: Props) {
-  const rotation = ap.rotation_deg ?? 0
-  const beamwidth = ap.beamwidth_deg ?? 90
-  const radiusM = ap.coverage_radius_m ?? 1500
+function clampRadius(meters: number): number {
+  const snapped = Math.round(meters / 10) * 10
+  return Math.max(50, Math.min(100000, snapped))
+}
+
+function normalizeDeg(deg: number): number {
+  return ((Math.round(deg) % 360) + 360) % 360
+}
+
+function clampBeamwidth(deg: number): number {
+  const rounded = Math.round(deg)
+  if (rounded >= 352) return 360
+  return Math.max(10, Math.min(360, rounded))
+}
+
+export function SectorCoverageLayer({
+  ap,
+  lat,
+  lng,
+  mapStyle,
+  isDarkTiles,
+  selected,
+  editable = false,
+  overrideCoverage = null,
+  onSelect,
+  onPreviewCoverage,
+  onCommitCoverage,
+}: Props) {
+  const rotation = overrideCoverage?.rotation_deg ?? ap.rotation_deg ?? 0
+  const beamwidth = overrideCoverage?.beamwidth_deg ?? ap.beamwidth_deg ?? 90
+  const radiusM = overrideCoverage?.coverage_radius_m ?? ap.coverage_radius_m ?? 1500
   const freqMhz = ap.frequency_mhz ?? 5500
+
+  // Handle activo en arrastre: congelamos su prop `position` al punto inicial mientras Leaflet lo arrastra
+  // para evitar saltos; al soltarlo (`dragend`) se reubica exactamente sobre el nuevo arco.
+  const [activeDrag, setActiveDrag] = useState<{
+    handle: 'tip' | 'left' | 'right'
+    startPos: [number, number]
+  } | null>(null)
+  const isDragging = activeDrag !== null
+
+  const livePatchRef = useRef<SectorCoveragePatch>({
+    rotation_deg: rotation,
+    beamwidth_deg: beamwidth,
+    coverage_radius_m: radiusM,
+  })
+  useEffect(() => {
+    if (!isDragging) {
+      livePatchRef.current = {
+        rotation_deg: rotation,
+        beamwidth_deg: beamwidth,
+        coverage_radius_m: radiusM,
+      }
+    }
+  }, [isDragging, rotation, beamwidth, radiusM])
 
   // Malla polar (origen + RAYS x RINGS) para consultar elevación real del terreno
   const samplePoints = useMemo(() => {
@@ -60,16 +126,25 @@ export function SectorCoverageLayer({ ap, lat, lng, mapStyle, selected, onSelect
       const { data } = await api.post<{ elevations: number[] }>('/map/elevation', { points: samplePoints })
       return data.elevations
     },
+    enabled: !isDragging,
     staleTime: 10 * 60 * 1000,
     retry: 0,
   })
 
-  // Contorno punteado del sector + punto indicador de azimut en el arco exterior
+  // Contorno punteado del sector + puntos de control (punta de azimut y bordes laterales)
   const outline = useMemo(
     () => sectorPolygonPoints(lat, lng, rotation, beamwidth, radiusM, 32),
     [lat, lng, rotation, beamwidth, radiusM],
   )
   const azimuthTip = useMemo(() => destinationPoint(lat, lng, rotation, radiusM), [lat, lng, rotation, radiusM])
+  const leftEdgeTip = useMemo(
+    () => destinationPoint(lat, lng, rotation - beamwidth / 2, radiusM),
+    [lat, lng, rotation, beamwidth, radiusM],
+  )
+  const rightEdgeTip = useMemo(
+    () => destinationPoint(lat, lng, beamwidth >= 355 ? rotation + 90 : rotation + beamwidth / 2, radiusM),
+    [lat, lng, rotation, beamwidth, radiusM],
+  )
 
   // Bounding box exacto que envuelve al sector para el ImageOverlay
   const bounds = useMemo<[[number, number], [number, number]]>(() => {
@@ -92,15 +167,15 @@ export function SectorCoverageLayer({ ap, lat, lng, mapStyle, selected, onSelect
     ]
   }, [outline, lat, lng])
 
-  const [overlayUrl, setOverlayUrl] = useState<string | null>(null)
-
-  // Generar mapa de calor RF en canvas offscreen (FSPL + patrón sectorial + sombra de terreno)
-  useEffect(() => {
+  // Generar mapa de calor RF en canvas offscreen (se pausa durante el arrastre para mantener 60fps
+  // y evitar superponer el mapa de calor anterior mientras se mueve el cono)
+  const overlayUrl = useMemo<string | null>(() => {
+    if (isDragging || typeof document === 'undefined') return null
     const canvas = document.createElement('canvas')
     canvas.width = CANVAS_PX
     canvas.height = CANVAS_PX
     const ctx = canvas.getContext('2d')
-    if (!ctx) return
+    if (!ctx) return null
 
     const img = ctx.createImageData(CANVAS_PX, CANVAS_PX)
     const [[minLat, minLng], [maxLat, maxLng]] = bounds
@@ -195,10 +270,10 @@ export function SectorCoverageLayer({ ap, lat, lng, mapStyle, selected, onSelect
     }
 
     ctx.putImageData(img, 0, 0)
-    setOverlayUrl(canvas.toDataURL('image/png'))
-  }, [bounds, elevations, samplePoints.length, lat, lng, rotation, beamwidth, radiusM, freqMhz, ap.status, selected])
+    return canvas.toDataURL('image/png')
+  }, [isDragging, bounds, elevations, samplePoints.length, lat, lng, rotation, beamwidth, radiusM, freqMhz, ap.status, selected])
 
-  const isLightMap = mapStyle === 'streets' || mapStyle === 'topo'
+  const isLightMap = isDarkTiles !== undefined ? !isDarkTiles && mapStyle !== 'satellite' : mapStyle === 'streets' || mapStyle === 'topo'
   const outlineColor = selected
     ? isLightMap
       ? '#0284c7'
@@ -208,13 +283,45 @@ export function SectorCoverageLayer({ ap, lat, lng, mapStyle, selected, onSelect
       : '#e2e8f0'
   const haloColor = isLightMap ? '#ffffff' : '#020617'
 
+  const handleTipDrag = (ll: L.LatLng) => {
+    const next: SectorCoveragePatch = {
+      rotation_deg: normalizeDeg(bearingDeg([lat, lng], [ll.lat, ll.lng])),
+      beamwidth_deg: livePatchRef.current.beamwidth_deg,
+      coverage_radius_m: clampRadius(haversineMeters([lat, lng], [ll.lat, ll.lng])),
+    }
+    livePatchRef.current = next
+    onPreviewCoverage?.(next)
+  }
+
+  const handleEdgeDrag = (ll: L.LatLng) => {
+    const angleToHandle = bearingDeg([lat, lng], [ll.lat, ll.lng])
+    const halfAngle = Math.abs(signedAngleDiff(angleToHandle, livePatchRef.current.rotation_deg))
+    const next: SectorCoveragePatch = {
+      rotation_deg: livePatchRef.current.rotation_deg,
+      beamwidth_deg: clampBeamwidth(halfAngle * 2),
+      coverage_radius_m: livePatchRef.current.coverage_radius_m,
+    }
+    livePatchRef.current = next
+    onPreviewCoverage?.(next)
+  }
+
+  const finishDrag = () => {
+    const committed = livePatchRef.current
+    setActiveDrag(null)
+    onCommitCoverage?.(committed)
+  }
+
+  const tipPosition: [number, number] = activeDrag?.handle === 'tip' ? activeDrag.startPos : azimuthTip
+  const leftPosition: [number, number] = activeDrag?.handle === 'left' ? activeDrag.startPos : leftEdgeTip
+  const rightPosition: [number, number] = activeDrag?.handle === 'right' ? activeDrag.startPos : rightEdgeTip
+
   return (
     <>
       {overlayUrl && (
         <ImageOverlay
           url={overlayUrl}
           bounds={bounds}
-          opacity={0.56}
+          opacity={isDragging ? 0.16 : 0.56}
           pane="rf-coverage-pane"
         />
       )}
@@ -239,11 +346,34 @@ export function SectorCoverageLayer({ ap, lat, lng, mapStyle, selected, onSelect
           weight: selected ? 2.4 : 1.8,
           opacity: 0.95,
           dashArray: '6 5',
-          fillOpacity: 0,
+          fillColor: outlineColor,
+          fillOpacity: isDragging ? 0.16 : 0,
         }}
-        eventHandlers={{ click: onSelect }}
+        eventHandlers={{
+          click: (e) => {
+            L.DomEvent.stopPropagation(e)
+            onSelect()
+          },
+        }}
       />
-      {beamwidth < 355 && (
+
+      {/* Línea guía central y lectura en vivo mientras se gira / extiende el cono */}
+      {editable && isDragging && (
+        <Polyline
+          positions={[[lat, lng], azimuthTip]}
+          pane="rf-sector-outline-pane"
+          pathOptions={{
+            color: outlineColor,
+            weight: 1.8,
+            opacity: 0.85,
+            dashArray: '4 4',
+          }}
+          interactive={false}
+        />
+      )}
+
+      {/* Indicador pasivo de azimut cuando NO está en modo edición */}
+      {!editable && beamwidth < 355 && (
         <CircleMarker
           center={azimuthTip}
           radius={5}
@@ -256,6 +386,114 @@ export function SectorCoverageLayer({ ap, lat, lng, mapStyle, selected, onSelect
           }}
           interactive={false}
         />
+      )}
+
+      {/* Handles interactivos en modo edición: punta (girar + extender) y bordes laterales (apertura) */}
+      {editable && (
+        <>
+          <Marker
+            position={tipPosition}
+            icon={nocSectorTipHandleIcon()}
+            draggable
+            zIndexOffset={720}
+            eventHandlers={{
+              click: (e) => L.DomEvent.stopPropagation(e),
+              dragstart: () => {
+                livePatchRef.current = {
+                  rotation_deg: rotation,
+                  beamwidth_deg: beamwidth,
+                  coverage_radius_m: radiusM,
+                }
+                setActiveDrag({ handle: 'tip', startPos: azimuthTip })
+              },
+              drag: (e) => handleTipDrag(e.target.getLatLng()),
+              dragend: (e) => {
+                handleTipDrag(e.target.getLatLng())
+                finishDrag()
+              },
+            }}
+          >
+            <Tooltip
+              key={isDragging ? 'live' : 'idle'}
+              permanent={isDragging && activeDrag?.handle === 'tip'}
+              direction="top"
+              offset={[0, -14]}
+              className="noc-map-tooltip"
+            >
+              {isDragging
+                ? `${rotation}° · ${formatDistance(radiusM)} · ${beamwidth}°`
+                : 'Arrastra para girar y extender alcance'}
+            </Tooltip>
+          </Marker>
+
+          {beamwidth < 355 && (
+            <Marker
+              position={leftPosition}
+              icon={nocSectorEdgeHandleIcon()}
+              draggable
+              zIndexOffset={710}
+              eventHandlers={{
+                click: (e) => L.DomEvent.stopPropagation(e),
+                dragstart: () => {
+                  livePatchRef.current = {
+                    rotation_deg: rotation,
+                    beamwidth_deg: beamwidth,
+                    coverage_radius_m: radiusM,
+                  }
+                  setActiveDrag({ handle: 'left', startPos: leftEdgeTip })
+                },
+                drag: (e) => handleEdgeDrag(e.target.getLatLng()),
+                dragend: (e) => {
+                  handleEdgeDrag(e.target.getLatLng())
+                  finishDrag()
+                },
+              }}
+            >
+              <Tooltip
+                key={isDragging ? 'live' : 'idle'}
+                permanent={isDragging && activeDrag?.handle === 'left'}
+                direction="top"
+                offset={[0, -12]}
+                className="noc-map-tooltip"
+              >
+                {isDragging ? `Apertura ${beamwidth}°` : 'Arrastra para ajustar apertura'}
+              </Tooltip>
+            </Marker>
+          )}
+
+          <Marker
+            position={rightPosition}
+            icon={nocSectorEdgeHandleIcon()}
+            draggable
+            zIndexOffset={710}
+            eventHandlers={{
+              click: (e) => L.DomEvent.stopPropagation(e),
+              dragstart: () => {
+                livePatchRef.current = {
+                  rotation_deg: rotation,
+                  beamwidth_deg: beamwidth,
+                  coverage_radius_m: radiusM,
+                }
+                setActiveDrag({ handle: 'right', startPos: rightEdgeTip })
+              },
+              drag: (e) => handleEdgeDrag(e.target.getLatLng()),
+              dragend: (e) => {
+                handleEdgeDrag(e.target.getLatLng())
+                finishDrag()
+              },
+            }}
+          >
+            <Tooltip
+              key={isDragging ? 'live' : 'idle'}
+              permanent={isDragging && activeDrag?.handle === 'right'}
+              direction="top"
+              offset={[0, -12]}
+              className="noc-map-tooltip"
+            >
+              {isDragging ? `Apertura ${beamwidth}°` : 'Arrastra para ajustar apertura'}
+            </Tooltip>
+          </Marker>
+        </>
       )}
     </>
   )

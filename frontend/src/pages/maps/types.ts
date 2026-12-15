@@ -163,9 +163,9 @@ export interface MapFiltersState {
     links: boolean
   }
   showSectors: boolean
-  showLabels: boolean
   showTraffic: boolean
   layoutDirection: LayoutDirection
+  hiddenNodes: string[]
 }
 
 export const DEFAULT_FILTERS: MapFiltersState = {
@@ -181,9 +181,9 @@ export const DEFAULT_FILTERS: MapFiltersState = {
     links: true,
   },
   showSectors: false,
-  showLabels: true,
   showTraffic: true,
   layoutDirection: 'TB',
+  hiddenNodes: [],
 }
 
 export interface MapViewportState {
@@ -233,6 +233,7 @@ export function statusHex(status?: string | null): string {
     case 'tunnel_down':
       return '#f59e0b'
     case 'offline':
+    case 'no_internet':
       return '#ef4444'
     default:
       return '#64748b'
@@ -249,6 +250,8 @@ export function statusLabel(status?: string | null): string {
       return 'Túnel caído'
     case 'offline':
       return 'Fuera de línea'
+    case 'no_internet':
+      return 'Sin Internet'
     default:
       return 'Sin dato'
   }

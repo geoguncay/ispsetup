@@ -19,17 +19,17 @@ import {
   type Node,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { LayoutGrid, Maximize, Monitor, Moon, Sun, Users } from 'lucide-react'
+import { LayoutGrid, Monitor, Moon, Sun, Users } from 'lucide-react'
 import { computeDagreLayout } from './layout'
-import { TOPOLOGY_EDGE_TYPES, type TopologyEdgeData } from './TopologyEdge'
+import { type TopologyEdgeData } from './TopologyEdge'
 import {
-  TOPOLOGY_NODE_TYPES,
   type ApNodeData,
   type ClientGroupNodeData,
   type ClientNodeData,
   type LbNodeData,
   type RouterNodeData,
 } from './TopologyNodes'
+import { TOPOLOGY_EDGE_TYPES, TOPOLOGY_NODE_TYPES } from './topologyTypes'
 import {
   formatDistance,
   haversineMeters,
@@ -100,8 +100,6 @@ function TopologyCanvasInner({
   const rf = useReactFlow()
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set())
   const didInitialFit = useRef(false)
-  const positionsRef = useRef(savedPositions)
-  positionsRef.current = savedPositions
 
   const toggleGroup = useCallback((groupKey: string) => {
     setExpandedGroups((prev) => {
@@ -156,16 +154,24 @@ function TopologyCanvasInner({
   }, [filtered])
 
   // Si el usuario enfoca un cliente cuyo grupo está colapsado, expandir automáticamente ese grupo
-  useEffect(() => {
-    if (!focusTarget || !focusTarget.key.startsWith('client:')) return
-    const cid = focusTarget.key.slice(7)
-    for (const [groupKey, group] of clientGroups.entries()) {
-      if (group.clients.some((c) => c.id === cid)) {
-        setExpandedGroups((prev) => (prev.has(groupKey) ? prev : new Set(prev).add(groupKey)))
-        break
+  const focusKeyNonce = focusTarget ? `${focusTarget.key}:${focusTarget.nonce}` : null
+  const [prevFocusKeyNonce, setPrevFocusKeyNonce] = useState<string | null>(null)
+  if (focusKeyNonce && focusKeyNonce !== prevFocusKeyNonce) {
+    setPrevFocusKeyNonce(focusKeyNonce)
+    if (focusTarget?.key.startsWith('client:')) {
+      const cid = focusTarget.key.slice(7)
+      for (const [groupKey, group] of clientGroups.entries()) {
+        if (group.clients.some((c) => c.id === cid)) {
+          if (!expandedGroups.has(groupKey)) {
+            const next = new Set(expandedGroups)
+            next.add(groupKey)
+            setExpandedGroups(next)
+          }
+          break
+        }
       }
     }
-  }, [focusTarget, clientGroups])
+  }
 
   // Construir nodos y aristas para React Flow
   const { computedNodes, computedEdges } = useMemo(() => {
@@ -262,7 +268,7 @@ function TopologyCanvasInner({
           kind: link.kind,
           derived: link.derived,
           labelText,
-          showLabel: filters.showLabels,
+          showLabel: true,
           healthy,
           animatedFlow: filters.showTraffic && healthy === 'online',
           isLight,
@@ -352,9 +358,10 @@ function TopologyCanvasInner({
       }
     }
 
-    const laidOut = computeDagreLayout(rawNodes, rawEdges, dir, positionsRef.current)
+    const overridePositions = layoutNonce >= 0 ? savedPositions : savedPositions
+    const laidOut = computeDagreLayout(rawNodes, rawEdges, dir, overridePositions)
     return { computedNodes: laidOut, computedEdges: rawEdges }
-  }, [filtered, filters, editing, selection, clientGroups, expandedGroups, toggleGroup, layoutNonce, isLight])
+  }, [filtered, filters, editing, selection, clientGroups, expandedGroups, toggleGroup, savedPositions, layoutNonce, isLight])
 
   const [nodes, setNodes, onNodesChange] = useNodesState(computedNodes)
   const [edges, setEdges, onEdgesChange] = useEdgesState(computedEdges)
@@ -384,8 +391,8 @@ function TopologyCanvasInner({
     prevFilterFitKey.current = filterFitKey
     if (computedNodes.length === 0) return
     const t = setTimeout(() => {
-      rf.fitView({ padding: 0.18, duration: 400 })
-    }, 60)
+      rf.fitView({ padding: 0.22, maxZoom: 1.25, duration: 400 })
+    }, 120)
     return () => clearTimeout(t)
   }, [filterFitKey, computedNodes.length, rf])
 
@@ -432,12 +439,12 @@ function TopologyCanvasInner({
   const handleNodeDragStop = useCallback(
     (_: unknown, node: Node) => {
       const next = {
-        ...positionsRef.current,
+        ...savedPositions,
         [node.id]: { x: Math.round(node.position.x), y: Math.round(node.position.y) },
       }
       onPositionsChange(next)
     },
-    [onPositionsChange],
+    [savedPositions, onPositionsChange],
   )
 
   const handleConnect = useCallback(
@@ -459,9 +466,8 @@ function TopologyCanvasInner({
   return (
     <div
       ref={canvasContainerRef}
-      className={`relative h-full w-full transition-colors duration-200 ${
-        isLight ? 'canvas-theme-light bg-[#f1f5f9]' : 'bg-[#070b14]'
-      }`}
+      className={`relative h-full w-full transition-colors duration-200 ${isLight ? 'canvas-theme-light bg-[#f1f5f9]' : 'bg-[#070b14]'
+        }`}
     >
       <ReactFlow
         nodes={nodes}
@@ -500,6 +506,7 @@ function TopologyCanvasInner({
         />
         <Controls position="bottom-left" showInteractive={false} />
         <MiniMap
+          className="hidden md:block"
           position="bottom-right"
           pannable
           zoomable
@@ -517,11 +524,10 @@ function TopologyCanvasInner({
       {/* Banner de ayuda en modo edición */}
       {editing && !presentation && (
         <div
-          className={`pointer-events-none absolute bottom-14 left-1/2 z-20 -translate-x-1/2 rounded-full border px-4 py-1.5 text-[11px] font-medium shadow-lg backdrop-blur-md ${
-            isLight
-              ? 'border-amber-500/50 bg-amber-50/95 text-amber-900'
-              : 'border-amber-500/40 bg-amber-500/15 text-amber-200'
-          }`}
+          className={`pointer-events-none absolute bottom-14 left-1/2 z-20 hidden sm:block -translate-x-1/2 rounded-full border px-4 py-1.5 text-[11px] font-medium shadow-lg backdrop-blur-md ${isLight
+            ? 'border-amber-500/50 bg-amber-50/95 text-amber-900'
+            : 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+            }`}
         >
           Modo edición: arrastra nodos para organizar el lienzo o conecta puertos entre equipos para enlazarlos.
         </div>
@@ -529,56 +535,12 @@ function TopologyCanvasInner({
 
       {/* Acciones rápidas del lienzo + Selector de tema Oscuro / Claro / Sistema */}
       {!presentation && (
-        <div className="absolute bottom-3 left-14 z-20 flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={onRequestAutoLayout}
-            className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium shadow-lg backdrop-blur-md transition-colors ${
-              isLight
-                ? 'border-slate-300 bg-white/95 text-slate-800 hover:bg-slate-100'
-                : 'border-border/70 bg-card/90 text-foreground hover:bg-secondary/80'
-            }`}
-            title="Reorganizar jerarquía automáticamente"
-          >
-            <LayoutGrid className="h-3.5 w-3.5 text-brand-400" />
-            <span className="hidden sm:inline">Auto-organizar</span>
-          </button>
-
-          {clientGroups.size > 0 && (
-            <button
-              type="button"
-              onClick={() =>
-                setExpandedGroups(allGroupsExpanded ? new Set() : new Set(clientGroups.keys()))
-              }
-              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium shadow-lg backdrop-blur-md transition-colors ${
-                isLight
-                  ? 'border-slate-300 bg-white/95 text-slate-800 hover:bg-slate-100'
-                  : 'border-border/70 bg-card/90 text-foreground hover:bg-secondary/80'
-              }`}
-            >
-              <Users className="h-3.5 w-3.5 text-emerald-500" />
-              <span className="hidden sm:inline">{allGroupsExpanded ? 'Colapsar clientes' : 'Expandir clientes'}</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => rf.fitView({ padding: 0.16, duration: 350 })}
-            className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-medium shadow-lg backdrop-blur-md transition-colors ${
-              isLight
-                ? 'border-slate-300 bg-white/95 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                : 'border-border/70 bg-card/90 text-muted-foreground hover:bg-secondary/80 hover:text-foreground'
-            }`}
-            title="Encuadrar toda la topología"
-          >
-            <Maximize className="h-3.5 w-3.5" />
-          </button>
+        <div className="absolute bottom-2.5 left-12 sm:bottom-3 sm:left-14 z-20 flex flex-wrap items-center gap-1 sm:gap-1.5 max-w-[calc(100%-3.5rem)]">
 
           {/* Selector de tema del lienzo: Oscuro | Claro | Sistema */}
           <div
-            className={`flex items-center rounded-lg border p-0.5 shadow-lg backdrop-blur-md ${
-              isLight ? 'border-slate-300 bg-white/95' : 'border-border/70 bg-card/90'
-            }`}
+            className={`flex items-center rounded-lg border p-0.5 shadow-lg backdrop-blur-md ${isLight ? 'border-slate-300 bg-white/95' : 'border-border/70 bg-card/90'
+              }`}
             title="Tema del lienzo"
           >
             {(
@@ -595,13 +557,12 @@ function TopologyCanvasInner({
                   key={opt.id}
                   type="button"
                   onClick={() => onCanvasThemeChange(opt.id)}
-                  className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
-                    active
-                      ? 'bg-primary text-primary-foreground shadow-sm'
-                      : isLight
-                        ? 'text-slate-600 hover:text-slate-900'
-                        : 'text-muted-foreground hover:text-foreground'
-                  }`}
+                  className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${active
+                    ? 'bg-primary text-primary-foreground shadow-sm'
+                    : isLight
+                      ? 'text-slate-600 hover:text-slate-900'
+                      : 'text-muted-foreground hover:text-foreground'
+                    }`}
                 >
                   <Icon className="h-3 w-3" />
                   <span className="hidden md:inline">{opt.label}</span>
@@ -609,6 +570,34 @@ function TopologyCanvasInner({
               )
             })}
           </div>
+          <button
+            type="button"
+            onClick={onRequestAutoLayout}
+            className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium shadow-lg backdrop-blur-md transition-colors ${isLight
+              ? 'border-slate-300 bg-white/95 text-slate-800 hover:bg-slate-100'
+              : 'border-border/70 bg-card/90 text-foreground hover:bg-secondary/80'
+              }`}
+            title="Reorganizar jerarquía automáticamente"
+          >
+            <LayoutGrid className="h-3.5 w-3.5 text-brand-400" />
+            <span className="hidden sm:inline">Auto-organizar</span>
+          </button>
+
+          {clientGroups.size > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                setExpandedGroups(allGroupsExpanded ? new Set() : new Set(clientGroups.keys()))
+              }
+              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium shadow-lg backdrop-blur-md transition-colors ${isLight
+                ? 'border-slate-300 bg-white/95 text-slate-800 hover:bg-slate-100'
+                : 'border-border/70 bg-card/90 text-foreground hover:bg-secondary/80'
+                }`}
+            >
+              <Users className="h-3.5 w-3.5 text-emerald-500" />
+              <span className="hidden sm:inline">{allGroupsExpanded ? 'Colapsar clientes' : 'Expandir clientes'}</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -616,9 +605,8 @@ function TopologyCanvasInner({
       {computedNodes.length === 0 && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
           <div
-            className={`rounded-xl border px-6 py-5 text-center backdrop-blur-md ${
-              isLight ? 'border-slate-300 bg-white/90 text-slate-900' : 'border-border/60 bg-card/80 text-foreground'
-            }`}
+            className={`rounded-xl border px-6 py-5 text-center backdrop-blur-md ${isLight ? 'border-slate-300 bg-white/90 text-slate-900' : 'border-border/60 bg-card/80 text-foreground'
+              }`}
           >
             <p className="text-sm font-semibold">No hay nodos visibles con los filtros actuales</p>
             <p className={`mt-1 text-xs ${isLight ? 'text-slate-500' : 'text-muted-foreground'}`}>

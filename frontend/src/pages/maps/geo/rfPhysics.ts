@@ -65,8 +65,8 @@ export function estimateLinkCapacityMbps(
   const obstructionPenalty = clearanceRatio < 0 ? 18 : clearanceRatio < 0.6 ? (0.6 - clearanceRatio) * 16 : 0
   const effectiveSnr = Math.max(0, snr - obstructionPenalty)
 
-  let spectralEff = 0.5
-  let modulation: '1X' | '2X' | '4X' | '6X' | '8X' = '1X'
+  let spectralEff: number
+  let modulation: '1X' | '2X' | '4X' | '6X' | '8X'
   if (effectiveSnr >= 32) {
     spectralEff = 5.4
     modulation = '8X'

@@ -1,36 +1,28 @@
 /**
- * GeoMapView — Mapa geográfico NOC rediseñado a pantalla completa.
- * Incluye 4 mapas base, conos sectoriales, balanceadores/routers/APs/PtP/clientes,
- * perfiles de enlace, edición interactiva y sincronización con vista dividida.
+ * GeoMapView — Mapa geográfico NOC a pantalla completa.
+ * Coordina capas de tiles, conos RF editables, enlaces, marcadores, menú contextual y controles HUD.
  */
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
-import {
-  CircleMarker,
-  MapContainer,
-  Marker,
-  Pane,
-  Polyline,
-  TileLayer,
-  Tooltip,
-  useMap,
-  useMapEvents,
-} from 'react-leaflet'
-import { ArrowLeftRight, MousePointer2, Radio } from 'lucide-react'
+import { CircleMarker, MapContainer, Marker, Pane, Polyline, TileLayer, Tooltip } from 'react-leaflet'
 import { MarkerCluster } from '../MarkerCluster'
 import { DEFAULT_CENTER } from '../mapTypes'
 import { bearingDeg } from '../radio/geo'
+import { GeoContextMenu } from './GeoContextMenu'
+import { MapAutoFit, MapAutoResize, MapClickBridge, MapFocusFly, MapInstanceBridge } from './GeoMapControllers'
+import { GeoMapControls, type MovingNodeTarget } from './GeoMapControls'
+import { fitMapToPoints } from './geoFit'
 import { MAP_TILE_CONFIG } from './mapTiles'
-import { SectorCoverageLayer } from './SectorCoverageLayer'
 import { nocApIcon, nocClientIcon, nocLoadBalancerIcon, nocRouterIcon } from './nocIcons'
+import { SectorCoverageLayer, type SectorCoveragePatch } from './SectorCoverageLayer'
 import {
   formatDistance,
   haversineMeters,
   LINK_KIND_COLOR,
   makeNodeKey,
   signalColor,
-  statusHex,
+  type CanvasTheme,
   type MapFiltersState,
   type MapStyle,
   type NodeType,
@@ -40,29 +32,29 @@ import {
 import type { FilteredTopology } from '../utils/filterSnapshot'
 
 export type GeoTool = 'select' | 'add-ap' | 'add-ptp'
-
-export interface MovingNodeTarget {
-  type: NodeType
-  id: string
-  name: string
-}
+export type { MovingNodeTarget }
 
 interface Props {
   filtered: FilteredTopology
   filters: MapFiltersState
   mapStyle: MapStyle
+  mapTheme: CanvasTheme
+  onMapThemeChange: (t: CanvasTheme) => void
+  isLight: boolean
   editing: boolean
   presentation: boolean
   selection: SelectionTarget
   onSelect: (target: SelectionTarget) => void
   onMoveLocation: (type: NodeType, id: string, lat: number, lng: number, onSettled?: () => void) => void
+  onUpdateApCoverage: (id: string, patch: SectorCoveragePatch, onSettled?: () => void) => void
   movingNode: MovingNodeTarget | null
   onCancelMoving: () => void
   geoTool: GeoTool
-  onGeoToolChange: (tool: GeoTool) => void
   ptpDraftAp: { lat: number; lng: number } | null
   ptpDraftStation: { lat: number; lng: number } | null
   onMapClick: (lat: number, lng: number) => void
+  onQuickAddAp: (lat: number, lng: number) => void
+  onQuickAddPtp: (lat: number, lng: number) => void
   focusTarget: { key: string; nonce: number } | null
   filterFitKey: string
   fallbackFitPoint?: [number, number] | null
@@ -70,124 +62,27 @@ interface Props {
   isAdmin: boolean
 }
 
-function MapAutoResize({ containerRef }: { containerRef: React.RefObject<HTMLDivElement | null> }) {
-  const map = useMap()
-  useEffect(() => {
-    const el = containerRef.current
-    if (!el || typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(() => {
-      map.invalidateSize({ animate: false })
-    })
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [map, containerRef])
-  return null
-}
-
-function MapAutoFit({
-  points,
-  filterKey,
-  fallbackPoint,
-}: {
-  points: [number, number][]
-  filterKey: string
-  fallbackPoint?: [number, number] | null
-}) {
-  const map = useMap()
-  const lastFittedKey = useRef<string | null>(null)
-  const didInitial = useRef(false)
-
-  useEffect(() => {
-    const targetPoints = points.length > 0 ? points : fallbackPoint ? [fallbackPoint] : []
-    if (targetPoints.length === 0) return
-
-    const filterChanged = lastFittedKey.current !== null && lastFittedKey.current !== filterKey
-    if (!didInitial.current || filterChanged) {
-      didInitial.current = true
-      lastFittedKey.current = filterKey
-
-      if (targetPoints.length === 1) {
-        if (filterChanged) {
-          map.flyTo(targetPoints[0], 15, { duration: 0.7 })
-        } else {
-          map.setView(targetPoints[0], 15)
-        }
-      } else {
-        const bounds = L.latLngBounds(targetPoints)
-        if (filterChanged) {
-          map.flyToBounds(bounds, { padding: [70, 70], maxZoom: 16, duration: 0.7 })
-        } else {
-          map.fitBounds(bounds, { padding: [60, 60], maxZoom: 16 })
-        }
-      }
-    }
-  }, [map, points, filterKey, fallbackPoint])
-
-  return null
-}
-
-function MapClickBridge({ enabled, onClick }: { enabled: boolean; onClick: (lat: number, lng: number) => void }) {
-  useMapEvents({
-    click(e) {
-      if (enabled) onClick(e.latlng.lat, e.latlng.lng)
-    },
-  })
-  return null
-}
-
-function MapFocusFly({
-  focusTarget,
-  coordByKey,
-}: {
-  focusTarget: { key: string; nonce: number } | null
-  coordByKey: Map<string, [number, number]>
-}) {
-  const map = useMap()
-  const [pulsePos, setPulsePos] = useState<[number, number] | null>(null)
-
-  useEffect(() => {
-    if (!focusTarget) return
-    const pos = coordByKey.get(focusTarget.key)
-    if (!pos) return
-    map.flyTo(pos, Math.max(map.getZoom(), 15), { duration: 0.65 })
-    setPulsePos(pos)
-    const timer = setTimeout(() => setPulsePos(null), 2600)
-    return () => clearTimeout(timer)
-  }, [focusTarget, coordByKey, map])
-
-  if (!pulsePos) return null
-  return (
-    <CircleMarker
-      center={pulsePos}
-      radius={22}
-      pathOptions={{
-        color: '#38bdf8',
-        weight: 2.5,
-        fillColor: '#38bdf8',
-        fillOpacity: 0.14,
-        className: 'map-focus-ring',
-      }}
-      interactive={false}
-    />
-  )
-}
-
 export function GeoMapView({
   filtered,
   filters,
   mapStyle,
+  mapTheme,
+  onMapThemeChange,
+  isLight,
   editing,
   presentation,
   selection,
   onSelect,
   onMoveLocation,
+  onUpdateApCoverage,
   movingNode,
   onCancelMoving,
   geoTool,
-  onGeoToolChange,
   ptpDraftAp,
   ptpDraftStation,
   onMapClick,
+  onQuickAddAp,
+  onQuickAddPtp,
   focusTarget,
   filterFitKey,
   fallbackFitPoint = null,
@@ -196,20 +91,42 @@ export function GeoMapView({
 }: Props) {
   const internalRef = useRef<HTMLDivElement>(null)
   const containerRef = mapContainerRef ?? internalRef
+  const mapRef = useRef<L.Map | null>(null)
   const clusterRef = useRef<L.MarkerClusterGroup | null>(null)
   const [liveDrag, setLiveDrag] = useState<Record<string, [number, number]>>({})
+  // Congelar posición/rotación del marcador activamente arrastrado para que Leaflet no pierda el drag
+  const [activeMarkerDrag, setActiveMarkerDrag] = useState<{
+    key: string
+    startPos: [number, number]
+    startRotation?: number
+  } | null>(null)
+  const [ptpHoverPos, setPtpHoverPos] = useState<[number, number] | null>(null)
+  const [liveCoverage, setLiveCoverage] = useState<Record<string, SectorCoveragePatch>>({})
+  const [contextMenu, setContextMenu] = useState<{ lat: number; lng: number } | null>(null)
+  const [prevMedium, setPrevMedium] = useState(filters.medium)
 
-  const tile = MAP_TILE_CONFIG[mapStyle]
+  if (prevMedium !== filters.medium) {
+    setPrevMedium(filters.medium)
+    if (contextMenu) setContextMenu(null)
+  }
+
+  const tile = MAP_TILE_CONFIG[mapStyle] ?? MAP_TILE_CONFIG.streets
+  const darkTilesActive = Boolean(tile.darkTileFilter) || (!isLight && (mapStyle === 'streets' || mapStyle === 'topo'))
+  const allowRadioContextMenu = !presentation && filters.medium !== 'fiber'
   const selectedNodeKey = selection?.kind === 'node' ? makeNodeKey(selection.nodeType, selection.id) : null
   const movingNodeKey = movingNode ? makeNodeKey(movingNode.type, movingNode.id) : null
   const selectedLinkId = selection?.kind === 'link' ? selection.id : null
 
-  // Aplicar posición viva mientras se arrastra un marcador
-  const posOf = (key: string, lat: number | null, lng: number | null): [number, number] | null => {
-    if (liveDrag[key]) return liveDrag[key]
-    if (lat == null || lng == null) return null
-    return [lat, lng]
-  }
+  const selectedPtpNodeKeys = useMemo(() => {
+    const keys = new Set<string>()
+    if (!selectedLinkId) return keys
+    const link = filtered.links.find((l) => l.id === selectedLinkId)
+    if (link && link.kind === 'ptp') {
+      keys.add(makeNodeKey(link.source_type, link.source_id))
+      keys.add(makeNodeKey(link.target_type, link.target_id))
+    }
+    return keys
+  }, [filtered.links, selectedLinkId])
 
   const geoLbs = useMemo(
     () => filtered.loadBalancers.filter((x) => x.latitude != null && x.longitude != null),
@@ -229,6 +146,11 @@ export function GeoMapView({
   )
 
   const coordByKey = useMemo(() => {
+    const posOf = (key: string, lat: number | null, lng: number | null): [number, number] | null => {
+      if (liveDrag[key]) return liveDrag[key]
+      if (lat == null || lng == null) return null
+      return [lat, lng]
+    }
     const map = new Map<string, [number, number]>()
     for (const lb of geoLbs) {
       const k = makeNodeKey('load_balancer', lb.id)
@@ -256,6 +178,14 @@ export function GeoMapView({
   const fitPoints = useMemo(() => Array.from(coordByKey.values()), [coordByKey])
   const apById = useMemo(() => new Map(geoAps.map((a) => [a.id, a])), [geoAps])
 
+  const statusByKey = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const lb of geoLbs) map.set(makeNodeKey('load_balancer', lb.id), lb.status)
+    for (const r of geoRouters) map.set(makeNodeKey('router', r.id), r.status)
+    for (const a of geoAps) map.set(makeNodeKey('ap', a.id), a.status)
+    return map
+  }, [geoLbs, geoRouters, geoAps])
+
   // Orientación dinámica de un AP: si pertenece a un PtP apunta a su pareja
   const rotationOf = (ap: SnapshotAccessPoint): number => {
     const ptp = filtered.links.find(
@@ -271,6 +201,7 @@ export function GeoMapView({
       const to = coordByKey.get(makeNodeKey('ap', peerId))
       if (from && to) return bearingDeg(from, to)
     }
+    if (liveCoverage[ap.id]) return liveCoverage[ap.id].rotation_deg
     return ap.rotation_deg ?? 0
   }
 
@@ -281,20 +212,19 @@ export function GeoMapView({
       return next
     })
 
-  const statusByKey = useMemo(() => {
-    const map = new Map<string, string>()
-    for (const lb of geoLbs) map.set(makeNodeKey('load_balancer', lb.id), lb.status)
-    for (const r of geoRouters) map.set(makeNodeKey('router', r.id), r.status)
-    for (const a of geoAps) map.set(makeNodeKey('ap', a.id), a.status)
-    return map
-  }, [geoLbs, geoRouters, geoAps])
+  const clearLiveCoverage = (apId: string) =>
+    setLiveCoverage((prev) => {
+      const next = { ...prev }
+      delete next[apId]
+      return next
+    })
 
   return (
     <div
       ref={containerRef}
-      className={`relative h-full w-full bg-[#060911] ${tile.darkTileFilter ? 'noc-dark-tiles' : ''} ${
-        movingNode ? 'cursor-crosshair' : ''
-      }`}
+      className={`relative h-full w-full ${isLight ? 'map-theme-light bg-[#f1f5f9]' : 'bg-[#060911]'} ${
+        darkTilesActive ? 'noc-dark-tiles' : ''
+      } ${movingNode ? 'cursor-crosshair' : ''}`}
     >
       <MapContainer
         center={DEFAULT_CENTER}
@@ -319,10 +249,16 @@ export function GeoMapView({
           />
         )}
 
+        <MapInstanceBridge mapRef={mapRef} />
         <MapAutoResize containerRef={containerRef} />
         <MapAutoFit points={fitPoints} filterKey={filterFitKey} fallbackPoint={fallbackFitPoint} />
         <MapClickBridge
           enabled={!presentation && (editing || geoTool !== 'select' || Boolean(movingNode))}
+          allowContextMenu={allowRadioContextMenu}
+          trackHover={!presentation && geoTool === 'add-ptp' && Boolean(ptpDraftAp) && !ptpDraftStation}
+          onClearContextMenu={() => setContextMenu(null)}
+          onHover={setPtpHoverPos}
+          onContextMenu={(lat, lng) => setContextMenu({ lat, lng })}
           onClick={(lat, lng) => {
             if (movingNode) {
               const key = makeNodeKey(movingNode.type, movingNode.id)
@@ -345,30 +281,43 @@ export function GeoMapView({
         <Pane name="rf-sector-outline-pane" style={{ zIndex: 320 }} />
         <Pane name="rf-links-pane" style={{ zIndex: 450 }} />
 
-        {/* Cobertura RF sectorial estilo UISP (Weak → Strong + contorno punteado nítido) */}
-        {filters.showSectors &&
-          geoAps
-            .filter((ap) => !filtered.ptpApIds.has(ap.id))
-            .map((ap) => {
-              const key = makeNodeKey('ap', ap.id)
-              const pos = coordByKey.get(key)
-              if (!pos) return null
-              return (
-                <SectorCoverageLayer
-                  key={`sector:${ap.id}`}
-                  ap={ap}
-                  lat={pos[0]}
-                  lng={pos[1]}
-                  mapStyle={mapStyle}
-                  selected={selectedNodeKey === key}
-                  onSelect={() => {
-                    if (!presentation && geoTool === 'select' && !movingNode) {
-                      onSelect({ kind: 'node', nodeType: 'ap', id: ap.id })
-                    }
-                  }}
-                />
-              )
-            })}
+        {/* Cobertura RF sectorial (Weak → Strong + contorno punteado + handles en edición) */}
+        {geoAps
+          .filter((ap) => {
+            if (filtered.ptpApIds.has(ap.id)) return false
+            const key = makeNodeKey('ap', ap.id)
+            return filters.showSectors || (editing && !presentation && selectedNodeKey === key)
+          })
+          .map((ap) => {
+            const key = makeNodeKey('ap', ap.id)
+            const pos = coordByKey.get(key)
+            if (!pos) return null
+            const isSelected = selectedNodeKey === key
+            const isEditable = editing && isSelected && !presentation && geoTool === 'select' && !movingNode
+            return (
+              <SectorCoverageLayer
+                key={`sector:${ap.id}`}
+                ap={ap}
+                lat={pos[0]}
+                lng={pos[1]}
+                mapStyle={mapStyle}
+                isDarkTiles={darkTilesActive}
+                selected={isSelected}
+                editable={isEditable}
+                overrideCoverage={liveCoverage[ap.id] ?? null}
+                onSelect={() => {
+                  if (!presentation && geoTool === 'select' && !movingNode) {
+                    onSelect({ kind: 'node', nodeType: 'ap', id: ap.id })
+                  }
+                }}
+                onPreviewCoverage={(patch) => setLiveCoverage((prev) => ({ ...prev, [ap.id]: patch }))}
+                onCommitCoverage={(patch) => {
+                  setLiveCoverage((prev) => ({ ...prev, [ap.id]: patch }))
+                  onUpdateApCoverage(ap.id, patch, () => clearLiveCoverage(ap.id))
+                }}
+              />
+            )
+          })}
 
         {/* Enlaces geográficos */}
         {filtered.links.map((l) => {
@@ -394,20 +343,24 @@ export function GeoMapView({
 
           const isClientLink = l.source_type === 'client' || l.target_type === 'client'
           const weight = isSelected ? 4.2 : l.kind === 'ptp' || l.kind === 'uplink' ? 3.2 : isClientLink ? 2.4 : 2.8
-          const casingColor = isSelected ? '#ffffff' : mapStyle === 'dark' ? '#020617' : '#ffffff'
+          const casingColor = isSelected ? '#ffffff' : darkTilesActive ? '#020617' : '#ffffff'
           const distStr = formatDistance(haversineMeters(posA, posB))
-          const tooltipText = l.label || (l.kind === 'ptp' ? `${distStr}${apA?.frequency_mhz ? ` · ${apA.frequency_mhz} MHz` : ''}` : distStr)
+          const isBeingDragged =
+            l.kind === 'ptp' && (activeMarkerDrag?.key === kA || activeMarkerDrag?.key === kB)
+          const azDeg = isBeingDragged ? Math.round(bearingDeg(posA, posB)) : null
+          const midPos: [number, number] = [(posA[0] + posB[0]) / 2, (posA[1] + posB[1]) / 2]
+          const tooltipText =
+            l.label || (l.kind === 'ptp' ? `${distStr}${apA?.frequency_mhz ? ` · ${apA.frequency_mhz} MHz` : ''}` : distStr)
 
           return (
             <Fragment key={l.id}>
-              {/* Halo de contraste para que las líneas se distingan perfectamente sobre el cono de cobertura */}
               <Polyline
                 positions={[posA, posB]}
                 pane="rf-links-pane"
                 pathOptions={{
                   color: casingColor,
                   weight: weight + 2.6,
-                  opacity: isSelected ? 0.95 : 0.85,
+                  opacity: isSelected || isBeingDragged ? 0.95 : 0.85,
                   dashArray: l.derived ? '6 5' : undefined,
                   lineCap: 'round',
                 }}
@@ -417,14 +370,27 @@ export function GeoMapView({
                 positions={[posA, posB]}
                 pane="rf-links-pane"
                 pathOptions={{
-                  color,
-                  weight,
+                  color: isBeingDragged ? '#38bdf8' : color,
+                  weight: isBeingDragged ? 4 : weight,
                   opacity: 0.98,
                   dashArray: l.derived ? '6 5' : undefined,
                   lineCap: 'round',
                 }}
                 interactive={false}
               />
+              {isBeingDragged && (
+                <CircleMarker
+                  center={midPos}
+                  radius={1}
+                  pane="rf-links-pane"
+                  pathOptions={{ opacity: 0, fillOpacity: 0 }}
+                  interactive={false}
+                >
+                  <Tooltip permanent direction="top" offset={[0, -6]} className="noc-map-tooltip">
+                    {distStr} · {azDeg}°
+                  </Tooltip>
+                </CircleMarker>
+              )}
               {!presentation && geoTool === 'select' && !movingNode && (
                 <Polyline
                   positions={[posA, posB]}
@@ -437,18 +403,52 @@ export function GeoMapView({
                     },
                   }}
                 >
-                  {filters.showLabels && (
-                    <Tooltip sticky direction="top" className="noc-map-tooltip">
-                      {tooltipText}
-                    </Tooltip>
-                  )}
+                  <Tooltip sticky direction="top" className="noc-map-tooltip">
+                    {tooltipText}
+                  </Tooltip>
                 </Polyline>
               )}
             </Fragment>
           )
         })}
 
-        {/* Puntos temporales al trazar un nuevo enlace PtP */}
+        {/* Menú contextual flotante al hacer clic derecho (solo radio / vista general) */}
+        {contextMenu && allowRadioContextMenu && (
+          <GeoContextMenu
+            position={contextMenu}
+            isLight={isLight}
+            onClose={() => setContextMenu(null)}
+            onQuickAddAp={onQuickAddAp}
+            onQuickAddPtp={(lat, lng) => {
+              setPtpHoverPos(null)
+              onQuickAddPtp(lat, lng)
+            }}
+          />
+        )}
+
+        {/* Puntos temporales y línea guía en vivo al trazar un nuevo enlace PtP */}
+        {geoTool === 'add-ptp' && ptpDraftAp && !ptpDraftStation && ptpHoverPos && (
+          <>
+            <Polyline
+              positions={[[ptpDraftAp.lat, ptpDraftAp.lng], ptpHoverPos]}
+              pane="rf-links-pane"
+              pathOptions={{ color: '#2dd4bf', weight: 2.5, dashArray: '6 5', opacity: 0.9 }}
+              interactive={false}
+            />
+            <CircleMarker
+              center={[(ptpDraftAp.lat + ptpHoverPos[0]) / 2, (ptpDraftAp.lng + ptpHoverPos[1]) / 2]}
+              radius={1}
+              pane="rf-links-pane"
+              pathOptions={{ opacity: 0, fillOpacity: 0 }}
+              interactive={false}
+            >
+              <Tooltip permanent direction="top" offset={[0, -6]} className="noc-map-tooltip">
+                {formatDistance(haversineMeters([ptpDraftAp.lat, ptpDraftAp.lng], ptpHoverPos))} ·{' '}
+                {Math.round(bearingDeg([ptpDraftAp.lat, ptpDraftAp.lng], ptpHoverPos))}°
+              </Tooltip>
+            </CircleMarker>
+          </>
+        )}
         {geoTool === 'add-ptp' && ptpDraftAp && (
           <CircleMarker
             center={[ptpDraftAp.lat, ptpDraftAp.lng]}
@@ -496,11 +496,9 @@ export function GeoMapView({
                 },
               }}
             >
-              {filters.showLabels && (
-                <Tooltip direction="top" offset={[0, -22]} className="noc-map-tooltip">
-                  {lb.name}
-                </Tooltip>
-              )}
+              <Tooltip direction="top" offset={[0, -22]} className="noc-map-tooltip">
+                {lb.name}
+              </Tooltip>
             </Marker>
           )
         })}
@@ -537,11 +535,9 @@ export function GeoMapView({
                 },
               }}
             >
-              {filters.showLabels && (
-                <Tooltip direction="top" offset={[0, -22]} className="noc-map-tooltip">
-                  {r.name}
-                </Tooltip>
-              )}
+              <Tooltip direction="top" offset={[0, -22]} className="noc-map-tooltip">
+                {r.name}
+              </Tooltip>
             </Marker>
           )
         })}
@@ -551,14 +547,41 @@ export function GeoMapView({
           const key = makeNodeKey('ap', ap.id)
           const pos = coordByKey.get(key)
           if (!pos) return null
-          const canDrag = !presentation && ((editing && geoTool === 'select') || movingNodeKey === key)
+          const isPtp = filtered.ptpApIds.has(ap.id)
+          const isSelectedNode = selectedNodeKey === key
+          const isSelectedPtpEnd = selectedPtpNodeKeys.has(key)
+          const isMoving = movingNodeKey === key
+          const isDraggingThis = activeMarkerDrag?.key === key
+          const canDrag =
+            !presentation &&
+            ((editing && geoTool === 'select') || isMoving || isSelectedNode || isSelectedPtpEnd)
+          const currentRotation = rotationOf(ap)
+          const iconRotation =
+            isDraggingThis && activeMarkerDrag.startRotation != null
+              ? activeMarkerDrag.startRotation
+              : currentRotation
+          const markerPos = isDraggingThis ? activeMarkerDrag.startPos : pos
+          const zOffset = isMoving
+            ? 920
+            : isDraggingThis || isSelectedNode || isSelectedPtpEnd
+              ? 860
+              : editing && isPtp
+                ? 420
+                : 200
+
           return (
             <Marker
               key={key}
-              position={pos}
-              icon={nocApIcon(ap.role, ap.status, rotationOf(ap), selectedNodeKey === key || movingNodeKey === key)}
+              position={markerPos}
+              icon={nocApIcon(
+                ap.role,
+                ap.status,
+                iconRotation,
+                isSelectedNode || isSelectedPtpEnd || isMoving,
+                canDrag,
+              )}
               draggable={canDrag}
-              zIndexOffset={movingNodeKey === key ? 900 : 200}
+              zIndexOffset={zOffset}
               eventHandlers={{
                 click: (e) => {
                   L.DomEvent.stopPropagation(e)
@@ -566,29 +589,32 @@ export function GeoMapView({
                     onSelect({ kind: 'node', nodeType: 'ap', id: ap.id })
                   }
                 },
+                dragstart: () => {
+                  setActiveMarkerDrag({ key, startPos: pos, startRotation: currentRotation })
+                },
                 drag: (e) => {
                   const ll = e.target.getLatLng()
                   setLiveDrag((p) => ({ ...p, [key]: [ll.lat, ll.lng] }))
                 },
                 dragend: (e) => {
                   const ll = e.target.getLatLng()
+                  setActiveMarkerDrag(null)
                   setLiveDrag((p) => ({ ...p, [key]: [ll.lat, ll.lng] }))
                   onMoveLocation('ap', ap.id, ll.lat, ll.lng, () => clearLive(key))
-                  if (movingNodeKey === key) onCancelMoving()
+                  if (isMoving) onCancelMoving()
                 },
               }}
             >
-              {filters.showLabels && (
-                <Tooltip direction="top" offset={[0, -20]} className="noc-map-tooltip">
-                  {ap.name}
-                  {ap.signal_dbm != null ? ` · ${ap.signal_dbm.toFixed(0)} dBm` : ''}
-                </Tooltip>
-              )}
+              <Tooltip direction="top" offset={[0, -20]} className="noc-map-tooltip">
+                {ap.name}
+                {ap.signal_dbm != null ? ` · ${ap.signal_dbm.toFixed(0)} dBm` : ''}
+                {canDrag ? ' · Arrastra para mover' : ''}
+              </Tooltip>
             </Marker>
           )
         })}
 
-        {/* Clientes: fuera del cluster cuando están en modo edición o siendo movidos/seleccionados para arrastrar sin fricción */}
+        {/* Clientes: fuera del cluster cuando están en modo edición o siendo movidos/seleccionados */}
         {(() => {
           const renderClientMarker = (c: (typeof geoClients)[number], elevated: boolean) => {
             const key = makeNodeKey('client', c.id)
@@ -655,100 +681,22 @@ export function GeoMapView({
         })()}
       </MapContainer>
 
-      {/* Banner de reubicación rápida de un nodo seleccionado */}
-      {movingNode && !presentation && (
-        <div className="absolute bottom-4 left-1/2 z-[560] -translate-x-1/2 flex items-center gap-3 rounded-full border border-sky-400/60 bg-slate-950/95 px-4 py-2 text-xs font-medium text-sky-100 shadow-2xl backdrop-blur-md">
-          <span>
-            Reubicando <strong>{movingNode.name}</strong>: arrastra el pin o haz clic en el nuevo punto del mapa.
-          </span>
-          <button
-            type="button"
-            onClick={onCancelMoving}
-            className="rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-semibold text-slate-200 hover:bg-slate-700"
-          >
-            Cancelar (Esc)
-          </button>
-        </div>
-      )}
-
-      {/* Herramientas flotantes de edición sobre el mapa */}
-      {editing && !presentation && (
-        <div className="absolute bottom-3 left-1/2 z-[500] -translate-x-1/2 flex items-center gap-1 rounded-xl border border-amber-500/40 bg-card/95 p-1 shadow-2xl backdrop-blur-md">
-          <button
-            type="button"
-            onClick={() => onGeoToolChange('select')}
-            className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
-              geoTool === 'select'
-                ? 'bg-amber-500/25 text-amber-200'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <MousePointer2 className="h-3.5 w-3.5" /> Mover / Seleccionar
-          </button>
-          <button
-            type="button"
-            onClick={() => onGeoToolChange('add-ap')}
-            className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
-              geoTool === 'add-ap'
-                ? 'bg-orange-500/25 text-orange-200'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <Radio className="h-3.5 w-3.5" /> + AP Sector
-          </button>
-          <button
-            type="button"
-            onClick={() => onGeoToolChange('add-ptp')}
-            className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
-              geoTool === 'add-ptp'
-                ? 'bg-teal-500/25 text-teal-200'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <ArrowLeftRight className="h-3.5 w-3.5" /> + Enlace PtP
-          </button>
-        </div>
-      )}
-
-      {/* Leyenda Weak → Strong estilo UISP (arriba-derecha) */}
-      {filters.showSectors && geoAps.some((ap) => !filtered.ptpApIds.has(ap.id)) && (
-        <div className="pointer-events-none absolute top-[68px] right-3 z-[460] flex items-center gap-2 rounded-lg border border-border/70 bg-card/90 px-3 py-1.5 text-[10px] font-medium text-foreground shadow-lg backdrop-blur-md">
-          <span className="text-muted-foreground">Weak</span>
-          <div
-            className="h-1.5 w-24 rounded-full"
-            style={{
-              background:
-                'linear-gradient(90deg, #22d3ee 0%, #22c55e 28%, #ca8a04 56%, #c2410c 80%, #991b1b 100%)',
-            }}
-          />
-          <span className="text-muted-foreground">Strong</span>
-        </div>
-      )}
-
-      {/* Leyenda discreta inferior-izquierda */}
-      {!presentation && (
-        <div className="pointer-events-none absolute bottom-3 left-3 z-[450] hidden lg:flex items-center gap-3 rounded-lg border border-border/60 bg-card/85 px-3 py-1.5 text-[10px] text-muted-foreground backdrop-blur-md">
-          <span className="flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: statusHex('online') }} /> Online
-          </span>
-          <span className="flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: statusHex('degraded') }} /> Degradado
-          </span>
-          <span className="flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: statusHex('offline') }} /> Offline
-          </span>
-          <span className="h-3 w-px bg-border/60" />
-          <span className="flex items-center gap-1">
-            <span className="h-0.5 w-3 bg-orange-400" /> PtP
-          </span>
-          <span className="flex items-center gap-1">
-            <span className="h-0.5 w-3 bg-violet-400" /> Uplink
-          </span>
-          <span className="flex items-center gap-1">
-            <span className="h-0.5 w-3 bg-cyan-400" /> Fibra
-          </span>
-        </div>
-      )}
+      <GeoMapControls
+        mapTheme={mapTheme}
+        onMapThemeChange={onMapThemeChange}
+        isLight={isLight}
+        presentation={presentation}
+        movingNode={movingNode}
+        showRfLegend={filters.showSectors && geoAps.some((ap) => !filtered.ptpApIds.has(ap.id))}
+        onCancelMoving={onCancelMoving}
+        onZoomIn={() => mapRef.current?.zoomIn()}
+        onZoomOut={() => mapRef.current?.zoomOut()}
+        onFocusAll={() => {
+          if (mapRef.current) {
+            fitMapToPoints(mapRef.current, fitPoints, fallbackFitPoint, true)
+          }
+        }}
+      />
     </div>
   )
 }

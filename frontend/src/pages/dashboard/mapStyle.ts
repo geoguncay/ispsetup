@@ -11,6 +11,7 @@ export const KIND_LABEL: Record<MapPoint['kind'], string> = {
 export const STATUS_LABEL: Record<string, string> = {
   online: 'En línea',
   offline: 'Fuera de línea',
+  no_internet: 'Sin Internet',
   tunnel_down: 'Túnel caído',
   degraded: 'Degradado',
   unknown: 'Desconocido',
@@ -19,6 +20,7 @@ export const STATUS_LABEL: Record<string, string> = {
 export const ROUTER_STATUS_COLOR: Record<string, string> = {
   online: '#10b981',
   offline: '#ef4444',
+  no_internet: '#ef4444',
   tunnel_down: '#f59e0b',
   degraded: '#f59e0b',
   unknown: '#94a3b8',
@@ -32,7 +34,7 @@ export function colorFor(p: MapPoint): string {
 }
 
 export function isDown(p: MapPoint): boolean {
-  return p.kind === 'load_balancer' && (p.status === 'offline' || p.status === 'tunnel_down')
+  return p.status === 'offline' || p.status === 'tunnel_down' || p.status === 'no_internet'
 }
 
 export const MAP_LEGEND = [

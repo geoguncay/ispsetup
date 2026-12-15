@@ -11,11 +11,16 @@ export function nocLoadBalancerIcon(status: string, selected: boolean): L.DivIco
   const hit = cache.get(key)
   if (hit) return hit
   const dot = statusHex(status)
-  const ring = selected ? 'box-shadow:0 0 0 4px rgba(167,139,250,0.45),0 6px 14px rgba(0,0,0,0.5);' : 'box-shadow:0 4px 12px rgba(0,0,0,0.45);'
+  const isDown = status === 'offline' || status === 'no_internet'
+  const ring = selected
+    ? 'box-shadow:0 0 0 4px rgba(167,139,250,0.45),0 6px 14px rgba(0,0,0,0.5);'
+    : isDown
+      ? 'box-shadow:0 0 0 3px rgba(239,68,68,0.55),0 4px 12px rgba(0,0,0,0.5);'
+      : 'box-shadow:0 4px 12px rgba(0,0,0,0.45);'
   const icon = L.divIcon({
     className: '',
     html: `<div style="position:relative;width:40px;height:40px;display:flex;align-items:center;justify-content:center;">
-      <div style="width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,#7c3aed,#5b21b6);border:2px solid ${selected ? '#e9d5ff' : 'rgba(255,255,255,0.85)'};display:flex;align-items:center;justify-content:center;${ring}">
+      <div style="width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,#7c3aed,#5b21b6);border:2px solid ${selected ? '#e9d5ff' : isDown ? '#fca5a5' : 'rgba(255,255,255,0.85)'};display:flex;align-items:center;justify-content:center;${ring}">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
           <polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/>
           <polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/>
@@ -36,11 +41,16 @@ export function nocRouterIcon(status: string, selected: boolean): L.DivIcon {
   const hit = cache.get(key)
   if (hit) return hit
   const dot = statusHex(status)
-  const ring = selected ? 'box-shadow:0 0 0 4px rgba(96,165,250,0.45),0 6px 14px rgba(0,0,0,0.5);' : 'box-shadow:0 4px 12px rgba(0,0,0,0.45);'
+  const isDown = status === 'offline' || status === 'no_internet'
+  const ring = selected
+    ? 'box-shadow:0 0 0 4px rgba(96,165,250,0.45),0 6px 14px rgba(0,0,0,0.5);'
+    : isDown
+      ? 'box-shadow:0 0 0 3px rgba(239,68,68,0.55),0 4px 12px rgba(0,0,0,0.5);'
+      : 'box-shadow:0 4px 12px rgba(0,0,0,0.45);'
   const icon = L.divIcon({
     className: '',
     html: `<div style="position:relative;width:40px;height:40px;display:flex;align-items:center;justify-content:center;">
-      <div style="width:36px;height:36px;border-radius:9999px;background:linear-gradient(135deg,#2563eb,#1d4ed8);border:2px solid ${selected ? '#bfdbfe' : 'rgba(255,255,255,0.85)'};display:flex;align-items:center;justify-content:center;${ring}">
+      <div style="width:36px;height:36px;border-radius:9999px;background:linear-gradient(135deg,#2563eb,#1d4ed8);border:2px solid ${selected ? '#bfdbfe' : isDown ? '#fca5a5' : 'rgba(255,255,255,0.85)'};display:flex;align-items:center;justify-content:center;${ring}">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <rect x="2" y="13" width="20" height="7" rx="2"/>
           <path d="M6 13V8M18 13V8"/>
@@ -58,20 +68,34 @@ export function nocRouterIcon(status: string, selected: boolean): L.DivIcon {
   return icon
 }
 
-export function nocApIcon(role: 'ap' | 'station', status: string, rotationDeg: number, selected: boolean): L.DivIcon {
+export function nocApIcon(
+  role: 'ap' | 'station',
+  status: string,
+  rotationDeg: number,
+  selected: boolean,
+  draggable = false,
+): L.DivIcon {
   const rotBucket = Math.round(rotationDeg / 5) * 5
-  const key = `ap:${role}:${status}:${rotBucket}:${selected}`
+  const key = `ap:${role}:${status}:${rotBucket}:${selected}:${draggable}`
   const hit = cache.get(key)
   if (hit) return hit
   const bg = role === 'station' ? 'linear-gradient(135deg,#0d9488,#0f766e)' : 'linear-gradient(135deg,#f97316,#ea580c)'
   const dot = statusHex(status)
-  const ringColor = role === 'station' ? 'rgba(45,212,191,0.48)' : 'rgba(251,146,60,0.48)'
-  const ring = selected ? `box-shadow:0 0 0 4px ${ringColor},0 6px 14px rgba(0,0,0,0.5);` : 'box-shadow:0 4px 12px rgba(0,0,0,0.45);'
+  const isDown = status === 'offline' || status === 'no_internet'
+  const ringColor = role === 'station' ? 'rgba(45,212,191,0.55)' : 'rgba(251,146,60,0.55)'
+  const ring = selected
+    ? `box-shadow:0 0 0 4px ${ringColor},0 6px 14px rgba(0,0,0,0.5);`
+    : isDown
+      ? 'box-shadow:0 0 0 3px rgba(239,68,68,0.55),0 4px 12px rgba(0,0,0,0.5);'
+      : draggable
+        ? 'box-shadow:0 0 0 3px rgba(251,191,36,0.38),0 4px 12px rgba(0,0,0,0.45);'
+        : 'box-shadow:0 4px 12px rgba(0,0,0,0.45);'
+  const cursor = draggable ? 'cursor:grab;' : ''
 
   const icon = L.divIcon({
     className: '',
-    html: `<div style="position:relative;width:36px;height:36px;display:flex;align-items:center;justify-content:center;">
-      <div style="width:32px;height:32px;border-radius:9999px;background:${bg};border:2px solid ${selected ? '#fff' : 'rgba(255,255,255,0.85)'};display:flex;align-items:center;justify-content:center;transform:rotate(${rotBucket}deg);${ring}">
+    html: `<div style="position:relative;width:36px;height:36px;display:flex;align-items:center;justify-content:center;${cursor}">
+      <div style="width:32px;height:32px;border-radius:9999px;background:${bg};border:2px solid ${selected ? '#fff' : isDown ? '#fca5a5' : 'rgba(255,255,255,0.85)'};display:flex;align-items:center;justify-content:center;transform:rotate(${rotBucket}deg);${ring}">
         <svg viewBox="0 0 36 36" width="28" height="28">
           <g stroke="white" stroke-width="2.2" stroke-linecap="round" fill="none">
             <path d="M10.5 14.5a10.5 10.5 0 0 1 15 0M13.3 17.6a6.4 6.4 0 0 1 9.4 0"/>
@@ -126,6 +150,63 @@ export function nocClientIcon(
     </div>`,
     iconSize: [boxSize, boxSize],
     iconAnchor: [boxSize / 2, boxSize / 2],
+  })
+  cache.set(key, icon)
+  return icon
+}
+
+/** Pin circular oscuro para el punto de clic derecho (menú contextual en el mapa). */
+export function nocContextPinIcon(): L.DivIcon {
+  const key = 'context-pin'
+  const hit = cache.get(key)
+  if (hit) return hit
+  const icon = L.divIcon({
+    className: '',
+    html: `<div style="width:28px;height:28px;display:flex;align-items:center;justify-content:center;">
+      <div style="width:26px;height:26px;border-radius:9999px;background:#334155;border:2px solid #ffffff;box-shadow:0 4px 12px rgba(0,0,0,0.45);display:flex;align-items:center;justify-content:center;">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="white" stroke="none">
+          <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/>
+        </svg>
+      </div>
+    </div>`,
+    iconSize: [28, 28],
+    iconAnchor: [14, 14],
+  })
+  cache.set(key, icon)
+  return icon
+}
+
+/** Handle principal (punta del eje central) para girar y extender el cono de cobertura de un AP. */
+export function nocSectorTipHandleIcon(): L.DivIcon {
+  const key = 'sector-tip-handle'
+  const hit = cache.get(key)
+  if (hit) return hit
+  const icon = L.divIcon({
+    className: '',
+    html: `<div style="width:32px;height:32px;display:flex;align-items:center;justify-content:center;cursor:grab;">
+      <div style="width:18px;height:18px;border-radius:9999px;background:#0284c7;border:2.5px solid #ffffff;box-shadow:0 0 0 3px rgba(56,189,248,0.35),0 3px 10px rgba(0,0,0,0.45);display:flex;align-items:center;justify-content:center;">
+        <div style="width:5px;height:5px;border-radius:9999px;background:#ffffff;"></div>
+      </div>
+    </div>`,
+    iconSize: [32, 32],
+    iconAnchor: [16, 16],
+  })
+  cache.set(key, icon)
+  return icon
+}
+
+/** Handle lateral (bordes del arco) para abrir o cerrar la apertura (beamwidth) del cono de un AP. */
+export function nocSectorEdgeHandleIcon(): L.DivIcon {
+  const key = 'sector-edge-handle'
+  const hit = cache.get(key)
+  if (hit) return hit
+  const icon = L.divIcon({
+    className: '',
+    html: `<div style="width:28px;height:28px;display:flex;align-items:center;justify-content:center;cursor:grab;">
+      <div style="width:13px;height:13px;border-radius:9999px;background:#ffffff;border:2.5px solid #0284c7;box-shadow:0 2px 8px rgba(0,0,0,0.45);"></div>
+    </div>`,
+    iconSize: [28, 28],
+    iconAnchor: [14, 14],
   })
   cache.set(key, icon)
   return icon

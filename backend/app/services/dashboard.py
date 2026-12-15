@@ -24,6 +24,7 @@ from app.models.router import Router
 from app.models.suspension_log import SuspensionLog
 from app.models.system_settings import SystemSettings
 from app.services.audit_service import AuditAction
+from app.services.map_coords import resolve_device_coordinates
 from app.schemas.dashboard import (
     ActivityFeed,
     ActivityItem,
@@ -178,31 +179,50 @@ def get_map_points(
     router_status: dict[str, str],
     lb_status: dict[str, str],
 ) -> list[MapPoint]:
-    """Routers, balanceadores, APs y estaciones con coordenadas (los clientes no se incluyen)."""
+    """Routers, balanceadores, APs y estaciones con coordenadas propias o heredadas de su sitio."""
+    routers = (
+        db.query(Router)
+        .options(selectinload(Router.site))
+        .filter(Router.active.is_(True))
+        .all()
+    )
+    lbs = (
+        db.query(LoadBalancer)
+        .options(selectinload(LoadBalancer.site))
+        .filter(LoadBalancer.active.is_(True))
+        .all()
+    )
+    aps = (
+        db.query(MapAccessPoint)
+        .options(selectinload(MapAccessPoint.site), selectinload(MapAccessPoint.snmp_status))
+        .filter(MapAccessPoint.active.is_(True))
+        .all()
+    )
+    coords = resolve_device_coordinates(lbs, routers, aps)
+
     points: list[MapPoint] = []
-    for r in db.query(Router).filter(Router.active.is_(True), Router.latitude.isnot(None), Router.longitude.isnot(None)):
+    for r in routers:
+        pos = coords.get(f"router:{r.id}")
+        if not pos:
+            continue
         points.append(MapPoint(
-            id=r.id, name=r.name, latitude=r.latitude, longitude=r.longitude,
+            id=r.id, name=r.name, latitude=pos[0], longitude=pos[1],
             kind="router", status=router_status.get(str(r.id), "unknown"),
         ))
-    for lb in db.query(LoadBalancer).filter(
-        LoadBalancer.active.is_(True), LoadBalancer.latitude.isnot(None), LoadBalancer.longitude.isnot(None)
-    ):
+    for lb in lbs:
+        pos = coords.get(f"load_balancer:{lb.id}")
+        if not pos:
+            continue
         points.append(MapPoint(
-            id=lb.id, name=lb.name, latitude=lb.latitude, longitude=lb.longitude,
+            id=lb.id, name=lb.name, latitude=pos[0], longitude=pos[1],
             kind="load_balancer", status=lb_status.get(str(lb.id), "unknown"),
         ))
-    for ap in (
-        db.query(MapAccessPoint)
-        .options(selectinload(MapAccessPoint.snmp_status))
-        .filter(
-            MapAccessPoint.active.is_(True),
-            MapAccessPoint.latitude.isnot(None),
-            MapAccessPoint.longitude.isnot(None),
-        )
-    ):
+    for ap in aps:
+        pos = coords.get(f"ap:{ap.id}")
+        if not pos:
+            continue
         points.append(MapPoint(
-            id=ap.id, name=ap.name, latitude=ap.latitude, longitude=ap.longitude,
+            id=ap.id, name=ap.name, latitude=pos[0], longitude=pos[1],
             kind="station" if ap.role == "station" else "ap",
             status=ap.snmp_status.status if ap.snmp_status else None,
         ))

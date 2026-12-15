@@ -1,7 +1,7 @@
 /**
  * InspectorPanel — Panel lateral derecho estilo NOC con telemetría en vivo, perfil de enlace y acciones rápidas.
  */
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Activity,
@@ -64,7 +64,7 @@ interface Props {
   saving?: boolean
 }
 
-const VALID_BADGE_STATUS = ['online', 'offline', 'tunnel_down', 'degraded', 'unknown'] as const
+const VALID_BADGE_STATUS = ['online', 'offline', 'tunnel_down', 'degraded', 'no_internet', 'unknown'] as const
 type BadgeStatus = (typeof VALID_BADGE_STATUS)[number]
 
 function toBadgeStatus(s?: string | null): BadgeStatus {
@@ -128,7 +128,8 @@ export function InspectorPanel({
   if (!selection || !snapshot) return null
 
   return (
-    <aside className="absolute right-3 top-[68px] bottom-3 z-[550] w-80 sm:w-96 flex flex-col overflow-hidden rounded-xl border border-border/70 bg-card/95 shadow-2xl backdrop-blur-md animate-fade-in">
+    <aside className="absolute inset-x-2 bottom-2 top-auto z-[550] max-h-[68dvh] flex flex-col overflow-hidden rounded-2xl border border-border/70 bg-card/95 shadow-2xl backdrop-blur-md animate-fade-in md:inset-x-auto md:left-auto md:right-3 md:top-[68px] md:bottom-3 md:max-h-none md:w-80 lg:w-96 md:rounded-xl">
+      <div className="mx-auto mt-2 mb-0.5 h-1 w-10 shrink-0 rounded-full bg-border/80 md:hidden" />
       {selection.kind === 'node' && selection.nodeType === 'load_balancer' && (
         <LoadBalancerDetails
           lb={snapshot.load_balancers.find((x) => x.id === selection.id)}
@@ -483,13 +484,16 @@ function AccessPointDetails({
   const [rotation, setRotation] = useState(ap?.rotation_deg ?? 0)
   const [beamwidth, setBeamwidth] = useState(ap?.beamwidth_deg ?? 90)
   const [radius, setRadius] = useState(ap?.coverage_radius_m ?? 1500)
-
-  useEffect(() => {
-    if (!ap) return
-    setRotation(ap.rotation_deg ?? 0)
-    setBeamwidth(ap.beamwidth_deg ?? 90)
-    setRadius(ap.coverage_radius_m ?? 1500)
-  }, [ap?.id, ap?.rotation_deg, ap?.beamwidth_deg, ap?.coverage_radius_m])
+  const syncKey = `${ap?.id ?? ''}|${ap?.rotation_deg ?? 0}|${ap?.beamwidth_deg ?? 90}|${ap?.coverage_radius_m ?? 1500}`
+  const [prevSyncKey, setPrevSyncKey] = useState(syncKey)
+  if (prevSyncKey !== syncKey) {
+    setPrevSyncKey(syncKey)
+    if (ap) {
+      setRotation(ap.rotation_deg ?? 0)
+      setBeamwidth(ap.beamwidth_deg ?? 90)
+      setRadius(ap.coverage_radius_m ?? 1500)
+    }
+  }
 
   if (!ap) return null
 
@@ -833,12 +837,15 @@ function LinkDetails({
 }) {
   const [kind, setKind] = useState<LinkKind>(link?.kind ?? 'ap')
   const [label, setLabel] = useState(link?.label ?? '')
-
-  useEffect(() => {
-    if (!link) return
-    setKind(link.kind)
-    setLabel(link.label ?? '')
-  }, [link?.id, link?.kind, link?.label])
+  const linkKey = `${link?.id ?? ''}|${link?.kind ?? ''}|${link?.label ?? ''}`
+  const [prevLinkKey, setPrevLinkKey] = useState(linkKey)
+  if (prevLinkKey !== linkKey) {
+    setPrevLinkKey(linkKey)
+    if (link) {
+      setKind(link.kind)
+      setLabel(link.label ?? '')
+    }
+  }
 
   if (!link) return null
 

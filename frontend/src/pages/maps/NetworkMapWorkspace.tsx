@@ -10,15 +10,19 @@ import { useAuthStore } from '@/stores/authStore'
 import { ApFormModal, PtpFormModal, type ApFormValues, type PtpFormValues } from './radio/RadioNodeModals'
 import { useMapSnapshot } from './hooks/useMapSnapshot'
 import { useMapViews, type MapViewPayload } from './hooks/useMapViews'
-import { useCanvasTheme } from './hooks/useCanvasTheme'
+import { useCanvasTheme, useMapTheme } from './hooks/useCanvasTheme'
+import { persistMapPreferences, readStoredMapPreferences } from './hooks/useMapPreferences'
 import { filterSnapshot } from './utils/filterSnapshot'
+import { buildLayerDevices, extractApiError, mergeFilters, nodeHasCoordinates } from './utils/mapHelpers'
+import { buildRfProfileData } from './utils/rfProfileData'
 import { TopCommandBar } from './components/TopCommandBar'
+import { AlertsPanel } from './components/AlertsPanel'
 import { FiltersPanel } from './components/FiltersPanel'
 import { InspectorPanel } from './components/InspectorPanel'
 import { ViewsModal } from './components/ViewsModal'
 import { ExportModal } from './components/ExportModal'
 import { PresentationHud } from './components/PresentationHud'
-import { RfLinkProfileDock, type RfEndpoint } from './components/RfLinkProfileDock'
+import { RfLinkProfileDock } from './components/RfLinkProfileDock'
 import { TopologyCanvas } from './canvas/TopologyCanvas'
 import { GeoMapView, type GeoTool, type MovingNodeTarget } from './geo/GeoMapView'
 import {
@@ -42,18 +46,6 @@ interface Props {
   initialMode?: ViewMode
 }
 
-function mergeFilters(base: MapFiltersState, incoming?: Partial<MapFiltersState> | null): MapFiltersState {
-  if (!incoming) return base
-  return {
-    ...base,
-    ...incoming,
-    layers: {
-      ...base.layers,
-      ...(incoming.layers ?? {}),
-    },
-  }
-}
-
 export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Props) {
   const [searchParams] = useSearchParams()
   const user = useAuthStore((s) => s.user)
@@ -64,20 +56,30 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
   const defaultMode: ViewMode = validParamMode ?? initialMode ?? (initialMedium === 'all' ? 'split' : 'map')
 
   const [viewMode, setViewMode] = useState<ViewMode>(defaultMode)
-  const [mapStyle, setMapStyle] = useState<MapStyle>('streets')
+  const [mapStyle, setMapStyle] = useState<MapStyle>(() => readStoredMapPreferences().mapStyle)
   const { canvasTheme, setCanvasTheme, isLight: canvasIsLight } = useCanvasTheme()
+  const { mapTheme, setMapTheme, isLight: mapIsLight } = useMapTheme()
   const [rfDockDismissedKey, setRfDockDismissedKey] = useState<string | null>(null)
   const [rfDockForcedKey, setRfDockForcedKey] = useState<string | null>(null)
-  const [filters, setFilters] = useState<MapFiltersState>(() => ({
-    ...DEFAULT_FILTERS,
-    medium: initialMedium,
-  }))
+  const [filters, setFilters] = useState<MapFiltersState>(() => {
+    const stored = readStoredMapPreferences()
+    return {
+      ...DEFAULT_FILTERS,
+      medium: initialMedium,
+      layers: stored.layers,
+      showSectors: stored.showSectors,
+      showTraffic: stored.showTraffic,
+      layoutDirection: stored.layoutDirection,
+      hiddenNodes: stored.hiddenNodes,
+    }
+  })
   const [activeView, setActiveView] = useState<MapViewItem | null>(null)
   const [includedNodes, setIncludedNodes] = useState<string[] | null>(null)
   const [savedPositions, setSavedPositions] = useState<Record<string, { x: number; y: number }>>({})
   const [hasUnsavedLayout, setHasUnsavedLayout] = useState(false)
 
   const [filtersOpen, setFiltersOpen] = useState(false)
+  const [alertsOpen, setAlertsOpen] = useState(false)
   const [editing, setEditing] = useState(false)
   const [presentation, setPresentation] = useState(false)
   const [viewsModalOpen, setViewsModalOpen] = useState(false)
@@ -97,7 +99,6 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
 
   const workspaceRef = useRef<HTMLDivElement>(null)
   const stageRef = useRef<HTMLDivElement>(null)
-  const appliedInitialView = useRef(false)
 
   const { data: company } = useQuery<{ name: string }>({
     queryKey: ['company'],
@@ -118,51 +119,89 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
     return () => clearTimeout(t)
   }, [toast])
 
-  // Sincronizar cambios de ruta (/maps vs /maps/radio vs /maps/fiber)
-  useEffect(() => {
+  const handleVisualFiltersChange = useCallback((next: MapFiltersState) => {
+    setFilters(next)
+    persistMapPreferences({
+      layers: next.layers,
+      showSectors: next.showSectors,
+      showTraffic: next.showTraffic,
+      layoutDirection: next.layoutDirection,
+      hiddenNodes: next.hiddenNodes,
+    })
+  }, [])
+
+  const handleMapStyleChange = useCallback((nextStyle: MapStyle) => {
+    setMapStyle(nextStyle)
+    persistMapPreferences({ mapStyle: nextStyle })
+  }, [])
+
+  // Sincronizar cambios de ruta (/maps vs /maps/radio vs /maps/fiber) sin cascading effect
+  const routeKey = `${initialMedium}|${validParamMode ?? ''}`
+  const [prevRouteKey, setPrevRouteKey] = useState(routeKey)
+  if (prevRouteKey !== routeKey) {
+    setPrevRouteKey(routeKey)
     setFilters((prev) => ({ ...prev, medium: initialMedium }))
+    setGeoTool('select')
+    setDraftApPos(null)
+    setDraftStationPos(null)
     if (initialMedium !== 'all') {
       setViewMode(validParamMode ?? 'map')
       setActiveView(null)
       setIncludedNodes(null)
     }
-  }, [initialMedium, validParamMode])
+  }
 
-  const applyView = useCallback((view: MapViewItem | null) => {
-    setActiveView(view)
-    setHasUnsavedLayout(false)
-    if (!view) {
-      setIncludedNodes(null)
-      setSavedPositions({})
-      return
-    }
-    setViewMode(view.view_mode)
-    setMapStyle(view.map_style)
-    setFilters(mergeFilters(DEFAULT_FILTERS, view.filters))
-    setSavedPositions(view.node_positions ?? {})
-    setIncludedNodes(view.included_nodes ?? null)
-  }, [])
+  const applyView = useCallback(
+    (view: MapViewItem | null) => {
+      setActiveView(view)
+      setHasUnsavedLayout(false)
+      if (!view) {
+        setIncludedNodes(null)
+        setSavedPositions({})
+        return
+      }
+      setViewMode(view.view_mode)
+      if (view.map_style === 'dark') {
+        setMapStyle('streets')
+        setMapTheme('dark')
+      } else {
+        setMapStyle(view.map_style)
+      }
+      setFilters(mergeFilters(DEFAULT_FILTERS, view.filters))
+      setSavedPositions(view.node_positions ?? {})
+      setIncludedNodes(view.included_nodes ?? null)
+    },
+    [setMapTheme],
+  )
 
   // Cargar vista predeterminada o ?view=<id> al iniciar /maps
-  useEffect(() => {
-    if (appliedInitialView.current || viewsApi.isLoading || initialMedium !== 'all') return
-    appliedInitialView.current = true
+  const [appliedInitialView, setAppliedInitialView] = useState(false)
+  if (!appliedInitialView && !viewsApi.isLoading && initialMedium === 'all') {
+    setAppliedInitialView(true)
     const requestedId = searchParams.get('view')
     const found = requestedId
       ? viewsApi.views.find((v) => v.id === requestedId)
       : viewsApi.views.find((v) => v.is_default)
     if (found) applyView(found)
-  }, [viewsApi.views, viewsApi.isLoading, initialMedium, searchParams, applyView])
+  }
 
-  // Cancelar reubicación rápida con tecla Escape
+  // Cancelar reubicación rápida o trazado AP/PtP con tecla Escape
   useEffect(() => {
-    if (!movingNode) return
+    if (!movingNode && geoTool === 'select') return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMovingNode(null)
+      if (e.key === 'Escape') {
+        if (movingNode) setMovingNode(null)
+        if (geoTool !== 'select' && !draftStationPos) {
+          setDraftApPos(null)
+          setDraftStationPos(null)
+          setModalError(null)
+          setGeoTool('select')
+        }
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [movingNode])
+  }, [movingNode, geoTool, draftStationPos])
 
   // Salir de presentación con Escape o al salir de Fullscreen del navegador
   useEffect(() => {
@@ -184,6 +223,7 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
   const enterPresentation = useCallback(() => {
     setEditing(false)
     setFiltersOpen(false)
+    setAlertsOpen(false)
     setSelection(null)
     setPresentation(true)
     workspaceRef.current?.requestFullscreen?.().catch(() => {})
@@ -201,34 +241,76 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
     [snap.snapshot, filters, includedNodes],
   )
 
-  const counts = useMemo(() => {
-    const raw = snap.snapshot
-    if (!raw) return { load_balancers: 0, routers: 0, aps: 0, ptp: 0, clients: 0, links: 0 }
-    let ptp = 0
-    let aps = 0
-    for (const a of raw.access_points) {
-      if (filtered.ptpApIds.has(a.id)) ptp += 1
-      else aps += 1
-    }
-    return {
-      load_balancers: raw.load_balancers.length,
-      routers: raw.routers.length,
-      aps,
-      ptp,
-      clients: raw.clients.length,
-      links: raw.links.length,
-    }
-  }, [snap.snapshot, filtered.ptpApIds])
+  const scopedForLayers = useMemo(
+    () =>
+      filterSnapshot(
+        snap.snapshot,
+        {
+          ...DEFAULT_FILTERS,
+          siteId: filters.siteId,
+          routerId: filters.routerId,
+          medium: filters.medium,
+        },
+        includedNodes,
+      ),
+    [snap.snapshot, filters.siteId, filters.routerId, filters.medium, includedNodes],
+  )
+
+  const layerDevices = useMemo(() => buildLayerDevices(scopedForLayers), [scopedForLayers])
+
+  const counts = useMemo(
+    () => ({
+      load_balancers: layerDevices.load_balancers.length,
+      routers: layerDevices.routers.length,
+      aps: layerDevices.aps.length,
+      ptp: layerDevices.ptp.length,
+      clients: layerDevices.clients.length,
+      links: scopedForLayers.links.length,
+    }),
+    [layerDevices, scopedForLayers.links.length],
+  )
 
   const activeLayerCount = useMemo(() => {
     const hiddenLayers = Object.values(filters.layers).filter((v) => !v).length
-    return hiddenLayers + (includedNodes && includedNodes.length > 0 ? 1 : 0)
-  }, [filters.layers, includedNodes])
+    const hiddenIndiv = filters.hiddenNodes?.length ?? 0
+    return hiddenLayers + hiddenIndiv + (includedNodes && includedNodes.length > 0 ? 1 : 0)
+  }, [filters.layers, filters.hiddenNodes, includedNodes])
 
-  const handleFocusNode = useCallback((nodeType: NodeType, id: string) => {
-    setSelection({ kind: 'node', nodeType, id })
-    setFocusTarget({ key: makeNodeKey(nodeType, id), nonce: Date.now() })
+  const handleSelectTarget = useCallback((target: SelectionTarget) => {
+    setSelection(target)
+    if (target) {
+      setFiltersOpen(false)
+      setAlertsOpen(false)
+    }
   }, [])
+
+  const handleFocusNode = useCallback(
+    (nodeType: NodeType, id: string) => {
+      const key = makeNodeKey(nodeType, id)
+      if (filters.hiddenNodes.includes(key)) {
+        const nextHidden = filters.hiddenNodes.filter((k) => k !== key)
+        setFilters({ ...filters, hiddenNodes: nextHidden })
+        persistMapPreferences({ hiddenNodes: nextHidden })
+      }
+      setFiltersOpen(false)
+      setAlertsOpen(false)
+      setSelection({ kind: 'node', nodeType, id })
+      setFocusTarget({ key, nonce: Date.now() })
+      if (viewMode !== 'topology' && !nodeHasCoordinates(snap.snapshot, nodeType, id)) {
+        showToast('err', 'Este equipo no tiene ubicación asignada. Usa "Mover en mapa" en el inspector para ubicarlo.')
+      }
+    },
+    [snap.snapshot, viewMode, showToast, filters],
+  )
+
+  const handleStartMoveNode = useCallback(
+    (type: NodeType, id: string, name: string) => {
+      if (!isAdmin && (type === 'router' || type === 'load_balancer')) return
+      setMovingNode((cur) => (cur && cur.type === type && cur.id === id ? null : { type, id, name }))
+      if (viewMode === 'topology') setViewMode('split')
+    },
+    [isAdmin, viewMode],
+  )
 
   const handlePositionsChange = useCallback((next: Record<string, { x: number; y: number }>) => {
     setSavedPositions(next)
@@ -257,8 +339,8 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
       setActiveView(updated)
       setHasUnsavedLayout(false)
       showToast('ok', `Vista "${updated.name}" actualizada`)
-    } catch (err: any) {
-      showToast('err', err?.response?.data?.detail ?? 'No se pudo guardar la vista')
+    } catch (err) {
+      showToast('err', extractApiError(err, 'No se pudo guardar la vista'))
     }
   }
 
@@ -278,7 +360,7 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
             setSelection({ kind: 'link', id: created.id })
             showToast('ok', 'Conexión creada')
           },
-          onError: (err: any) => showToast('err', err?.response?.data?.detail ?? 'No se pudo crear el enlace'),
+          onError: (err) => showToast('err', extractApiError(err, 'No se pudo crear el enlace')),
         },
       )
     },
@@ -291,7 +373,7 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
         { id, ...patch },
         {
           onSuccess: () => showToast('ok', 'Enlace actualizado'),
-          onError: (err: any) => showToast('err', err?.response?.data?.detail ?? 'No se pudo actualizar el enlace'),
+          onError: (err) => showToast('err', extractApiError(err, 'No se pudo actualizar el enlace')),
         },
       )
     },
@@ -305,7 +387,7 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
           setSelection((cur) => (cur?.kind === 'link' && cur.id === id ? null : cur))
           showToast('ok', 'Enlace eliminado')
         },
-        onError: (err: any) => showToast('err', err?.response?.data?.detail ?? 'No se pudo eliminar el enlace'),
+        onError: (err) => showToast('err', extractApiError(err, 'No se pudo eliminar el enlace')),
       })
     },
     [snap.deleteLink, showToast],
@@ -328,7 +410,7 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
         { type, id, latitude, longitude },
         {
           onSuccess: () => showToast('ok', 'Ubicación actualizada'),
-          onError: (err: any) => showToast('err', err?.response?.data?.detail ?? 'No se pudo mover la ubicación'),
+          onError: (err) => showToast('err', extractApiError(err, 'No se pudo mover la ubicación')),
           onSettled,
         },
       )
@@ -337,12 +419,17 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
   )
 
   const handleUpdateApCoverage = useCallback(
-    (id: string, patch: { rotation_deg: number; beamwidth_deg: number; coverage_radius_m: number }) => {
+    (
+      id: string,
+      patch: { rotation_deg: number; beamwidth_deg: number; coverage_radius_m: number },
+      onSettled?: () => void,
+    ) => {
       snap.updateAp.mutate(
         { id, ...patch },
         {
           onSuccess: () => showToast('ok', 'Cobertura sectorial actualizada'),
-          onError: (err: any) => showToast('err', err?.response?.data?.detail ?? 'No se pudo actualizar el AP'),
+          onError: (err) => showToast('err', extractApiError(err, 'No se pudo actualizar el AP')),
+          onSettled,
         },
       )
     },
@@ -358,7 +445,7 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
           setEditingAp(null)
           showToast('ok', 'AP eliminado')
         },
-        onError: (err: any) => showToast('err', err?.response?.data?.detail ?? 'No se pudo eliminar el AP'),
+        onError: (err) => showToast('err', extractApiError(err, 'No se pudo eliminar el AP')),
       })
     },
     [snap.deleteAp, showToast],
@@ -369,6 +456,21 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
     setDraftApPos(null)
     setDraftStationPos(null)
     setModalError(null)
+    setGeoTool('select')
+  }
+
+  const handleQuickAddAp = (lat: number, lng: number) => {
+    setModalError(null)
+    setDraftStationPos(null)
+    setGeoTool('add-ap')
+    setDraftApPos({ lat, lng })
+  }
+
+  const handleQuickAddPtp = (lat: number, lng: number) => {
+    setModalError(null)
+    setDraftStationPos(null)
+    setGeoTool('add-ptp')
+    setDraftApPos({ lat, lng })
   }
 
   const handleGeoMapClick = (lat: number, lng: number) => {
@@ -396,10 +498,9 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
       {
         onSuccess: () => {
           cancelDrafts()
-          setGeoTool('select')
           showToast('ok', `AP "${v.name}" creado`)
         },
-        onError: (err: any) => setModalError(err?.response?.data?.detail ?? 'No se pudo crear el AP'),
+        onError: (err) => setModalError(extractApiError(err, 'No se pudo crear el AP')),
       },
     )
   }
@@ -417,10 +518,9 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
       {
         onSuccess: () => {
           cancelDrafts()
-          setGeoTool('select')
           showToast('ok', `Enlace PtP "${v.ap.name} ↔ ${v.station.name}" creado`)
         },
-        onError: (err: any) => setModalError(err?.response?.data?.detail ?? 'No se pudo crear el enlace PtP'),
+        onError: (err) => setModalError(extractApiError(err, 'No se pudo crear el enlace PtP')),
       },
     )
   }
@@ -442,12 +542,11 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
           setModalError(null)
           showToast('ok', `AP "${v.name}" actualizado`)
         },
-        onError: (err: any) => setModalError(err?.response?.data?.detail ?? 'No se pudo actualizar el AP'),
+        onError: (err) => setModalError(extractApiError(err, 'No se pudo actualizar el AP')),
       },
     )
   }
 
-  // Datos adaptados para ApFormModal / PtpFormModal existentes
   const modalRouters = useMemo(
     () => (snap.snapshot?.routers ?? []).map((r) => ({ id: r.id, name: r.name, latitude: r.latitude, longitude: r.longitude })),
     [snap.snapshot?.routers],
@@ -480,140 +579,10 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
     return s && s.latitude != null && s.longitude != null ? [s.latitude, s.longitude] : null
   }, [filters.siteId, snap.snapshot])
 
-  // Resolver extremos para el Panel Unificado de Perfil RF / Zona de Fresnel según la selección actual
-  const rfProfileData = useMemo<{
-    selectionKey: string
-    autoOpen: boolean
-    fromNode: boolean
-    link: SnapshotLink | null
-    source: RfEndpoint
-    targets: RfEndpoint[]
-  } | null>(() => {
-    const raw = snap.snapshot
-    if (!raw || !selection) return null
-
-    const toEndpoint = (type: NodeType, id: string): RfEndpoint | null => {
-      if (type === 'ap') {
-        const a = raw.access_points.find((x) => x.id === id)
-        if (!a || a.latitude == null || a.longitude == null) return null
-        return {
-          id: `ap:${a.id}`,
-          nodeType: 'ap',
-          nodeId: a.id,
-          name: a.name,
-          lat: a.latitude,
-          lng: a.longitude,
-          kindLabel: a.role === 'station' ? 'Station' : a.link_mode === 'ptp' ? 'AP PtP' : 'AP Sector',
-          ip: a.ip,
-          frequencyMhz: a.frequency_mhz,
-          channelWidthMhz: a.channel_width_mhz,
-          signalDbm: a.signal_dbm,
-          noiseDbm: a.noise_dbm,
-          ccq: a.ccq,
-          rxBps: a.rx_bps,
-          txBps: a.tx_bps,
-        }
-      }
-      if (type === 'client') {
-        const c = raw.clients.find((x) => x.id === id)
-        if (!c || c.latitude == null || c.longitude == null) return null
-        return {
-          id: `client:${c.id}`,
-          nodeType: 'client',
-          nodeId: c.id,
-          name: c.full_name,
-          lat: c.latitude,
-          lng: c.longitude,
-          kindLabel: 'Estación / Cliente',
-          ip: c.ip,
-        }
-      }
-      if (type === 'router') {
-        const r = raw.routers.find((x) => x.id === id)
-        if (!r || r.latitude == null || r.longitude == null) return null
-        return {
-          id: `router:${r.id}`,
-          nodeType: 'router',
-          nodeId: r.id,
-          name: r.name,
-          lat: r.latitude,
-          lng: r.longitude,
-          kindLabel: 'Router',
-          ip: r.lan_ip || r.ip,
-        }
-      }
-      const lb = raw.load_balancers.find((x) => x.id === id)
-      if (!lb || lb.latitude == null || lb.longitude == null) return null
-      return {
-        id: `load_balancer:${lb.id}`,
-        nodeType: 'load_balancer',
-        nodeId: lb.id,
-        name: lb.name,
-        lat: lb.latitude,
-        lng: lb.longitude,
-        kindLabel: 'Balanceador',
-        ip: lb.lan_ip || lb.ip,
-      }
-    }
-
-    if (selection.kind === 'link') {
-      const link = raw.links.find((l) => l.id === selection.id)
-      if (!link) return null
-      const src = toEndpoint(link.source_type, link.source_id)
-      const dst = toEndpoint(link.target_type, link.target_id)
-      if (!src || !dst) return null
-      return {
-        selectionKey: `link:${link.id}`,
-        autoOpen: true,
-        fromNode: false,
-        link,
-        source: src,
-        targets: [dst],
-      }
-    }
-
-    if (selection.kind === 'node' && selection.nodeType === 'ap') {
-      const src = toEndpoint('ap', selection.id)
-      if (!src) return null
-      const targets: RfEndpoint[] = []
-      const seen = new Set<string>()
-      for (const l of raw.links) {
-        if (l.source_type === 'ap' && l.source_id === selection.id) {
-          const ep = toEndpoint(l.target_type, l.target_id)
-          if (ep && !seen.has(ep.id)) {
-            seen.add(ep.id)
-            targets.push(ep)
-          }
-        } else if (l.target_type === 'ap' && l.target_id === selection.id && l.kind === 'ptp') {
-          const ep = toEndpoint(l.source_type, l.source_id)
-          if (ep && !seen.has(ep.id)) {
-            seen.add(ep.id)
-            targets.push(ep)
-          }
-        }
-      }
-      for (const c of raw.clients) {
-        if (c.access_point_id === selection.id) {
-          const ep = toEndpoint('client', c.id)
-          if (ep && !seen.has(ep.id)) {
-            seen.add(ep.id)
-            targets.push(ep)
-          }
-        }
-      }
-      if (targets.length === 0) return null
-      return {
-        selectionKey: `ap:${selection.id}`,
-        autoOpen: false,
-        fromNode: true,
-        link: null,
-        source: src,
-        targets,
-      }
-    }
-
-    return null
-  }, [snap.snapshot, selection])
+  const rfProfileData = useMemo(
+    () => buildRfProfileData(snap.snapshot, selection),
+    [snap.snapshot, selection],
+  )
 
   const showRfDock = Boolean(
     rfProfileData &&
@@ -685,15 +654,24 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
           hideMediumFilter={initialMedium !== 'all'}
           defaultMedium={initialMedium}
           filtersOpen={filtersOpen}
-          onToggleFilters={() => setFiltersOpen((v) => !v)}
+          onToggleFilters={() => {
+            setFiltersOpen((v) => {
+              if (!v) setAlertsOpen(false)
+              return !v
+            })
+          }}
+          alertsOpen={alertsOpen}
+          onToggleAlerts={() => {
+            setAlertsOpen((v) => {
+              if (!v) setFiltersOpen(false)
+              return !v
+            })
+          }}
           activeLayerCount={activeLayerCount}
           editing={editing}
           onToggleEditing={() => {
             setEditing((e) => {
-              if (e) {
-                setGeoTool('select')
-                cancelDrafts()
-              }
+              if (e) cancelDrafts()
               return !e
             })
           }}
@@ -703,21 +681,30 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
         />
       )}
 
-      {/* Panel flotante de filtros */}
+      {/* Panel flotante de filtros y capas */}
       {!presentation && (
         <FiltersPanel
           open={filtersOpen}
           onClose={() => setFiltersOpen(false)}
           filters={filters}
-          onChange={setFilters}
+          onChange={handleVisualFiltersChange}
           mapStyle={mapStyle}
-          onMapStyleChange={setMapStyle}
-          canvasTheme={canvasTheme}
-          onCanvasThemeChange={setCanvasTheme}
+          onMapStyleChange={handleMapStyleChange}
           viewMode={viewMode}
           counts={counts}
+          layerDevices={layerDevices}
           onAutoLayout={handleAutoLayout}
           hasCustomPositions={Object.keys(savedPositions).length > 0}
+        />
+      )}
+
+      {/* Panel flotante de alertas de red */}
+      {!presentation && (
+        <AlertsPanel
+          open={alertsOpen}
+          onClose={() => setAlertsOpen(false)}
+          alerts={filtered.alerts}
+          onFocusNode={handleFocusNode}
         />
       )}
 
@@ -739,21 +726,23 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
               filtered={filtered}
               filters={filters}
               mapStyle={mapStyle}
+              mapTheme={mapTheme}
+              onMapThemeChange={setMapTheme}
+              isLight={mapIsLight}
               editing={editing}
               presentation={presentation}
               selection={selection}
-              onSelect={setSelection}
+              onSelect={handleSelectTarget}
               onMoveLocation={handleMoveLocation}
+              onUpdateApCoverage={handleUpdateApCoverage}
               movingNode={movingNode}
               onCancelMoving={() => setMovingNode(null)}
               geoTool={geoTool}
-              onGeoToolChange={(tool) => {
-                setGeoTool(tool)
-                cancelDrafts()
-              }}
               ptpDraftAp={draftApPos}
               ptpDraftStation={draftStationPos}
               onMapClick={handleGeoMapClick}
+              onQuickAddAp={handleQuickAddAp}
+              onQuickAddPtp={handleQuickAddPtp}
               focusTarget={focusTarget}
               filterFitKey={filterFitKey}
               fallbackFitPoint={selectedSiteCoord}
@@ -778,7 +767,7 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
               editing={editing}
               presentation={presentation}
               selection={selection}
-              onSelect={setSelection}
+              onSelect={handleSelectTarget}
               savedPositions={savedPositions}
               onPositionsChange={handlePositionsChange}
               onCreateLink={handleCreateLink}
@@ -792,8 +781,8 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
         )}
       </div>
 
-      {/* Inspector lateral derecho (se oculta cuando está abierta la ventana unificada RF para evitar superposición) */}
-      {!presentation && !showRfDock && (
+      {/* Inspector lateral derecho (en móvil: bottom sheet; oculto si Capas o Alertas está abierto) */}
+      {!presentation && !showRfDock && !filtersOpen && !alertsOpen && (
         <InspectorPanel
           selection={selection}
           snapshot={snap.snapshot}
@@ -809,12 +798,7 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
           canOpenRfProfile={Boolean(rfProfileData)}
           movingNodeKey={movingNode ? makeNodeKey(movingNode.type, movingNode.id) : null}
           isAdmin={isAdmin}
-          onStartMoveNode={(type, id, name) => {
-            setMovingNode((cur) =>
-              cur && cur.type === type && cur.id === id ? null : { type, id, name },
-            )
-            if (viewMode === 'topology') setViewMode('split')
-          }}
+          onStartMoveNode={handleStartMoveNode}
           onOpenRfProfile={() => {
             if (!rfProfileData) return
             setRfDockDismissedKey(null)
@@ -839,6 +823,8 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
           link={rfProfileData.link}
           saving={snap.updateLink.isPending || snap.deleteLink.isPending || snap.createLink.isPending}
           onFocusNode={handleFocusNode}
+          movingNodeKey={movingNode ? makeNodeKey(movingNode.type, movingNode.id) : null}
+          onStartMoveNode={handleStartMoveNode}
           onUpdateLink={handleUpdateLink}
           onDeleteLink={handleDeleteLink}
           onMaterializeLink={handleMaterializeLink}
@@ -862,16 +848,20 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
       )}
 
       {/* Aviso interactivo para trazado PtP */}
-      {editing && !presentation && geoTool === 'add-ptp' && !draftStationPos && (
-        <div className="pointer-events-none absolute top-[68px] left-1/2 z-[560] -translate-x-1/2 rounded-full border border-teal-500/40 bg-teal-500/15 px-4 py-1.5 text-xs font-medium text-teal-200 shadow-lg backdrop-blur-md">
-          {!draftApPos
-            ? 'Paso 1/2: Haz clic en el mapa para ubicar el AP del enlace PtP.'
-            : 'Paso 2/2: Haz clic en el mapa para ubicar la antena estación.'}
-        </div>
-      )}
-      {editing && !presentation && geoTool === 'add-ap' && !draftApPos && (
-        <div className="pointer-events-none absolute top-[68px] left-1/2 z-[560] -translate-x-1/2 rounded-full border border-orange-500/40 bg-orange-500/15 px-4 py-1.5 text-xs font-medium text-orange-200 shadow-lg backdrop-blur-md">
-          Haz clic en el mapa donde deseas ubicar el nuevo AP sectorial.
+      {!presentation && geoTool === 'add-ptp' && !draftStationPos && (
+        <div className="absolute top-[60px] sm:top-[68px] left-1/2 z-[560] -translate-x-1/2 flex flex-wrap items-center justify-center gap-2 w-[calc(100%-1.5rem)] sm:w-auto max-w-md rounded-2xl sm:rounded-full border border-teal-500/40 bg-slate-950/90 px-3.5 sm:px-4 py-1.5 text-center sm:text-left text-xs font-medium text-teal-200 shadow-lg backdrop-blur-md">
+          <span>
+            {!draftApPos
+              ? 'Paso 1/2: Haz clic en el mapa para ubicar el AP del enlace PtP.'
+              : 'Paso 2/2: Haz clic en el mapa para ubicar la antena estación.'}
+          </span>
+          <button
+            type="button"
+            onClick={cancelDrafts}
+            className="rounded-full bg-teal-500/20 px-2 py-0.5 text-[11px] font-semibold text-teal-100 hover:bg-teal-500/35 transition-colors"
+          >
+            Cancelar (Esc)
+          </button>
         </div>
       )}
 
@@ -978,7 +968,11 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
         defaultTitle={activeView ? activeView.name : `${companyName} — Topología de Red`}
         viewMode={viewMode}
         statsSummary={statsSummary}
-        backgroundColor={viewMode === 'topology' && canvasIsLight ? '#f1f5f9' : '#070b14'}
+        backgroundColor={
+          (viewMode === 'topology' && canvasIsLight) || (viewMode === 'map' && mapIsLight)
+            ? '#f1f5f9'
+            : '#070b14'
+        }
       />
     </div>
   )
