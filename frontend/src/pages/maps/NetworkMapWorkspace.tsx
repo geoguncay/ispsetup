@@ -734,6 +734,7 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
               selection={selection}
               onSelect={handleSelectTarget}
               onMoveLocation={handleMoveLocation}
+              onStartMoveNode={handleStartMoveNode}
               onUpdateApCoverage={handleUpdateApCoverage}
               movingNode={movingNode}
               onCancelMoving={() => setMovingNode(null)}

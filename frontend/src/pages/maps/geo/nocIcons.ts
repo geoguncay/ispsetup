@@ -211,3 +211,81 @@ export function nocSectorEdgeHandleIcon(): L.DivIcon {
   cache.set(key, icon)
   return icon
 }
+
+/** Marcador de Torre / Grupo de equipos colocalizados con contador, puntos de tipo y estado crítico. */
+export function nocTowerClusterIcon(
+  count: number,
+  worstStatus: 'offline' | 'degraded' | 'online' | 'unknown',
+  offlineCount: number,
+  typeColors: string[],
+  isLight = false,
+): L.DivIcon {
+  const colorsKey = typeColors.join(',')
+  const key = `tower:${count}:${worstStatus}:${offlineCount}:${colorsKey}:${isLight}`
+  const hit = cache.get(key)
+  if (hit) return hit
+
+  const isDown = worstStatus === 'offline'
+  const isWarn = worstStatus === 'degraded'
+  const dot = statusHex(worstStatus)
+  const bg = isLight
+    ? 'linear-gradient(135deg,#ffffff,#f1f5f9)'
+    : 'linear-gradient(135deg,#1e293b,#0f172a)'
+  const fg = isLight ? '#0f172a' : '#f8fafc'
+  const border = isDown ? '#ef4444' : isWarn ? '#f59e0b' : isLight ? '#0284c7' : '#38bdf8'
+  const shadow = isDown
+    ? '0 0 0 4px rgba(239,68,68,0.35),0 6px 16px rgba(0,0,0,0.45)'
+    : '0 0 0 3px rgba(56,189,248,0.22),0 6px 16px rgba(0,0,0,0.4)'
+
+  const dotsHtml = typeColors
+    .slice(0, 4)
+    .map(
+      (c) =>
+        `<span style="width:5px;height:5px;border-radius:9999px;background:${c};display:inline-block;"></span>`,
+    )
+    .join('')
+
+  const badgeHtml =
+    offlineCount > 0
+      ? `<span style="position:absolute;top:-3px;right:-3px;min-width:16px;height:16px;padding:0 4px;border-radius:9999px;background:#ef4444;color:#ffffff;font-size:9px;font-weight:700;font-family:JetBrains Mono,monospace;display:flex;align-items:center;justify-content:center;border:2px solid #0a0f1c;">${offlineCount}</span>`
+      : `<span style="position:absolute;top:0;right:0;width:11px;height:11px;border-radius:9999px;background:${dot};border:2px solid #0a0f1c;"></span>`
+
+  const icon = L.divIcon({
+    className: '',
+    html: `<div style="position:relative;width:44px;height:44px;display:flex;align-items:center;justify-content:center;cursor:pointer;">
+      <div style="width:40px;height:40px;border-radius:12px;background:${bg};border:2px solid ${border};box-shadow:${shadow};display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;">
+        <span style="font-size:13px;font-weight:800;line-height:1;color:${fg};font-family:JetBrains Mono,monospace;">${count}</span>
+        <span style="display:flex;align-items:center;gap:2px;">${dotsHtml}</span>
+      </div>
+      ${badgeHtml}
+    </div>`,
+    iconSize: [44, 44],
+    iconAnchor: [22, 22],
+  })
+  cache.set(key, icon)
+  return icon
+}
+
+/** Hub central compacto cuando una Torre está desplegada en abanico (spiderfy). */
+export function nocSpiderHubIcon(isLight = false): L.DivIcon {
+  const key = `spider-hub:${isLight}`
+  const hit = cache.get(key)
+  if (hit) return hit
+  const bg = isLight ? '#ffffff' : '#0f172a'
+  const fg = isLight ? '#0f172a' : '#f8fafc'
+  const border = isLight ? '#0284c7' : '#38bdf8'
+  const icon = L.divIcon({
+    className: '',
+    html: `<div style="width:28px;height:28px;display:flex;align-items:center;justify-content:center;cursor:pointer;">
+      <div style="width:24px;height:24px;border-radius:9999px;background:${bg};border:2px solid ${border};box-shadow:0 3px 10px rgba(0,0,0,0.4);display:flex;align-items:center;justify-content:center;">
+        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="${fg}" stroke-width="2.5" stroke-linecap="round">
+          <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+        </svg>
+      </div>
+    </div>`,
+    iconSize: [28, 28],
+    iconAnchor: [14, 14],
+  })
+  cache.set(key, icon)
+  return icon
+}

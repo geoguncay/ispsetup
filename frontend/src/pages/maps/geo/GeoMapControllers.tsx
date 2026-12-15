@@ -20,14 +20,27 @@ export function MapAutoResize({ containerRef }: { containerRef: React.RefObject<
   return null
 }
 
-export function MapInstanceBridge({ mapRef }: { mapRef: React.MutableRefObject<L.Map | null> }) {
+export function MapInstanceBridge({
+  mapRef,
+  onZoomChange,
+}: {
+  mapRef: React.MutableRefObject<L.Map | null>
+  onZoomChange?: (zoom: number) => void
+}) {
   const map = useMap()
   useEffect(() => {
     mapRef.current = map
+    onZoomChange?.(map.getZoom())
     return () => {
       mapRef.current = null
     }
-  }, [map, mapRef])
+  }, [map, mapRef, onZoomChange])
+
+  useMapEvents({
+    zoomend() {
+      onZoomChange?.(map.getZoom())
+    },
+  })
   return null
 }
 
