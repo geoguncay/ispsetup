@@ -290,6 +290,21 @@ def build_alerts(
                 code="aps_down", severity="warning", title="APs sin conexión",
                 count=int(aps_down), link="/access-points",
             ))
+    # Alertas abiertas de reglas configurables (Alertas ▸ Reglas): una fila por tipo
+    from app.models.alert import RULE_TYPES, AlertEvent
+    from app.services.alerts.digest import ALERT_TYPE_LABELS
+
+    rule_counts = (
+        db.query(AlertEvent.alert_type, AlertEvent.severity, func.count(AlertEvent.id))
+        .filter(AlertEvent.resolved_at.is_(None), AlertEvent.alert_type.in_(RULE_TYPES))
+        .group_by(AlertEvent.alert_type, AlertEvent.severity)
+        .all()
+    )
+    for alert_type, severity, count in sorted(rule_counts, key=lambda r: (r[1] != "critical", r[0])):
+        alerts.append(DashboardAlert(
+            code=alert_type, severity=severity, title=ALERT_TYPE_LABELS.get(alert_type, alert_type),
+            count=int(count), link="/settings?tab=alerts",
+        ))
     if finance and finance.overdue_invoices:
         alerts.append(DashboardAlert(
             code="overdue_invoices", severity="warning", title="Facturas vencidas",

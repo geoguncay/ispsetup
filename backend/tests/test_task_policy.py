@@ -64,4 +64,4 @@ def test_queues_declared_and_worker_default_consumes_them(celery_app):
 def test_results_are_ignored_except_for_tasks_awaited_by_the_api(celery_app):
     assert celery_app.conf.task_ignore_result is True
     awaited = {n for n in _app_tasks(celery_app) if not celery_app.tasks[n].ignore_result}
-    assert awaited == {"app.workers.backup.run_backup"}
+    assert awaited == {"app.workers.backup.run_backup", "app.workers.backup.run_router_backup"}

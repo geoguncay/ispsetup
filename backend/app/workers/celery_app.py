@@ -29,6 +29,7 @@ celery_app = Celery(
         "app.workers.ap_snmp",
         "app.workers.client_history",
         "app.workers.notifications",
+        "app.workers.alerts",
     ],
 )
 
@@ -62,6 +63,21 @@ celery_app.conf.update(
     task_acks_late=True,
     worker_redirect_stdouts_level="INFO",
     beat_schedule={
+        # Reglas de alerta por umbral (consumo de clientes, saturación de enlaces) cada minuto
+        "evaluate-alert-rules": {
+            "task": "app.workers.alerts.evaluate_alert_rules",
+            "schedule": 60.0,  # segundos
+        },
+        # Resumen periódico de alertas (decide la tarea según frecuencia y hora)
+        "send-alert-digest": {
+            "task": "app.workers.alerts.send_alert_digest",
+            "schedule": crontab(minute=2),
+        },
+        # Respaldos automáticos de la BD y de la configuración de los routers
+        "scheduled-backups": {
+            "task": "app.workers.backup.scheduled_backups",
+            "schedule": crontab(minute=15),
+        },
         # Health check de todos los routers cada 30 segundos
         "check-all-routers-health": {
             "task": "app.workers.health_check.check_all_routers",

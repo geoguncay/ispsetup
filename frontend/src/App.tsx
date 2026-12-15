@@ -90,6 +90,7 @@ function AppContent() {
       <Route element={<ProtectedRoute />}>
         <Route element={<AppLayout />}>
           <Route path="/dashboard" element={<DashboardPage />} />
+          <Route path="/alerts" element={<Navigate to="/settings?tab=alerts" replace />} />
           <Route path="/routers" element={<Router />} />
           <Route path="/routers/:id" element={<RouterProfilePage />} />
           <Route path="/load-balancers" element={<LoadBalancerPage />} />

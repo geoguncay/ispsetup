@@ -1,6 +1,7 @@
 /**
  * Ajustes de Notificaciones — contenedor de la categoría "Notificaciones" en SettingsPage.
- * Sub-pestañas: Telegram Bot (credenciales globales del canal) y Correo (SMTP).
+ * Sub-pestañas: Telegram Bot (credenciales globales del canal), Correo (SMTP + destinatarios de
+ * alertas) y Webhook.
  * Los eventos a notificar y la verificación de salida a Internet se personalizan por equipo
  * en Ajustes de cada router y balanceador.
  */
@@ -22,14 +23,17 @@ import {
 import { saveButtonClass } from '@/lib/utils'
 import { useFormDirty } from '@/hooks/useFormDirty'
 import { SettingsSubTabs } from './SettingsSubTabs'
+import { EmailAlertsSection, DigestSection, WebhookSection } from './AlertChannelsSettings'
 
 type StatusSetter = (msg: { type: 'success' | 'error'; text: string } | null) => void
 
-type SubTab = 'telegram' | 'smtp'
+type SubTab = 'telegram' | 'smtp' | 'webhook' | 'digest'
 
 const SUB_TABS: { id: SubTab; label: string }[] = [
   { id: 'telegram', label: 'Telegram Bot' },
   { id: 'smtp', label: 'Correo (SMTP)' },
+  { id: 'webhook', label: 'Webhook' },
+  { id: 'digest', label: 'Resumen' },
 ]
 
 // ── Telegram Bot (canal global) ──────────────────────────────────────────────
@@ -178,7 +182,8 @@ function TelegramSettingsForm({
         <span>
           Los <strong className="text-foreground">Eventos a notificar</strong> y la{' '}
           <strong className="text-foreground">Verificación de salida a Internet</strong> se personalizan de forma independiente dentro de{' '}
-          <strong className="text-foreground">Ajustes ▸ Alertas</strong> en cada router y balanceador.
+          <strong className="text-foreground">Ajustes ▸ Alertas</strong> en cada router y balanceador. Las alertas
+          de consumo y saturación se definen en <strong className="text-foreground">Alertas ▸ Reglas</strong>.
         </span>
       </div>
 
@@ -274,8 +279,8 @@ function NotificationSettingsForm({
           Correo electrónico (SMTP)
         </h3>
         <p className="text-muted-foreground text-xs mt-1">
-          Configuración del servidor SMTP para correos automáticos. Por ahora solo se guarda la
-          configuración; el envío de correos se habilitará en una fase futura.
+          Servidor SMTP para los correos automáticos. Las alertas por correo se activan abajo, en
+          "Alertas por correo".
         </p>
       </div>
 
@@ -402,13 +407,22 @@ export function Notifications({ isAdmin, setStatusMessage }: { isAdmin: boolean;
             <Loader2 className="w-4 h-4 animate-spin" /> Cargando configuración SMTP...
           </div>
         ) : (
-          <NotificationSettingsForm
-            data={sysSettings.notifications}
-            onSaved={() => queryClient.invalidateQueries({ queryKey: ['system-settings'] })}
-            setStatusMessage={setStatusMessage}
-          />
+          <>
+            <NotificationSettingsForm
+              data={sysSettings.notifications}
+              onSaved={() => {
+                queryClient.invalidateQueries({ queryKey: ['system-settings'] })
+                queryClient.invalidateQueries({ queryKey: ['alert-channels'] })
+              }}
+              setStatusMessage={setStatusMessage}
+            />
+            <EmailAlertsSection isAdmin={isAdmin} setStatusMessage={setStatusMessage} />
+          </>
         )
       )}
+
+      {subTab === 'webhook' && <WebhookSection isAdmin={isAdmin} setStatusMessage={setStatusMessage} />}
+      {subTab === 'digest' && <DigestSection isAdmin={isAdmin} setStatusMessage={setStatusMessage} />}
     </div>
   )
 }

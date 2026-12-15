@@ -2,7 +2,8 @@
  * SettingsPage — Página exclusiva para configuraciones globales (Routers, Datos de la Empresa, Facturación, Suspensión, Métodos de Pago, Usuarios y Alertas).
  */
 import { useState } from 'react'
-import { SlidersHorizontal, Building, Router, Receipt, Shield, Bell, Plug, Cog, ClipboardList, Menu, X } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
+import { SlidersHorizontal, Building, Router, Receipt, Shield, Bell, Plug, Cog, ClipboardList, Menu, X, BellRing } from 'lucide-react'
 import { useAuthStore } from '@/stores/authStore'
 import { Navigate } from 'react-router-dom'
 import { useToast } from '@/hooks/useToast'
@@ -15,8 +16,9 @@ import { Notifications } from '@/pages/settings/Notifications'
 import { IntegrationsTab } from '@/pages/settings/IntegrationsTab'
 import { SystemSettingsTab } from '@/pages/settings/SystemSettingsTab'
 import { LogsSettingsTab } from '@/pages/settings/LogsSettingsTab'
+import { AlertsPage } from '@/pages/alerts/AlertsPage'
 
-type TabType = 'company' | 'billing_collections' | 'router' | 'security_access' | 'notifications_alerts' | 'integrations' | 'system' | 'logs'
+type TabType = 'company' | 'billing_collections' | 'router' | 'security_access' | 'notifications_alerts' | 'integrations' | 'system' | 'alerts' | 'logs'
 type NavItem = { id: TabType; icon: React.ComponentType<{ className?: string }>; label: string }
 type StatusMessage = { type: 'success' | 'error'; text: string } | null
 
@@ -28,6 +30,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'notifications_alerts', icon: Bell, label: 'Notificaciones' },
   { id: 'integrations', icon: Plug, label: 'Integraciones' },
   { id: 'system', icon: Cog, label: 'Sistema' },
+  { id: 'alerts', icon: BellRing, label: 'Alertas' },
   { id: 'logs', icon: ClipboardList, label: 'Logs' },
 ]
 
@@ -55,7 +58,11 @@ export function SettingsPage() {
   const { user: currentUser } = useAuthStore()
   const isAdmin = currentUser?.role === 'admin'
 
-  const [activeTab, setActiveTab] = useState<TabType>('company')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const tabParam = searchParams.get('tab')
+  const [activeTab, setActiveTab] = useState<TabType>(
+    NAV_ITEMS.some((i) => i.id === tabParam) ? (tabParam as TabType) : 'company',
+  )
   const [navOpen, setNavOpen] = useState(false)
   const { toasts, addToast, removeToast } = useToast()
 
@@ -69,6 +76,7 @@ export function SettingsPage() {
   const selectTab = (id: TabType) => {
     setActiveTab(id)
     setNavOpen(false)
+    if (searchParams.has('tab')) setSearchParams({}, { replace: true })
   }
 
   const setStatusMessage = (msg: StatusMessage) => {
@@ -155,6 +163,8 @@ export function SettingsPage() {
           {activeTab === 'system' && (
             <SystemSettingsTab isAdmin={isAdmin} setStatusMessage={setStatusMessage} />
           )}
+
+          {activeTab === 'alerts' && <AlertsPage embedded />}
 
           {activeTab === 'logs' && <LogsSettingsTab />}
         </div>

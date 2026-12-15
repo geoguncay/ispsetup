@@ -47,6 +47,14 @@
 > **Alembic en un rol aparte** (`migrate`): la nota de 2026-09-07 sobre `create_all` / `run_migrations`
 > ya no aplica.
 
+> **Nota de actualización (2026-12-15):** Se cerró la **Fase 3.2 (Sistema de alertas)**: reglas de umbral,
+> historial de alertas con línea de tiempo, canales correo y webhook además de Telegram, página **Alertas**,
+> alertas de APs, salud de routers, WAN de respaldo y respaldos (BD y configuración de routers), seguimiento
+> técnico y resumen periódico. Se corrigió la
+> nota de estado de la Fase 4: **4.3 (Reportes) ya estaba hecha**. También quedó sin registrar aquí el
+> rediseño de mapas de diciembre (topología NOC, cobertura RF, perfil Fresnel, agrupación por torre,
+> exportación KMZ) — ver historial de git.
+
 ---
 
 ## Estructura del monorepo
@@ -210,17 +218,29 @@ isp-platform/
 - [x] Histórico: tráfico por cliente — últimas 1h, 24h, 7d, 30d
 - [x] Endpoint `GET /clients/{id}/traffic?range=24h` — datos para gráfico de consumo individual
 
-### 3.2 Sistema de alertas
+### 3.2 Sistema de alertas — ✅ completada (2026-12-15)
 
-- [ ] Modelo `AlertRule`: tipo (router_down / cliente_alto_consumo / ancho_de_banda_saturado), umbral, router_id, activo
-- [ ] Modelo `AlertEvent`: rule_id, mensaje, fecha, resuelto
-- [ ] Motor de alertas: evaluar umbrales cada 60 s con Celery Beat
-- [ ] Alerta router offline: 3 pings fallidos consecutivos → notificación inmediata
-- [ ] Alerta cliente sobre umbral: % del plan configurado (ej. >90% por 5 min)
-- [ ] Alerta saturación enlace: BW total > X% de capacidad del router
-- [ ] Canales de notificación: email (SMTP) + webhook configurable (Slack, Telegram, etc.)
-- [ ] UI: panel de alertas activas + historial + gestión de reglas
-- [~] **Parcial (2026-10-10):** el dashboard y la campana de notificaciones muestran alertas **derivadas al vuelo** de datos existentes (routers/balanceadores caídos, facturas vencidas, stock bajo, suspensiones por ejecutar, clientes sin ubicación) vía `GET /api/dashboard/summary`. No hay reglas configurables, umbrales, historial ni canales de notificación: eso sigue pendiente arriba
+- [x] Modelo `AlertRule` (`app/models/alert.py`): tipo (`client_high_usage` / `link_saturation`), umbral %, minutos sostenidos, dirección (bajada/subida/ambas), `router_id` opcional (todos si es nulo), canales, aviso de recuperación, activo. Las caídas de router/balanceador **no** son reglas: se configuran por equipo (`alert_config`, Ajustes ▸ Alertas de cada router y balanceador)
+- [x] Modelo `AlertEvent`: historial de incidencias (tipo, severidad, entidad, título, mensaje, detalles, notificada, inicio/último visto/resuelta, reconocida por). Un evento abierto por `dedup_key`; se cierra solo cuando la condición se normaliza
+- [x] Motor de umbrales: `workers/alerts.evaluate_alert_rules` con Celery Beat cada 60 s (`services/alerts/thresholds.py`), con histéresis de 10 puntos para cerrar, cobertura mínima de la ventana (70%) y **notificación agrupada** (un mensaje por regla y ronda, no uno por cliente)
+- [x] Alerta router/balanceador offline, sin Internet o con WAN degradada (commit `26c2de7`): Netwatch + ping redundante con histéresis, correlación topológica por `uplink_id` (suprime hijos si cae el padre) e impacto consolidado. Ahora cada incidencia queda además en el historial, también si se suprimió o el equipo está silenciado
+- [x] Alerta cliente sobre umbral: promedio de su cola en la ventana vs. velocidad del plan (ej. ≥ 90% durante 5 min)
+- [x] Alerta saturación de enlace: suma de las colas de los clientes del router por instante vs. su capacidad (`bandwidth_down` / `bandwidth_up`, Mbps). Los routers sin capacidad configurada no se evalúan
+- [x] Canales: **Telegram Bot**, **correo SMTP** (destinatarios de alertas en Ajustes ▸ Notificaciones ▸ Correo) y **webhook genérico** (POST JSON con firma HMAC-SHA256 opcional en `X-ISPSETUP-Signature`). Tarea `notifications.send_alert` reintenta solo los canales que fallaron; auditoría `ALERT_SENT` / `ALERT_FAILED` por canal; prueba de envío por canal
+- [x] UI: página **Alertas** (`/alerts`): activas (con "Reconocer"), historial paginado con búsqueda y filtro por tipo, y gestión de reglas. La campana enlaza a la página y el dashboard muestra las alertas de umbral abiertas
+- [x] API `/api/alerts`: `events`, `summary`, `events/{id}/acknowledge`, CRUD de `rules`, `channels` y `channels/test`. Migración Alembic `0035_alerts`
+
+**Ampliación (2026-12-15, migración `0036_alerts_review_backups`):**
+
+- [x] Historial con **todos los estados**: cada alerta guarda su **línea de tiempo** (`AlertEvent.timeline`: degradado → sin Internet → fuera de línea → en línea, umbral cruzado → normalizado). El historial muestra la recuperación ("En línea tras 12m"), el recorrido de estados y el mensaje enviado
+- [x] **WAN de respaldo**: en balanceadores `failover`, si cae la WAN principal (menor prioridad) se alerta "Operando por WAN de respaldo" (`wan_failover`, indica la WAN en uso) y "WAN principal restablecida" al volver
+- [x] Reglas de **APs** (SNMP): `ap_down` (sin respuesta ≥ N min, crítica), `ap_low_signal` (dBm promedio, histéresis 3 dB), `ap_low_ccq`, `ap_stations_drop` (caída ≥ X % frente al máximo de la ventana; conserva la línea base hasta recuperarse)
+- [x] Reglas de **salud de routers**: `device_cpu`, `device_memory`, `device_temperature`, `device_disk` (promedio de `RouterResourceSample`)
+- [x] **Respaldos**: modelo `BackupRun` (historial de respaldos BD y routers). Respaldo automático diario de la BD (`pg_dump`) y de la **configuración de cada router** (`/export` por API, RouterOS 7.8+, sin `show-sensitive`; marca si la configuración cambió), con hora y retención configurables (Ajustes ▸ Sistema ▸ Mantenimiento ▸ Respaldos), descarga y respaldo manual por router. Reglas `backup_system` / `backup_router`: alerta si el último respaldo falló o es más antiguo que N horas
+- [x] **Seguimiento técnico**: tomar la alerta, notas (`AlertNote`) y cerrar la revisión con comentario (estado de revisión pendiente / en revisión / revisada, independiente de si la alerta sigue activa). Filtro por revisión y contador "Por revisar"
+- [x] **Resumen periódico** diario o semanal (hora y día configurables) por Telegram / correo / webhook: alertas nuevas por tipo, equipos con más tiempo caídos, activas, pendientes de revisión y respaldos (Ajustes ▸ Notificaciones ▸ Resumen)
+- [x] Botón **Recomendadas** en Reglas: crea AP caído 5 min, señal ≤ −75 dBm, CCQ ≤ 60 %, estaciones −50 %, CPU/memoria 90 %, temperatura 75 °C y respaldos 26 h
+- [x] Tareas Beat nuevas: `alerts.send_alert_digest` y `backup.scheduled_backups` (cada hora; deciden si toca). API `/api/backups` (`settings`, `runs`, `runs/{id}/download`, `routers/{id}`)
 
 ### 3.3 Gestión PPPoE
 
@@ -291,8 +311,8 @@ Estos módulos surgieron durante el desarrollo y no tenían fase asignada en el 
 **Objetivo:** Sistema de cobro con emisión de facturas electrónicas SRI, reportes
 exportables y **módulo de gestión de OLTs/ONUs GPON** (estilo SmartOLT).
 
-> **Estado real:** 4.1 (facturación y pagos) está implementado. 4.2 (SRI) y 4.3
-> (reportes) siguen pendientes tal como estaban. **4.4 se replanteó:** la app
+> **Estado real:** 4.1 (facturación y pagos) y 4.3 (reportes) están implementados.
+> 4.2 (SRI) sigue pendiente. **4.4 se replanteó:** la app
 > móvil para técnicos (carpeta `mobile/`, nunca iniciada) se descarta y se
 > reemplaza por un módulo completo de administración de fibra OLT/ONU — ver 4.4.
 > La app móvil, si se retoma, pasa a una eventual Fase 5.
@@ -430,7 +450,7 @@ agregar vendors 2..N (~3–5 días cada uno sobre la ABC estable).
 
 #### 4.4.7 Alertas OLT/ONU (1 sem — depende de Fase 3.2)
 
-- [ ] Si 3.2 está hecha: nuevos tipos de `AlertRule` (onu_los, onu_dying_gasp, onu_low_rx, olt_down, pon_port_down, olt_temp_high, onu_count_high)
+- [ ] 3.2 ya está hecha: nuevos tipos de `AlertRule` (onu_los, onu_dying_gasp, onu_low_rx, olt_down, pon_port_down, olt_temp_high, onu_count_high)
 - [ ] Si no: log de eventos mínimo en este módulo + notificación por los canales existentes (email; WhatsApp como integración futura)
 
 #### 4.4.8 Docs, infra y CI (transversal)

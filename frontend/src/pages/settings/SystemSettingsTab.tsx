@@ -4,17 +4,17 @@
  */
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Globe, Wrench, DatabaseBackup, Save, Loader2 } from 'lucide-react'
+import { Globe, Wrench, Save, Loader2 } from 'lucide-react'
 import { saveButtonClass } from '@/lib/utils'
 import { useFormDirty } from '@/hooks/useFormDirty'
 import {
   getSystemSettings,
   updateLocalization,
   updateMaintenance,
-  runManualBackup,
   type LocalizationSettings,
   type MaintenanceSettings,
 } from '@/services/systemSettings'
+import { BackupsSection } from './BackupsSettings'
 import { SettingsSubTabs } from '@/pages/settings/SettingsSubTabs'
 import { TIMEZONE_OPTIONS } from '@/lib/timezones'
 
@@ -151,20 +151,6 @@ function MaintenanceSettingsForm({
     },
   })
 
-  const backupMutation = useMutation({
-    mutationFn: runManualBackup,
-    onSuccess: (result) => {
-      setStatusMessage({
-        type: 'success',
-        text: `Backup generado: ${result.filename} (${(result.size_bytes / 1024).toFixed(1)} KB).`,
-      })
-    },
-    onError: (err: unknown) => {
-      const msg = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail
-      setStatusMessage({ type: 'error', text: msg || 'Error al generar el backup.' })
-    },
-  })
-
   return (
     <div className="space-y-6">
       <div className="glass-card p-6 space-y-6">
@@ -227,26 +213,7 @@ function MaintenanceSettingsForm({
         </form>
       </div>
 
-      <div className="glass-card p-6 space-y-4">
-        <div>
-          <h3 className="text-base font-semibold text-foreground flex items-center gap-2">
-            <DatabaseBackup className="w-5 h-5 text-brand-400" />
-            Backup manual
-          </h3>
-          <p className="text-muted-foreground text-xs mt-1">
-            Genera un respaldo de la base de datos en el disco del servidor. Requiere PostgreSQL.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => backupMutation.mutate()}
-          disabled={backupMutation.isPending}
-          className="btn-secondary"
-        >
-          {backupMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <DatabaseBackup className="w-4 h-4" />}
-          {backupMutation.isPending ? 'Generando backup...' : 'Ejecutar backup ahora'}
-        </button>
-      </div>
+      <BackupsSection setStatusMessage={setStatusMessage} />
     </div>
   )
 }

@@ -31,7 +31,7 @@ class SystemSettings(Base):
     fiscal_invoice_prefix: Mapped[str] = mapped_column(String(20), nullable=False, default="FAC-")
     fiscal_invoice_next_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
 
-    # Notificaciones (SMTP — solo configuración, sin envío real en esta fase)
+    # Notificaciones por correo (SMTP) — lo usan las alertas cuando `alert_email_enabled`
     smtp_host: Mapped[str | None] = mapped_column(String(255), nullable=True)
     smtp_port: Mapped[int | None] = mapped_column(Integer, nullable=True, default=587)
     smtp_user: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -53,6 +53,27 @@ class SystemSettings(Base):
     internet_check_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
     internet_check_targets: Mapped[list | None] = mapped_column(JSON, nullable=True)
     internet_check_interval_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=60, server_default="60")
+
+    # Canales adicionales de alertas: correo (usa el SMTP de arriba) y webhook genérico (JSON POST)
+    alert_email_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    alert_email_recipients: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    webhook_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    webhook_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    webhook_secret_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)  # Fernet; firma HMAC
+
+    # Resumen periódico de alertas por los canales elegidos
+    digest_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    digest_frequency: Mapped[str] = mapped_column(String(10), nullable=False, default="daily", server_default="daily")
+    digest_hour: Mapped[int] = mapped_column(Integer, nullable=False, default=8, server_default="8")
+    digest_weekday: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")  # 0 = lunes
+    digest_channels: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    digest_last_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # Respaldos automáticos (hora local de `loc_timezone`)
+    backup_auto_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    router_backup_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    backup_hour: Mapped[int] = mapped_column(Integer, nullable=False, default=3, server_default="3")
+    backup_retention: Mapped[int] = mapped_column(Integer, nullable=False, default=14, server_default="14")
 
     # Seguridad
     sec_password_min_length: Mapped[int] = mapped_column(Integer, nullable=False, default=8)

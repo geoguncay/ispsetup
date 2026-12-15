@@ -136,10 +136,18 @@ def test_backup_refuses_sqlite(monkeypatch):
 
 
 def test_backup_task_returns_structured_result(pg, monkeypatch):
+    from app.core import database
     from app.workers.backup import run_backup
+    from app.core.database import Base
+    from tests.test_alerts import Session, engine_test
+
+    Base.metadata.create_all(bind=engine_test)
+    monkeypatch.setattr(database, "SessionLocal", Session)
 
     monkeypatch.setattr(
-        "app.workers.backup.create_backup",
+        "app.services.backup_jobs.create_backup",
         MagicMock(side_effect=backup_service.BackupError("falló")),
     )
-    assert run_backup() == {"ok": False, "error": "falló"}
+    result = run_backup()
+    # El fallo queda además en el historial de respaldos (BackupRun) para las alertas.
+    assert result["ok"] is False and result["error"] == "falló" and result["run_id"]

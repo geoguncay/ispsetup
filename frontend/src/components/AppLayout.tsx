@@ -429,6 +429,16 @@ export function AppLayout() {
                       ))}
                     </ul>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNotificationsOpen(false)
+                      navigate('/settings?tab=alerts')
+                    }}
+                    className="w-full border-t border-border px-3 py-2.5 text-xs font-medium text-brand-400 hover:bg-secondary/40 transition-colors rounded-b-xl"
+                  >
+                    Ver alertas activas e historial
+                  </button>
                 </div>
               )}
             </div>

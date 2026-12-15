@@ -38,6 +38,11 @@ services:
     <<: *backend
     container_name: api
     command: python -m app.run api
+    environment:
+      BACKUP_DIR: /backups          # solo lectura: descarga de respaldos (los genera worker-default)
+    volumes:
+      - ./backend:/app
+      - ./backups:/backups:ro
     ports:
       - '8000:8000'
     healthcheck:

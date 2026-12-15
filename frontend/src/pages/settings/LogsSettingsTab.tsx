@@ -61,7 +61,7 @@ function LogCard({ group, onOpen }: { group: AuditLogGroup; onOpen: () => void }
   )
 }
 
-const LOG_LIMIT = 50
+const LOG_LIMIT = 10
 
 export function LogsSettingsTab() {
   const hour12 = useTimeFormat() === '12H'

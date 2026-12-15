@@ -35,3 +35,4 @@ from app.models.router_resource_sample import RouterResourceSample
 from app.models.client_import_job import ClientImportJob
 from app.models.map_topology import MapAccessPoint, MapLink, MapView
 from app.models.ap_monitoring import AccessPointOutage, AccessPointSnmpSample, AccessPointSnmpStatus
+from app.models.alert import AlertEvent, AlertNote, AlertRule, BackupRun

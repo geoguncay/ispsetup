@@ -35,6 +35,14 @@ class AuditAction:
     ALERT_SENT = "ALERT_SENT"
     ALERT_FAILED = "ALERT_FAILED"
     UPDATE_TELEGRAM_SETTINGS = "UPDATE_TELEGRAM_SETTINGS"
+    UPDATE_ALERT_CHANNELS = "UPDATE_ALERT_CHANNELS"
+    CREATE_ALERT_RULE = "CREATE_ALERT_RULE"
+    UPDATE_ALERT_RULE = "UPDATE_ALERT_RULE"
+    DELETE_ALERT_RULE = "DELETE_ALERT_RULE"
+    ACKNOWLEDGE_ALERT = "ACKNOWLEDGE_ALERT"
+    REVIEW_ALERT = "REVIEW_ALERT"
+    RUN_ROUTER_BACKUP = "RUN_ROUTER_BACKUP"
+    UPDATE_BACKUP_SETTINGS = "UPDATE_BACKUP_SETTINGS"
     IMPORT_CLIENTS = "IMPORT_CLIENTS"
     TEST_GATEWAY_CONNECTION = "TEST_GATEWAY_CONNECTION"
     UPDATE_GATEWAY_QUEUE = "UPDATE_GATEWAY_QUEUE"
@@ -214,6 +222,14 @@ ACTION_DEFAULTS: dict[str, tuple[str, str, str]] = {
     AuditAction.UPDATE_COMPANY: ("Company", "Empresa", "Datos de empresa actualizados"),
     AuditAction.UPDATE_COMPANY_LOGO: ("Company", "Empresa", "Logo de empresa actualizado"),
     AuditAction.UPDATE_LOGIN_BACKGROUND: ("Company", "Empresa", "Fondo de inicio de sesión actualizado"),
+    AuditAction.CREATE_ALERT_RULE: ("AlertRule", "Regla de alerta", "Regla de alerta creada"),
+    AuditAction.UPDATE_ALERT_RULE: ("AlertRule", "Regla de alerta", "Regla de alerta actualizada"),
+    AuditAction.DELETE_ALERT_RULE: ("AlertRule", "Regla de alerta", "Regla de alerta eliminada"),
+    AuditAction.ACKNOWLEDGE_ALERT: ("AlertEvent", "Alerta", "Alerta tomada"),
+    AuditAction.REVIEW_ALERT: ("AlertEvent", "Alerta", "Revisión de alerta"),
+    AuditAction.RUN_ROUTER_BACKUP: ("Router", "Router", "Respaldo de configuración del router"),
+    AuditAction.UPDATE_BACKUP_SETTINGS: ("SystemSettings", "Respaldos", "Ajustes de respaldos actualizados"),
+    AuditAction.UPDATE_ALERT_CHANNELS: ("SystemSettings", "Canales de alerta", "Canales de alerta actualizados"),
     AuditAction.CREATE_SITE: ("Site", "Sitio", "Sitio creado"),
     AuditAction.UPDATE_SITE: ("Site", "Sitio", "Sitio actualizado"),
     AuditAction.DELETE_SITE: ("Site", "Sitio", "Sitio eliminado"),
@@ -231,6 +247,9 @@ ACTION_DEFAULTS: dict[str, tuple[str, str, str]] = {
     AuditAction.IMPORT_INVENTORY: ("InventoryImport", "Importación de inventario", "Inventario importado"),
     AuditAction.UPDATE_LOCALIZATION_SETTINGS: ("SystemSettings", "Ajustes de localización", "Ajustes de localización actualizados"),
     AuditAction.UPDATE_FISCAL_SETTINGS: ("SystemSettings", "Ajustes fiscales", "Ajustes fiscales actualizados"),
+    AuditAction.UPDATE_TELEGRAM_SETTINGS: ("SystemSettings", "Ajustes de Telegram", "Configuración de alertas Telegram actualizada"),
+    AuditAction.ALERT_SENT: ("Router", "Equipo", "Alerta enviada"),
+    AuditAction.ALERT_FAILED: ("Router", "Equipo", "Error al enviar alerta"),
     AuditAction.UPDATE_SMTP_SETTINGS: ("SystemSettings", "Ajustes de notificaciones", "Ajustes de notificaciones actualizados"),
     AuditAction.UPDATE_SECURITY_SETTINGS: ("SystemSettings", "Ajustes de seguridad", "Ajustes de seguridad actualizados"),
     AuditAction.UPDATE_MAINTENANCE_SETTINGS: ("SystemSettings", "Ajustes de mantenimiento", "Ajustes de mantenimiento actualizados"),

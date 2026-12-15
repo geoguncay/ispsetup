@@ -156,7 +156,7 @@ async def test_router_no_internet_and_recovery_alerts_with_duration():
     )
     assert res_down["sent"] is True
     assert len(dispatched) == 1
-    assert "sin salida a Internet" in dispatched[0]["html_text"]
+    assert "Sin salida a Internet" in dispatched[0]["html_text"]
     assert "192.168.50.1" in dispatched[0]["html_text"]
     assert "1 cliente activo" in dispatched[0]["html_text"]
 
@@ -176,7 +176,7 @@ async def test_router_no_internet_and_recovery_alerts_with_duration():
     )
     assert res_up["sent"] is True
     assert len(dispatched) == 2
-    assert "Recuperado" in dispatched[1]["html_text"]
+    assert "Equipo recuperado" in dispatched[1]["html_text"]
     assert "4m 30s" in dispatched[1]["html_text"]
     db.close()
 
