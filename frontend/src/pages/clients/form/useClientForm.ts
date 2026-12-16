@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useForm, Resolver } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -6,6 +6,8 @@ import api from '@/services/api'
 import { listAccessPoints, type AccessPointDevice } from '@/services/accessPoints'
 import { EQUIPMENT_KITS, newKitItem } from './equipmentKits'
 import { getBillingDueDateSettings, getCatalogSettings } from '@/services/systemSettings'
+import { useAuthStore } from '@/stores/authStore'
+import { offeredPlans } from '@/lib/plans'
 import {
   clientSchema, DEFAULT_CENTER, DEFAULT_CUTOFF_DATES, STEP_FIELDS,
   type ClientFormData, type FormClient, type FormCustomService, type FormPlan, type FormRouter,
@@ -94,7 +96,7 @@ export function useClientForm({ open, client, onSuccess }: UseClientFormArgs) {
   })
 
   // Obtener Planes
-  const { data: plans = [] } = useQuery<FormPlan[]>({
+  const { data: allPlans = [] } = useQuery<FormPlan[]>({
     queryKey: ['plans-form'],
     queryFn: async () => {
       const { data } = await api.get('/plans')
@@ -102,6 +104,13 @@ export function useClientForm({ open, client, onSuccess }: UseClientFormArgs) {
     },
     enabled: open,
   })
+  // Solo los planes que se ofrecen (los ocultos, solo a administradores); el plan actual del cliente
+  // se conserva aunque esté descontinuado.
+  const isAdmin = useAuthStore((state) => state.user?.role === 'admin')
+  const plans = useMemo(
+    () => offeredPlans(allPlans, { isAdmin, keepId: client?.plan_activo?.id }),
+    [allPlans, isAdmin, client?.plan_activo?.id],
+  )
 
   // El <select> de plan se resetea (reset()) antes de que /plans termine de cargar, así que
   // el <option> del plan actual del cliente todavía no existe en el DOM y el navegador no

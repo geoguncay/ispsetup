@@ -4,7 +4,7 @@ Modelo SQLAlchemy: Client
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, String, Uuid, func, Table, Column, true
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, Numeric, String, Uuid, func, Table, Column, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -15,6 +15,13 @@ client_custom_services_association = Table(
     Base.metadata,
     Column("client_id", Uuid(native_uuid=False), ForeignKey("clients.id", ondelete="CASCADE"), primary_key=True),
     Column("custom_service_id", Uuid(native_uuid=False), ForeignKey("custom_services.id", ondelete="CASCADE"), primary_key=True),
+    # Condiciones pactadas con el cliente (null = las del catálogo). Se usan desde la Fase 5 del plan
+    # de servicios (docs/PLAN_INSTALACION_SERVICIOS.md); por ahora la facturación usa el catálogo.
+    Column("unit_price", Numeric(10, 2), nullable=True),
+    Column("quantity", Integer, nullable=False, default=1, server_default="1"),
+    Column("start_date", DateTime(timezone=True), nullable=True),
+    Column("end_date", DateTime(timezone=True), nullable=True),
+    Column("notes", String(255), nullable=True),
 )
 
 

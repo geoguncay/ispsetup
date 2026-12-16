@@ -39,6 +39,9 @@ class InvoiceItem(Base):
     amount: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False)
     tax_rate: Mapped[float] = mapped_column(Numeric(5, 2), nullable=False, default=0)
     tax_amount: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False, default=0)
+    # Descuento ya restado de `amount` (promoción o descuento manual) y su etiqueta, p. ej. "Navidad 2026 (2/3)".
+    discount_amount: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False, default=0, server_default="0")
+    discount_label: Mapped[str | None] = mapped_column(String(120), nullable=True)
     period_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     period_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     plan_id: Mapped[uuid.UUID | None] = mapped_column(

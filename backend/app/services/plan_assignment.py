@@ -17,6 +17,7 @@ from app.models.system_settings import SystemSettings
 from app.services.billing_cycle import (
     compute_plan_change_proration,
     item_price,
+    rate_for,
     resolve_due_date,
 )
 from app.services.billing_ledger import add_credit, make_item, on_invoice_created
@@ -106,7 +107,7 @@ def assign_plan(db: Session, client: Client, new_plan: Plan, mode: str) -> PlanA
                 issue_date=issue_date,
                 due_date=resolve_due_date(issue_date, client, cfg),
                 status="pending",
-                items=[make_item(concept, amount, cfg.fiscal_tax_rate, kind="adjustment", plan_id=new_plan.id)],
+                items=[make_item(concept, amount, rate_for(new_plan, cfg.fiscal_tax_rate), kind="adjustment", plan_id=new_plan.id)],
             )
             db.add(adjustment_invoice)
             on_invoice_created(db, adjustment_invoice, client)

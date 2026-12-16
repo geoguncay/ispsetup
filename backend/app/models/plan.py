@@ -4,7 +4,7 @@ Modelo SQLAlchemy: Plan
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Integer, Numeric, String, Uuid, func, true
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, String, Uuid, false, func, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -44,6 +44,23 @@ class Plan(Base):
     fup_reduction_percent: Mapped[float | None] = mapped_column(Numeric(5, 2), nullable=True)
     fup_reduction_down_kbps: Mapped[int | None] = mapped_column(Integer, nullable=True)
     fup_reduction_up_kbps: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Catálogo comercial.
+    # status: "active" (se ofrece), "discontinued" (no se ofrece a nuevos; sus clientes lo conservan),
+    # "hidden" (solo lo asigna un administrador: planes corporativos o a medida).
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="active", server_default="active")
+    category: Mapped[str] = mapped_column(String(20), nullable=False, default="residential", server_default="residential")
+    medium: Mapped[str | None] = mapped_column(String(10), nullable=True)  # "fiber" | "radio" | None (ambos)
+    commitment_months: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    default_installation_type_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(native_uuid=False), ForeignKey("installation_types.id", ondelete="SET NULL"), nullable=True
+    )
+    # Cargo por reconexión tras suspensión por mora: None = valor de Ajustes; 0 = no cobra.
+    reconnection_fee: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)
+    # Tasa de impuesto propia; None = tasa global (Ajustes > Fiscal).
+    tax_rate: Mapped[float | None] = mapped_column(Numeric(5, 2), nullable=True)
+    sri_code: Mapped[str | None] = mapped_column(String(25), nullable=True)
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    highlight: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -56,6 +73,11 @@ class Plan(Base):
 
     # Relación a ClientPlan
     client_plans = relationship("ClientPlan", back_populates="plan", cascade="all, delete-orphan")
+    default_installation_type = relationship("InstallationType", foreign_keys=[default_installation_type_id])
+
+    @property
+    def default_installation_type_name(self) -> str | None:
+        return self.default_installation_type.name if self.default_installation_type else None
 
     @property
     def active_clients(self) -> int:

@@ -3,6 +3,9 @@ import { createPortal } from 'react-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { X, Loader2 } from 'lucide-react'
 import api from '@/services/api'
+import { useAuthStore } from '@/stores/authStore'
+import { offeredPlans } from '@/lib/plans'
+import type { FormPlan } from '../form/schema'
 import type { AddToast } from './types'
 
 interface ChangePlanDialogProps {
@@ -20,13 +23,15 @@ export function ChangePlanDialog({ clientId: id, client, addToast, onClose }: Ch
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
   // Lista de planes disponibles para el dropdown
-  const { data: availablePlans = [] } = useQuery({
+  const isAdmin = useAuthStore((state) => state.user?.role === 'admin')
+  const { data: allPlans = [] } = useQuery<FormPlan[]>({
     queryKey: ['available-plans-dropdown'],
     queryFn: async () => {
       const { data } = await api.get('/plans')
       return data
     },
   })
+  const availablePlans = offeredPlans(allPlans, { isAdmin, keepId: client.plan_activo?.id })
 
   // Detalle y cálculo (prorrateo) del cambio de plan seleccionado, antes de confirmar
   const { data: planChangePreview, isFetching: isLoadingPlanChangePreview } = useQuery({

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { PlanStatus } from '@/lib/plans'
 import { validateEcuadorianDocument } from '@/lib/validators'
 
 export interface FormRouter {
@@ -15,6 +16,7 @@ export interface FormPlan {
   id: string
   name: string
   price: number
+  status?: PlanStatus | null
   speed_down_mbps?: number
   speed_up_mbps?: number
   description?: string

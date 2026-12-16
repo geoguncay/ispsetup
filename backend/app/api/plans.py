@@ -6,48 +6,37 @@ import uuid
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy.exc import IntegrityError
 
-from app.services.router.plan_params import plan_burst_kwargs, validate_burst
+from app.services.router.plan_params import validate_burst
 from app.core.deps import AdminOnly, CurrentUser, DBSession
 from app.models.plan import Plan
 from app.models.client_plan import ClientPlan
+from app.models.installation_type import InstallationType
 from app.schemas.plan import PlanCreate, PlanResponse, PlanUpdate
 from app.services.audit_service import AuditAction, audit_detail, changed_fields, log_event
+from app.services.plan_sync import NETWORK_FIELDS, sync_plan_to_routers
 
 router = APIRouter(prefix="/plans", tags=["plans"])
 
 
 @router.get("", response_model=list[PlanResponse])
 def list_plans(db: DBSession, _: CurrentUser) -> list[Plan]:
-    """Lista todos los planes de ancho de banda."""
-    return db.query(Plan).order_by(Plan.price.asc()).all()
+    """Lista todos los planes de ancho de banda (orden del catálogo y luego precio)."""
+    return db.query(Plan).order_by(Plan.sort_order.asc(), Plan.price.asc()).all()
+
+
+def _check_installation_type(db, installation_type_id) -> None:
+    if installation_type_id is not None and db.get(InstallationType, installation_type_id) is None:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="La instalación sugerida no existe.")
 
 
 @router.post("", response_model=PlanResponse, status_code=status.HTTP_201_CREATED)
 def create_plan(payload: PlanCreate, db: DBSession, current_user: AdminOnly) -> Plan:
     """Crea un nuevo plan (Solo Administradores)."""
-    p = Plan(
-        name=payload.name,
-        speed_down_kbps=payload.speed_down_kbps,
-        speed_up_kbps=payload.speed_up_kbps,
-        speed_down_mbps=payload.speed_down_kbps // 1000,
-        speed_up_mbps=payload.speed_up_kbps // 1000,
-        price=payload.price,
-        price_includes_tax=payload.price_includes_tax,
-        description=payload.description,
-        burst_threshold_up_kbps=payload.burst_threshold_up_kbps,
-        burst_threshold_down_kbps=payload.burst_threshold_down_kbps,
-        burst_limit_up_kbps=payload.burst_limit_up_kbps,
-        burst_limit_down_kbps=payload.burst_limit_down_kbps,
-        burst_time_seconds=payload.burst_time_seconds,
-        address_list=payload.address_list,
-        parent=payload.parent,
-        fup_enabled=payload.fup_enabled,
-        fup_threshold_gb=payload.fup_threshold_gb,
-        fup_reduction_type=payload.fup_reduction_type,
-        fup_reduction_percent=payload.fup_reduction_percent,
-        fup_reduction_down_kbps=payload.fup_reduction_down_kbps,
-        fup_reduction_up_kbps=payload.fup_reduction_up_kbps,
-    )
+    _check_installation_type(db, payload.default_installation_type_id)
+    data = payload.model_dump()
+    data["speed_down_mbps"] = payload.speed_down_kbps // 1000
+    data["speed_up_mbps"] = payload.speed_up_kbps // 1000
+    p = Plan(**data)
     db.add(p)
     try:
         db.commit()
@@ -63,7 +52,7 @@ def create_plan(payload: PlanCreate, db: DBSession, current_user: AdminOnly) -> 
         entity_type="Plan", entity_id=p.id, entity_name=p.name,
         user_id=current_user.id, user_name=current_user.name,
         detail=audit_detail(
-            "Plan creado", price=p.price,
+            "Plan creado", price=p.price, status=p.status,
             speed_down_kbps=p.speed_down_kbps, speed_up_kbps=p.speed_up_kbps,
         ),
     )
@@ -103,14 +92,20 @@ def update_plan(
         )
         if burst_errors:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=" ".join(burst_errors))
+    # Columnas que no admiten nulo: un null explícito se ignora.
+    for key in ("status", "category", "sort_order", "highlight"):
+        if key in update_data and update_data[key] is None:
+            update_data.pop(key)
+    if "default_installation_type_id" in update_data:
+        _check_installation_type(db, update_data["default_installation_type_id"])
     before = {key: getattr(p, key, None) for key in update_data}
+    old_name = p.name
     if "speed_down_kbps" in update_data:
         p.speed_down_mbps = update_data["speed_down_kbps"] // 1000
     if "speed_up_kbps" in update_data:
         p.speed_up_mbps = update_data["speed_up_kbps"] // 1000
     for field, value in update_data.items():
         setattr(p, field, value)
-
     try:
         db.commit()
         db.refresh(p)
@@ -120,59 +115,17 @@ def update_plan(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Ya existe un plan con el nombre: {payload.name}",
         )
-
-    # Propagar los cambios de velocidad y nombre del plan en cascada a MikroTik
-    active_client_plans = (
-        db.query(ClientPlan)
-        .filter(ClientPlan.plan_id == plan_id, ClientPlan.estado == "activo")
-        .all()
-    )
-
-    for cp in active_client_plans:
-        client = cp.client
-        if client and client.active and client.access_method == "static" and client.static_ip and client.router:
-            try:
-                from app.services.router.address_list import sync_ip_in_address_list, get_clean_list_name
-                from app.services.router.queue import sync_client_queue, get_clean_parent_name
-
-                addr_list_name = get_clean_list_name(client.router.address_list or p.address_list)
-
-                # Sincronizar address-list
-                sync_ip_in_address_list(
-                    client.router,
-                    client.static_ip.ip,
-                    client.full_name,
-                    list_name=addr_list_name
-                )
-
-                # Sincronizar cola en MikroTik con los datos actualizados del plan
-                sync_client_queue(
-                    router=client.router,
-                    client_name=client.full_name,
-                    ip=client.static_ip.ip,
-                    speed_up=p.speed_up_kbps,
-                    speed_down=p.speed_down_kbps,
-                    plan_name=p.name,
-                    burst_threshold_up=p.burst_threshold_up_kbps,
-                    burst_threshold_down=p.burst_threshold_down_kbps,
-                    **plan_burst_kwargs(p),
-                    parent=get_clean_parent_name(client.router.parent_queue or p.parent),
-                )
-            except Exception as e:
-                # Registrar error, pero no cancelar la actualización del plan comercial general
-                import logging
-                logging.getLogger(__name__).error(
-                    f"Fallo al sincronizar en cascada en MikroTik para cliente {client.id} tras actualizar plan {p.name}: {e}"
-                )
-
+    changes = changed_fields(before, {key: getattr(p, key, None) for key in update_data})
+    # Solo los cambios que afectan al router se propagan a MikroTik (IP fija y PPPoE).
+    sync = sync_plan_to_routers(db, p, old_name=old_name) if NETWORK_FIELDS.intersection(changes) else None
     log_event(
         db, AuditAction.UPDATE_PLAN,
         entity_type="Plan", entity_id=p.id, entity_name=p.name,
         user_id=current_user.id, user_name=current_user.name,
         detail=audit_detail(
             "Plan actualizado",
-            changes=changed_fields(before, {key: getattr(p, key, None) for key in update_data}),
-            synchronized_clients=len(active_client_plans),
+            changes=changes,
+            router_sync=sync.as_dict() if sync else None,
         ),
     )
 

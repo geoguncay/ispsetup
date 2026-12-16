@@ -19,6 +19,8 @@ export const ACTION_LABELS: Record<string, string> = {
   MARK_INVOICES_OVERDUE: 'Vencimientos actualizados', UPDATE_COMPANY: 'Empresa actualizada', UPDATE_COMPANY_LOGO: 'Logo actualizado',
   UPDATE_LOGIN_BACKGROUND: 'Fondo de acceso actualizado', CREATE_ALERT_RULE: 'Regla de alerta creada', UPDATE_ALERT_RULE: 'Regla de alerta actualizada', DELETE_ALERT_RULE: 'Regla de alerta eliminada', ACKNOWLEDGE_ALERT: 'Alerta tomada', REVIEW_ALERT: 'Revisión de alerta', RUN_ROUTER_BACKUP: 'Respaldo de router', UPDATE_BACKUP_SETTINGS: 'Ajustes de respaldos actualizados', UPDATE_ALERT_CHANNELS: 'Canales de alerta actualizados', CREATE_SITE: 'Sitio creado', UPDATE_SITE: 'Sitio actualizado', DELETE_SITE: 'Sitio eliminado',
   CREATE_CUSTOM_SERVICE: 'Servicio creado', UPDATE_CUSTOM_SERVICE: 'Servicio actualizado', DELETE_CUSTOM_SERVICE: 'Servicio eliminado',
+  CREATE_INSTALLATION_TYPE: 'Instalación creada', UPDATE_INSTALLATION_TYPE: 'Instalación actualizada', DELETE_INSTALLATION_TYPE: 'Instalación eliminada',
+  CREATE_PROMOTION: 'Promoción creada', UPDATE_PROMOTION: 'Promoción actualizada', DELETE_PROMOTION: 'Promoción eliminada',
   CREATE_SUPPLIER: 'Proveedor creado', UPDATE_SUPPLIER: 'Proveedor actualizado', DELETE_SUPPLIER: 'Proveedor eliminado',
   CREATE_PRODUCT_CATEGORY: 'Categoría creada', UPDATE_PRODUCT_CATEGORY: 'Categoría actualizada',
   CREATE_INVENTORY_ITEM: 'Artículo creado', UPDATE_INVENTORY_ITEM: 'Artículo actualizado', DELETE_INVENTORY_ITEM: 'Artículo eliminado',
@@ -38,7 +40,7 @@ export const ACTION_OPTIONS = Object.entries(ACTION_LABELS)
 export const ENTITY_OPTIONS = [
   ['Router', 'Router'], ['LoadBalancer', 'Balanceador de carga'], ['AccessPoint', 'Punto de acceso'], ['Client', 'Cliente'], ['User', 'Usuario'], ['Plan', 'Plan'],
   ['Invoice', 'Factura'], ['InvoiceBatch', 'Facturación'], ['Payment', 'Pago'], ['Company', 'Empresa'],
-  ['Site', 'Sitio'], ['Ticket', 'Ticket'], ['CustomService', 'Servicio'], ['Supplier', 'Proveedor'],
+  ['Site', 'Sitio'], ['Ticket', 'Ticket'], ['CustomService', 'Servicio'], ['InstallationType', 'Instalación'], ['Promotion', 'Promoción'], ['Supplier', 'Proveedor'],
   ['ProductCategory', 'Categoría'], ['InventoryItem', 'Inventario'], ['InventoryImport', 'Importación de inventario'],
   ['ClientImport', 'Importación de clientes'], ['SystemSettings', 'Ajustes del sistema'], ['System', 'Sistema'],
   ['ZeroTierMember', 'Miembro de ZeroTier'],

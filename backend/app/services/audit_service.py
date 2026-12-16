@@ -118,6 +118,12 @@ class AuditAction:
     CREATE_CUSTOM_SERVICE = "CREATE_CUSTOM_SERVICE"
     UPDATE_CUSTOM_SERVICE = "UPDATE_CUSTOM_SERVICE"
     DELETE_CUSTOM_SERVICE = "DELETE_CUSTOM_SERVICE"
+    CREATE_INSTALLATION_TYPE = "CREATE_INSTALLATION_TYPE"
+    UPDATE_INSTALLATION_TYPE = "UPDATE_INSTALLATION_TYPE"
+    DELETE_INSTALLATION_TYPE = "DELETE_INSTALLATION_TYPE"
+    CREATE_PROMOTION = "CREATE_PROMOTION"
+    UPDATE_PROMOTION = "UPDATE_PROMOTION"
+    DELETE_PROMOTION = "DELETE_PROMOTION"
     CREATE_SUPPLIER = "CREATE_SUPPLIER"
     UPDATE_SUPPLIER = "UPDATE_SUPPLIER"
     DELETE_SUPPLIER = "DELETE_SUPPLIER"
@@ -233,9 +239,15 @@ ACTION_DEFAULTS: dict[str, tuple[str, str, str]] = {
     AuditAction.CREATE_SITE: ("Site", "Sitio", "Sitio creado"),
     AuditAction.UPDATE_SITE: ("Site", "Sitio", "Sitio actualizado"),
     AuditAction.DELETE_SITE: ("Site", "Sitio", "Sitio eliminado"),
-    AuditAction.CREATE_CUSTOM_SERVICE: ("CustomService", "Servicio personalizado", "Servicio creado"),
-    AuditAction.UPDATE_CUSTOM_SERVICE: ("CustomService", "Servicio personalizado", "Servicio actualizado"),
-    AuditAction.DELETE_CUSTOM_SERVICE: ("CustomService", "Servicio personalizado", "Servicio eliminado"),
+    AuditAction.CREATE_CUSTOM_SERVICE: ("CustomService", "Servicio adicional", "Servicio creado"),
+    AuditAction.UPDATE_CUSTOM_SERVICE: ("CustomService", "Servicio adicional", "Servicio actualizado"),
+    AuditAction.DELETE_CUSTOM_SERVICE: ("CustomService", "Servicio adicional", "Servicio eliminado"),
+    AuditAction.CREATE_INSTALLATION_TYPE: ("InstallationType", "Instalación", "Tipo de instalación creado"),
+    AuditAction.UPDATE_INSTALLATION_TYPE: ("InstallationType", "Instalación", "Tipo de instalación actualizado"),
+    AuditAction.DELETE_INSTALLATION_TYPE: ("InstallationType", "Instalación", "Tipo de instalación eliminado"),
+    AuditAction.CREATE_PROMOTION: ("Promotion", "Promoción", "Promoción creada"),
+    AuditAction.UPDATE_PROMOTION: ("Promotion", "Promoción", "Promoción actualizada"),
+    AuditAction.DELETE_PROMOTION: ("Promotion", "Promoción", "Promoción eliminada"),
     AuditAction.CREATE_SUPPLIER: ("Supplier", "Proveedor", "Proveedor creado"),
     AuditAction.UPDATE_SUPPLIER: ("Supplier", "Proveedor", "Proveedor actualizado"),
     AuditAction.DELETE_SUPPLIER: ("Supplier", "Proveedor", "Proveedor eliminado"),

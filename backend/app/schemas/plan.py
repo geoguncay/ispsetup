@@ -3,12 +3,33 @@ Schemas Pydantic v2 para Planes de ancho de banda.
 """
 import uuid
 from datetime import datetime
+from typing import Literal
+
 from pydantic import BaseModel, Field, model_validator
 
 from app.services.router.plan_params import validate_burst
 
 
-class PlanBase(BaseModel):
+PlanStatus = Literal["active", "discontinued", "hidden"]
+PlanCategory = Literal["residential", "business", "other"]
+Medium = Literal["fiber", "radio"]
+
+
+class PlanCatalogFields(BaseModel):
+    """Campos comerciales del plan (Fase 1 de docs/PLAN_INSTALACION_SERVICIOS.md)."""
+    status: PlanStatus = "active"
+    category: PlanCategory = "residential"
+    medium: Medium | None = None
+    commitment_months: int | None = Field(default=None, ge=1, le=60)
+    default_installation_type_id: uuid.UUID | None = None
+    reconnection_fee: float | None = Field(default=None, ge=0)
+    tax_rate: float | None = Field(default=None, ge=0, le=100)
+    sri_code: str | None = Field(default=None, max_length=25)
+    sort_order: int = Field(default=0, ge=0, le=9999)
+    highlight: bool = False
+
+
+class PlanBase(PlanCatalogFields):
     name: str = Field(min_length=2, max_length=120)
     speed_down_kbps: int = Field(ge=1, le=10000000)
     speed_up_kbps: int = Field(ge=1, le=10000000)
@@ -73,12 +94,23 @@ class PlanUpdate(BaseModel):
     fup_reduction_percent: float | None = Field(default=None, ge=0, le=100)
     fup_reduction_down_kbps: int | None = Field(default=None, ge=1)
     fup_reduction_up_kbps: int | None = Field(default=None, ge=1)
+    status: PlanStatus | None = None
+    category: PlanCategory | None = None
+    medium: Medium | None = None
+    commitment_months: int | None = Field(default=None, ge=1, le=60)
+    default_installation_type_id: uuid.UUID | None = None
+    reconnection_fee: float | None = Field(default=None, ge=0)
+    tax_rate: float | None = Field(default=None, ge=0, le=100)
+    sri_code: str | None = Field(default=None, max_length=25)
+    sort_order: int | None = Field(default=None, ge=0, le=9999)
+    highlight: bool | None = None
 
 
 class PlanResponse(PlanBase):
     model_config = {"from_attributes": True}
 
     id: uuid.UUID
+    default_installation_type_name: str | None = None
     active_clients: int
     suspended_clients: int
     created_at: datetime

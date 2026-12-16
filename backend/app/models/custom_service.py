@@ -22,6 +22,12 @@ class CustomService(Base):
     price_includes_tax: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
     description: Mapped[str | None] = mapped_column(String(255), nullable=True)
     recurring: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # "addon" (adicional mensual: IP fija, TV), "one_time" (cargo único: visita técnica),
+    # "equipment_rental" (alquiler de equipo). `recurring` se deriva de la categoría.
+    category: Mapped[str] = mapped_column(String(20), nullable=False, default="addon", server_default="addon")
+    # Tasa de impuesto propia; None = tasa global (Ajustes > Fiscal).
+    tax_rate: Mapped[float | None] = mapped_column(Numeric(5, 2), nullable=True)
+    sri_code: Mapped[str | None] = mapped_column(String(25), nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

@@ -4,7 +4,7 @@ Modelo SQLAlchemy: ClientPlan
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, Uuid, func
+from sqlalchemy import DateTime, ForeignKey, Numeric, String, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -27,6 +27,10 @@ class ClientPlan(Base):
     )
     fecha_fin: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     estado: Mapped[str] = mapped_column(String(20), nullable=False, default="activo")  # "activo", "suspendido", "cancelado"
+    # Precio pactado con el cliente (null = precio del catálogo) y hasta cuándo se conserva. Siempre tiene
+    # fecha de fin: al llegar, el cliente pasa al precio del catálogo en su siguiente ciclo.
+    agreed_price: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)
+    price_locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

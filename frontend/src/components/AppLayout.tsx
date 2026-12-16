@@ -4,12 +4,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import {
-  LayoutDashboard, Router, Users,
-  LogOut, Menu, X, ChevronDown, Settings, Network,
-  Zap, Building, Sliders, BarChart2, AlertTriangle, Receipt, DollarSign, Package, Truck,
-  Bell, TrendingUp, Shuffle, MapPin, Radio, Cable, HeartPulse,
-} from 'lucide-react'
+import { LayoutDashboard, Router, Users, LogOut, Menu, X, ChevronDown, Settings, Network, Zap, Building, BarChart2, AlertTriangle, Receipt, DollarSign, Package, Truck, Bell, TrendingUp, Shuffle, MapPin, Radio, Cable, HeartPulse, BadgePercent, Wrench, Calculator, Gauge, GitBranch } from 'lucide-react'
 import { useAuthStore } from '@/stores/authStore'
 import api from '@/services/api'
 import { getDeviceModulesSettings } from '@/services/systemSettings'
@@ -88,7 +83,9 @@ const navItems: NavItem[] = [
     roles: ['admin', 'technician'],
     items: [
       { to: '/plans', icon: Zap, label: 'Planes' },
-      { to: '/custom-services', icon: Sliders, label: 'Personalizado' },
+      { to: '/promotions', icon: BadgePercent, label: 'Promociones' },
+      { to: '/installation-types', icon: Wrench, label: 'Instalaciones' },
+      { to: '/custom-services', icon: Package, label: 'Servicios adicionales' },
     ]
   },
   {
@@ -98,6 +95,15 @@ const navItems: NavItem[] = [
     items: [
       { to: '/inventory', icon: Package, label: 'Stock' },
       { to: '/providers', icon: Truck, label: 'Proveedores' },
+    ]
+  },
+  {
+    label: 'Herramientas',
+    icon: Calculator,
+    roles: ['admin', 'technician'],
+    items: [
+      { to: '/tools/burst', icon: Gauge, label: 'Simulador de ráfaga' },
+      { to: '/tools/splitter', icon: GitBranch, label: 'Splitter desbalanceado' },
     ]
   },
   {

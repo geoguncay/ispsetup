@@ -22,6 +22,8 @@ import { ClientProfilePage } from '@/pages/clients/profile/ClientProfilePage'
 import { PlansPage } from '@/pages/services/plans/PlansPage'
 import { RouterProfilePage } from '@/pages/devices/routers/profile/RouterProfilePage'
 import { CustomServicesPage } from '@/pages/services/custom-services/CustomServicesPage'
+import { PromotionsPage } from '@/pages/services/promotions/PromotionsPage'
+import { InstallationTypesPage } from '@/pages/services/installations/InstallationTypesPage'
 import { InvoicesPage } from '@/pages/billing/invoices/InvoicesPage'
 import { PaymentsPage } from '@/pages/billing/payments/PaymentsPage'
 import { RevenueReportPage } from '@/pages/reports/RevenueReportPage'
@@ -33,6 +35,8 @@ import { NetworkMapWorkspace } from '@/pages/maps/NetworkMapWorkspace'
 import { InventoryPage } from '@/pages/inventory/InventoryPage'
 import { ProvidersPage } from '@/pages/inventory/ProvidersPage'
 import { SettingsPage } from '@/pages/settings/SettingsPage'
+import { BurstSimulatorPage } from '@/pages/tools/burst/BurstSimulatorPage'
+import { SplitterCalculatorPage } from '@/pages/tools/splitter/SplitterCalculatorPage'
 
 
 
@@ -103,6 +107,8 @@ function AppContent() {
           <Route path="/subscribers/stats" element={<Navigate to="/reports/clients" replace />} />
           <Route path="/plans" element={<PlansPage />} />
           <Route path="/custom-services" element={<CustomServicesPage />} />
+          <Route path="/promotions" element={<PromotionsPage />} />
+          <Route path="/installation-types" element={<InstallationTypesPage />} />
           <Route path="/invoices" element={<InvoicesPage />} />
           <Route path="/payments" element={<PaymentsPage />} />
           <Route path="/reports" element={<ReportsRedirect />} />
@@ -117,6 +123,9 @@ function AppContent() {
           <Route path="/maps/fiber" element={<NetworkMapWorkspace initialMedium="fiber" initialMode="map" />} />
           <Route path="/inventory" element={<InventoryPage />} />
           <Route path="/providers" element={<ProvidersPage />} />
+          <Route path="/tools" element={<Navigate to="/tools/burst" replace />} />
+          <Route path="/tools/burst" element={<BurstSimulatorPage />} />
+          <Route path="/tools/splitter" element={<SplitterCalculatorPage />} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/audit-logs" element={<Navigate to="/settings" replace />} />

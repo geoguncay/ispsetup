@@ -29,14 +29,21 @@ def effective_price(price: float, tax_rate: float, price_mode: str) -> float:
     return float(price)
 
 
+def rate_for(item, default_rate: float) -> float:
+    """Tasa de impuesto de un plan o servicio: la propia (`tax_rate`) o, si no tiene, la global."""
+    own = getattr(item, "tax_rate", None)
+    return float(own) if own is not None else float(default_rate or 0)
+
+
 def item_price(item, tax_rate: float) -> float:
     """
     Monto a cobrar por un plan o servicio personalizado según su propio modo de precio
     (`price_includes_tax`): True, el precio ya incluye el impuesto; False, es la base y se
-    le suma la tasa fiscal global (Ajustes > Fiscal).
+    le suma la tasa. `tax_rate` es la tasa global (Ajustes > Fiscal); si el ítem tiene tasa
+    propia (`tax_rate`), se usa esa.
     """
     mode = "included" if getattr(item, "price_includes_tax", True) else "excluded"
-    return effective_price(item.price, tax_rate, mode)
+    return effective_price(item.price, rate_for(item, tax_rate), mode)
 
 
 def billing_day_for(client: Client, cfg: SystemSettings) -> int:
@@ -232,23 +239,26 @@ def build_invoice_items(client: Client, plan: Plan, cfg: SystemSettings, period:
     period_start, period_end = period_bounds_for(billing_day_for(client, cfg), year, month)
     total, prorated = compute_invoice_amount(client, plan, cfg, period)
 
-    def recurring(description: str, full: float, kind: str, **refs):
+    def recurring(description: str, full: float, kind: str, rate: float, **refs):
         amount = prorated_first_invoice_amount(full, client, cfg, period)
         return make_item(
-            f"{description} (prorrateado)" if prorated else description, amount, tax_rate,
+            f"{description} (prorrateado)" if prorated else description, amount, rate,
             kind="proration" if prorated else kind, period_start=period_start, period_end=period_end, **refs,
         )
 
-    items = [recurring(f"Plan de Internet: {plan.name}", item_price(plan, cfg.fiscal_tax_rate), "plan", plan_id=plan.id)]
+    items = [recurring(
+        f"Plan de Internet: {plan.name}", item_price(plan, tax_rate), "plan", rate_for(plan, tax_rate), plan_id=plan.id,
+    )]
     for cs in client.custom_services:
         if cs.recurring:
             items.append(recurring(
-                f"Servicio: {cs.name}", item_price(cs, cfg.fiscal_tax_rate), "service", custom_service_id=cs.id,
+                f"Servicio: {cs.name}", item_price(cs, tax_rate), "service", rate_for(cs, tax_rate),
+                custom_service_id=cs.id,
             ))
     for cs in client.custom_services:
         if not cs.recurring:
             items.append(make_item(
-                f"Cargo único: {cs.name}", item_price(cs, cfg.fiscal_tax_rate), tax_rate,
+                f"Cargo único: {cs.name}", item_price(cs, tax_rate), rate_for(cs, tax_rate),
                 kind="one_time", custom_service_id=cs.id,
             ))
 
@@ -257,7 +267,7 @@ def build_invoice_items(client: Client, plan: Plan, cfg: SystemSettings, period:
         first = items[0]
         first.amount = money(float(first.amount) + diff)
         first.unit_price = first.amount
-        first.tax_amount = split_tax(first.amount, tax_rate)
+        first.tax_amount = split_tax(first.amount, float(first.tax_rate))
     for position, item in enumerate(items):
         item.position = position
     return items

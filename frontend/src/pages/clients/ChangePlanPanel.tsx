@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { X, Gauge, Loader2, AlertTriangle, CheckCircle, Download, Upload } from 'lucide-react'
 import api from '@/services/api'
+import { offeredPlans, type PlanStatus } from '@/lib/plans'
 import { downloadCsv } from './csvDownload'
 import { readTableFile, type TableData } from './tableFile'
 
@@ -82,10 +83,12 @@ export function ChangePlanPanel({ onClose, onBack, onSuccess }: ChangePlanPanelP
     queryKey: ['routers-import-dropdown'],
     queryFn: async () => (await api.get('/routers')).data,
   })
-  const { data: plans = [] } = useQuery<Option[]>({
+  const { data: plans = [] } = useQuery<(Option & { status?: PlanStatus | null })[]>({
     queryKey: ['plans-import-dropdown'],
     queryFn: async () => (await api.get('/plans')).data,
   })
+  // Destinos posibles: no se mueve a nadie a un plan descontinuado (este panel es de administradores).
+  const targetPlans = useMemo(() => offeredPlans(plans, { isAdmin: true }), [plans])
 
   const spec = useMemo(() => {
     const selection = {
@@ -363,7 +366,7 @@ export function ChangePlanPanel({ onClose, onBack, onSuccess }: ChangePlanPanelP
                   <label className={`${field} max-w-sm`}>Plan nuevo
                     <select value={singlePlan} onChange={e => setSinglePlan(e.target.value)} className="input-field text-xs cursor-pointer">
                       <option value="">-- Elegir plan --</option>
-                      {plans.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                      {targetPlans.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
                     </select>
                   </label>
                 ) : (
@@ -373,7 +376,7 @@ export function ChangePlanPanel({ onClose, onBack, onSuccess }: ChangePlanPanelP
                         <span className="text-foreground">Si tiene <span className="font-semibold">{p.name}</span></span>
                         <select value={planMap[p.id] ?? ''} onChange={e => setPlanMap(m => ({ ...m, [p.id]: e.target.value }))} className="input-field w-64 text-xs cursor-pointer">
                           <option value="">No cambiar</option>
-                          {plans.filter(x => x.id !== p.id).map(x => <option key={x.id} value={x.id}>Pasar a {x.name}</option>)}
+                          {targetPlans.filter(x => x.id !== p.id).map(x => <option key={x.id} value={x.id}>Pasar a {x.name}</option>)}
                         </select>
                       </div>
                     ))}

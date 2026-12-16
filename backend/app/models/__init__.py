@@ -21,6 +21,8 @@ from app.models.traffic_sample import TrafficSample
 from app.models.pppoe_profile import PPPoEProfile
 from app.models.pppoe_secret import PPPoESecret
 from app.models.custom_service import CustomService
+from app.models.installation_type import InstallationType
+from app.models.promotion import Promotion
 from app.models.site import Site
 from app.models.supplier import Supplier
 from app.models.inventory import InventoryItem
