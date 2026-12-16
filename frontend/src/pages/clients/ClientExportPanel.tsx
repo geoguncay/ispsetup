@@ -17,7 +17,7 @@ interface ClientExportPanelProps {
 interface Option { id: string; name: string }
 
 const BASIC_HELP = 'Apellidos, nombres, cédula, teléfono, dirección, correo, estado, router, plan, tipo, IP, MAC, usuario PPPoE y medio.'
-const FULL_HELP = 'Todo lo básico, más id, coordenadas, inicio de facturación, día de inicio de período, tipo de facturación y fecha de creación.'
+const FULL_HELP = 'Todo lo básico, más id, coordenadas, inicio de facturación, día de inicio de período, tipo de facturación, fecha de creación y el contrato: precio especial, promociones, instalación, permanencia y cargo por cancelación hoy.'
 
 export function ClientExportPanel({ onClose, onBack }: ClientExportPanelProps) {
   const isAdmin = useAuthStore(s => s.user?.role) === 'admin'

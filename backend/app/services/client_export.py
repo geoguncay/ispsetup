@@ -11,6 +11,7 @@ import io
 import re
 import uuid
 from collections.abc import Iterable
+from datetime import date
 
 from sqlalchemy.orm import Query, Session, joinedload
 
@@ -28,6 +29,9 @@ BASIC_COLUMNS = [
 ]
 FULL_EXTRA_COLUMNS = [
     "id", "latitud", "longitud", "inicio_facturacion", "dia_inicio_periodo", "tipo_facturacion", "creado",
+    # Contrato (Fase 5): precio especial, promociones vigentes, instalación y permanencia.
+    "precio_pactado", "precio_pactado_hasta", "promociones", "instalacion", "instalacion_fecha",
+    "instalacion_monto", "instalacion_estado", "permanencia_hasta", "cargo_cancelacion_hoy",
 ]
 PASSWORD_COLUMN = "contrasena_ppp"
 
@@ -95,6 +99,56 @@ def _active_plan_names(db: Session, client_ids: list[uuid.UUID]) -> dict[uuid.UU
     return names
 
 
+INSTALLATION_STATUS = {
+    "pending": "pendiente", "charged": "facturada", "waived": "anulada", "terminated_early": "baja anticipada",
+}
+
+
+def _contract_terms(db: Session, clients: list[Client]) -> dict[uuid.UUID, dict[str, str]]:
+    """Columnas de contrato de cada cliente: precio especial vigente, promociones activas, instalación más
+    reciente y permanencia."""
+    from app.models.client_discount import ClientDiscount
+    from app.services.billing_cycle import _as_date, price_lock_active
+    from app.services.contract import contracts_for
+
+    today = date.today()
+    ids = [c.id for c in clients]
+    out: dict[uuid.UUID, dict[str, str]] = {cid: {} for cid in ids}
+    for i in range(0, len(ids), 1000):
+        chunk = ids[i:i + 1000]
+        for cp in (
+            db.query(ClientPlan)
+            .filter(ClientPlan.cliente_id.in_(chunk), ClientPlan.estado == "activo", ClientPlan.agreed_price.is_not(None))
+        ):
+            if price_lock_active(cp.agreed_price, cp.price_locked_until, today):
+                until = _as_date(cp.price_locked_until)
+                out[cp.cliente_id].update(
+                    precio_pactado=f"{float(cp.agreed_price):.2f}", precio_pactado_hasta=until.isoformat() if until else "",
+                )
+        names: dict[uuid.UUID, list[str]] = {}
+        for cid, name in (
+            db.query(ClientDiscount.client_id, ClientDiscount.name)
+            .filter(ClientDiscount.client_id.in_(chunk), ClientDiscount.status == "active")
+            .order_by(ClientDiscount.created_at)
+        ):
+            names.setdefault(cid, []).append(name)
+        for cid, n in names.items():
+            out[cid]["promociones"] = "; ".join(n)
+    for cid, (contract, inst) in contracts_for(db, clients).items():
+        if inst is not None:
+            out[cid].update(
+                instalacion=inst.name, instalacion_fecha=inst.installed_at.isoformat(),
+                instalacion_monto=f"{float(inst.charged_amount):.2f}",
+                instalacion_estado=INSTALLATION_STATUS.get(inst.status, inst.status),
+            )
+        if contract.in_commitment(today):
+            out[cid].update(
+                permanencia_hasta=contract.end.isoformat(),
+                cargo_cancelacion_hoy=f"{contract.early_termination_fee(today):.2f}",
+            )
+    return out
+
+
 def build_export_rows(
     db: Session, query: Query, detail: str, include_passwords: bool
 ) -> tuple[list[str], list[list[str]]]:
@@ -105,6 +159,7 @@ def build_export_rows(
     )
     plan_names = _active_plan_names(db, [c.id for c in clients])
     columns = columns_for(detail, include_passwords)
+    terms = _contract_terms(db, clients) if detail == "full" else {}
 
     rows: list[list[str]] = []
     for c in clients:
@@ -130,6 +185,7 @@ def build_export_rows(
             "dia_inicio_periodo": str(c.billing_period_start_day or ""),
             "tipo_facturacion": c.billing_type or "",
             "creado": c.created_at.date().isoformat() if c.created_at else "",
+            **terms.get(c.id, {}),
         }
         if include_passwords:
             try:

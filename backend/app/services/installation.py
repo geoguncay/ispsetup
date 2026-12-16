@@ -77,6 +77,29 @@ def build_installation(
     )
 
 
+def set_charged_amount(inst: ClientInstallation, amount: float, reason: str | None) -> None:
+    """Cambia el monto cobrado de una instalación pagada todavía pendiente. `amount` está en los términos del
+    catálogo (con o sin impuesto, según `price_includes_tax`)."""
+    if inst.mode == "free_commitment":
+        raise InstallationError(400, "La instalación gratis con permanencia no se cobra.")
+    if inst.status != "pending":
+        raise InstallationError(409, "La instalación ya se facturó: su monto no se puede cambiar.")
+    if amount < 0:
+        raise InstallationError(400, "El monto de la instalación no puede ser negativo.")
+    mode = "included" if inst.price_includes_tax else "excluded"
+    charged = effective_price(amount, float(inst.tax_rate or 0), mode)
+    list_price = float(inst.list_price)
+    if charged > list_price + 0.005:
+        raise InstallationError(400, "El monto cobrado no puede superar el precio de la instalación.")
+    reason = (reason or "").strip() or None
+    changed = abs(charged - list_price) >= 0.005
+    if changed and not reason:
+        raise InstallationError(400, "Indica el motivo para cambiar el monto de la instalación.")
+    inst.charged_amount = money(charged)
+    inst.discount_amount = money(list_price - charged)
+    inst.price_change_reason = reason if changed else None
+
+
 def issue_separate_invoice(db: Session, client: Client, inst: ClientInstallation, cfg: SystemSettings,
                            now: datetime | None = None) -> Invoice:
     """Factura solo de instalación (cobro `separate_invoice`). No hace commit."""

@@ -129,6 +129,11 @@ class AuditAction:
     ADD_CLIENT_DISCOUNT = "ADD_CLIENT_DISCOUNT"
     CANCEL_CLIENT_DISCOUNT = "CANCEL_CLIENT_DISCOUNT"
     WAIVE_CLIENT_CHARGE = "WAIVE_CLIENT_CHARGE"
+    ADD_CLIENT_INSTALLATION = "ADD_CLIENT_INSTALLATION"
+    UPDATE_CLIENT_INSTALLATION = "UPDATE_CLIENT_INSTALLATION"
+    WAIVE_CLIENT_INSTALLATION = "WAIVE_CLIENT_INSTALLATION"
+    SET_AGREED_PRICE = "SET_AGREED_PRICE"
+    CLEAR_AGREED_PRICE = "CLEAR_AGREED_PRICE"
     CREATE_SUPPLIER = "CREATE_SUPPLIER"
     UPDATE_SUPPLIER = "UPDATE_SUPPLIER"
     DELETE_SUPPLIER = "DELETE_SUPPLIER"
@@ -258,6 +263,11 @@ ACTION_DEFAULTS: dict[str, tuple[str, str, str]] = {
     AuditAction.ADD_CLIENT_DISCOUNT: ("Client", "Cliente", "Descuento aplicado"),
     AuditAction.CANCEL_CLIENT_DISCOUNT: ("Client", "Cliente", "Descuento cancelado"),
     AuditAction.WAIVE_CLIENT_CHARGE: ("Client", "Cliente", "Cargo exonerado"),
+    AuditAction.ADD_CLIENT_INSTALLATION: ("Client", "Cliente", "Instalación agregada"),
+    AuditAction.UPDATE_CLIENT_INSTALLATION: ("Client", "Cliente", "Instalación modificada"),
+    AuditAction.WAIVE_CLIENT_INSTALLATION: ("Client", "Cliente", "Instalación anulada"),
+    AuditAction.SET_AGREED_PRICE: ("Client", "Cliente", "Precio especial fijado"),
+    AuditAction.CLEAR_AGREED_PRICE: ("Client", "Cliente", "Precio especial quitado"),
     AuditAction.CREATE_SUPPLIER: ("Supplier", "Proveedor", "Proveedor creado"),
     AuditAction.UPDATE_SUPPLIER: ("Supplier", "Proveedor", "Proveedor actualizado"),
     AuditAction.DELETE_SUPPLIER: ("Supplier", "Proveedor", "Proveedor eliminado"),

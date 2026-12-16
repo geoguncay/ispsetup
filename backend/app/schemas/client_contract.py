@@ -85,10 +85,74 @@ class ContractBenefit(BaseModel):
     fee_today: float
 
 
+class ClientInstallationResponse(BaseModel):
+    model_config = {"from_attributes": True}
+
+    id: uuid.UUID
+    installation_type_id: uuid.UUID | None
+    name: str
+    mode: str
+    list_price: float
+    charged_amount: float
+    discount_amount: float
+    price_includes_tax: bool
+    tax_rate: float
+    installed_at: date
+    commitment_months: int | None
+    early_termination_mode: str
+    early_termination_value: float | None
+    charge_mode: str
+    status: str
+    invoice_id: uuid.UUID | None
+    waived_reason: str | None
+    price_change_reason: str | None
+    notes: str | None
+    created_by_name: str | None
+    created_at: datetime
+
+
+class InstallationUpdate(BaseModel):
+    """Cambios desde el perfil. Monto y forma de cobro solo mientras no se facture; la fecha siempre (mueve la
+    permanencia) y con motivo."""
+    installed_at: date | None = None
+    charged_amount: float | None = Field(default=None, ge=0)
+    charge_mode: Literal["first_invoice", "separate_invoice"] | None = None
+    price_change_reason: str | None = Field(default=None, max_length=255)
+    notes: str | None = Field(default=None, max_length=255)
+    reason: str | None = Field(default=None, max_length=255)
+
+
+class ReasonInput(BaseModel):
+    reason: str = Field(min_length=3, max_length=255)
+
+
+class AgreedPriceInput(BaseModel):
+    # En los mismos términos que el precio del plan (con o sin impuesto).
+    agreed_price: float = Field(ge=0)
+    # Decisión 10: siempre tiene fecha de fin.
+    until: date
+    reason: str = Field(min_length=3, max_length=255)
+
+
+class ContractPlan(BaseModel):
+    plan_id: uuid.UUID
+    name: str
+    catalog_price: float
+    price_includes_tax: bool
+    agreed_price: float | None
+    price_locked_until: date | None
+    # Lo que se factura hoy por el plan (con impuesto), con el precio especial si sigue vigente.
+    monthly_amount: float
+
+
 class ContractResponse(BaseModel):
     start: date | None
     end: date | None
     in_commitment: bool
     months_remaining: int
+    commitment_months: int | None = None
+    current_month: int | None = None
     early_termination_fee: float
     benefits: list[ContractBenefit]
+    plan: ContractPlan | None = None
+    installations: list[ClientInstallationResponse] = []

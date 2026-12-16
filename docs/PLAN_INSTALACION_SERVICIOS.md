@@ -461,6 +461,32 @@ cancelación); tests en `tests/test_plan_changes.py`. Cómo quedó cada modo:
 - Tarjeta de contrato, edición de instalación y servicios (si aún no se facturaron), precio especial.
 - Importación y exportación en Excel con las columnas nuevas.
 
+**Estado (2026-12-16): implementada.** `api/client_contract.py`; tests en `tests/test_client_contract.py`.
+- **Tarjeta «Contrato»** (pestaña Facturación del perfil, sobre «Descuentos y cargos»): plan con lo que se
+  factura hoy y el precio especial vigente; permanencia «mes 4 de 12» con barra, fecha de fin y **cargo si
+  se retira hoy** con su desglose por beneficio; instalaciones con su estado (por facturar, facturada,
+  anulada). Las promociones activas siguen en «Descuentos y cargos».
+- **Precio especial** (`PUT /clients/{id}/agreed-price`, `POST …/agreed-price/clear`): solo administradores,
+  con motivo y auditoría. En los términos del catálogo del plan y **siempre con fecha de fin** (decisión
+  10). Rige desde la próxima factura; reemplaza un precio congelado por un cambio de plan.
+- **Instalación desde el perfil** (solo administradores, auditado):
+  - Agregar una a un cliente existente (reinstalación, mudanza, una que faltó en el alta):
+    `POST /clients/{id}/installations`.
+  - `PATCH …/installations/{iid}`: monto (con motivo) y forma de cobro **solo mientras no se facture**;
+    pasar a «factura aparte» la emite en el acto. La **fecha de instalación** se corrige siempre, con motivo,
+    y mueve la permanencia; no puede ser futura.
+  - `POST …/installations/{iid}/waive`: anula una instalación sin facturar; no se cobra y deja de contar
+    para la permanencia. Una ya facturada se anula anulando su factura (vuelve a «por facturar»).
+- **Servicios adicionales**: la edición del cliente ya los cambia; los de pago único salen al facturarse,
+  así que solo se pueden quitar mientras no se facturen. No hizo falta un flujo nuevo.
+- **Cargo por cancelación**: los meses que faltan no pasan de la permanencia completa (antes de que
+  empiece, por ejemplo con inicio de facturación futuro, el cargo es el beneficio completo).
+- **Exportación** (detalle «Completa»): columnas `precio_pactado`, `precio_pactado_hasta`, `promociones`,
+  `instalacion`, `instalacion_fecha`, `instalacion_monto`, `instalacion_estado`, `permanencia_hasta` y
+  `cargo_cancelacion_hoy`, calculadas en lote (`contracts_for`).
+- **Importación**: sin columnas nuevas. Cargar precios pactados e instalaciones de clientes que ya existen
+  es migración de datos y queda en la Fase 7.
+
 ### Fase 6 — Baja del servicio
 - Estado `retired`, `GET /clients/{id}/terminate/preview` y `POST /clients/{id}/terminate`.
 - Factura de penalidad, exoneración, factura de días usados y exclusión de los procesos automáticos.

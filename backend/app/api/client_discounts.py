@@ -18,9 +18,7 @@ from app.schemas.client_discount import (
     ClientDiscountEnd,
     ClientDiscountResponse,
 )
-from app.schemas.client_contract import ContractResponse
 from app.services import discounts
-from app.services.contract import contract_for
 from app.services.audit_service import AuditAction, audit_detail, log_event
 from app.services.billing_cycle import advance_period
 from app.services.plan_assignment import current_plan_of
@@ -134,12 +132,6 @@ def cancel_client_discount(
         ),
     )
     return discount
-
-
-@router.get("/{client_id}/contract", response_model=ContractResponse)
-def get_client_contract(client_id: uuid.UUID, db: DBSession, _: CurrentUser) -> dict:
-    """Permanencia del cliente (instalación y promociones que la exigen) y cargo si se retira hoy."""
-    return contract_for(db, _client(db, client_id)).as_dict(date.today())
 
 
 @router.get("/{client_id}/charges", response_model=list[ClientChargeResponse])

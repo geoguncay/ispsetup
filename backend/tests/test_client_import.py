@@ -279,7 +279,10 @@ def test_export_xlsx_full_keeps_text_and_adds_columns(client):
     assert res.status_code == 200
     ws = load_workbook(io.BytesIO(res.content)).active
     headers = [c.value for c in ws[1]]
-    assert headers[-7:] == ["id", "latitud", "longitud", "inicio_facturacion", "dia_inicio_periodo", "tipo_facturacion", "creado"]
+    full = ["id", "latitud", "longitud", "inicio_facturacion", "dia_inicio_periodo", "tipo_facturacion", "creado"]
+    contract = ["precio_pactado", "precio_pactado_hasta", "promociones", "instalacion", "instalacion_fecha",
+                "instalacion_monto", "instalacion_estado", "permanencia_hasta", "cargo_cancelacion_hoy"]
+    assert headers[-(len(full) + len(contract)):] == full + contract
     values = {h: c.value for h, c in zip(headers, ws[2])}
     assert values["cedula"] == "1710034065" and values["telefono"] == "0998887766"
 
