@@ -119,10 +119,15 @@ def test_plan_update_status_and_ignores_null_for_required_fields(client):
 
 def test_plan_update_syncs_routers_only_for_network_changes(client, monkeypatch):
     calls = []
-    monkeypatch.setattr("app.api.plans.sync_plan_to_routers",
+    monkeypatch.setattr("app.services.plan_changes.sync_plan_to_routers",
                         lambda db, plan, old_name=None: calls.append(old_name) or plan_sync.PlanSyncResult())
+    # Sin Celery: la sincronización corre en línea.
+    monkeypatch.setattr("app.services.plan_changes._enqueue", lambda change_id: (_ for _ in ()).throw(RuntimeError()))
     h = _headers(client)
     plan_id = client.post("/api/plans", headers=h, json=PLAN).json()["id"]
+    db = TestingSessionLocal()
+    _pppoe_setup(db, db.get(Plan, __import__("uuid").UUID(plan_id)))
+    db.close()
 
     client.put(f"/api/plans/{plan_id}", headers=h, json={"price": 30, "status": "hidden", "description": "x"})
     assert calls == []

@@ -77,4 +77,7 @@ TASK_POLICY: dict[str, TaskPolicy] = {
     "app.workers.suspension.daily_suspension_check": TaskPolicy(QUEUE_DEFAULT, 1500, 1800),
     "app.workers.billing.generate_monthly_invoices": TaskPolicy(QUEUE_DEFAULT, 1500, 1800, expires=3600),
     "app.workers.billing.check_overdue_invoices": TaskPolicy(QUEUE_DEFAULT, 1500, 1800),
+    # Cambios de precio y velocidad de planes (sincronización con MikroTik) y los programados del día.
+    "app.workers.plan_changes.run_plan_change": TaskPolicy(QUEUE_DEFAULT, 1500, 1800),
+    "app.workers.plan_changes.apply_scheduled_plan_changes": TaskPolicy(QUEUE_DEFAULT, 1500, 1800),
 }

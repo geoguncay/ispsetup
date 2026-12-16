@@ -16,6 +16,7 @@ from app.models.plan import Plan
 from app.models.system_settings import SystemSettings
 from app.services.billing_cycle import (
     compute_plan_change_proration,
+    client_plan_amount,
     item_price,
     rate_for,
     resolve_due_date,
@@ -89,7 +90,7 @@ def assign_plan(db: Session, client: Client, new_plan: Plan, mode: str) -> PlanA
     if old_plan and old_plan.id != new_plan.id:
         cfg = db.query(SystemSettings).first() or SystemSettings()
         now = datetime.now()
-        old_price = item_price(old_plan, cfg.fiscal_tax_rate)
+        old_price = client_plan_amount(client, old_plan, cfg.fiscal_tax_rate, now)
         new_price = item_price(new_plan, cfg.fiscal_tax_rate)
         amount, days_remaining, days_in_period = compute_plan_change_proration(old_price, new_price, client, cfg, now)
         concept = (

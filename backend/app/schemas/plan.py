@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from app.schemas.plan_change import ApplyOptions
 from app.services.router.plan_params import validate_burst
 
 
@@ -74,7 +75,7 @@ class PlanCreate(PlanBase):
         return self
 
 
-class PlanUpdate(BaseModel):
+class PlanUpdate(ApplyOptions):
     name: str | None = Field(default=None, min_length=2, max_length=120)
     speed_down_kbps: int | None = Field(default=None, ge=1)
     speed_up_kbps: int | None = Field(default=None, ge=1)

@@ -8,9 +8,12 @@ desde `app.api.clients` (cambio de plan inmediato) sin acoplar la API al
 paquete de tareas Celery.
 """
 import calendar
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
-from app.models.client import Client
+from sqlalchemy import select, update
+from sqlalchemy.orm import object_session
+
+from app.models.client import Client, client_custom_services_association
 from app.models.invoice import Invoice
 from app.models.plan import Plan
 from app.models.system_settings import SystemSettings
@@ -44,6 +47,84 @@ def item_price(item, tax_rate: float) -> float:
     """
     mode = "included" if getattr(item, "price_includes_tax", True) else "excluded"
     return effective_price(item.price, rate_for(item, tax_rate), mode)
+
+
+def _as_date(value) -> date | None:
+    if value is None:
+        return None
+    return value.date() if isinstance(value, datetime) else value
+
+
+def price_lock_active(agreed, locked_until, on) -> bool:
+    """True si el precio pactado `agreed` sigue vigente en `on` (fecha o datetime): hasta el día anterior a
+    `locked_until`. Sin fecha de fin, rige siempre."""
+    if agreed is None:
+        return False
+    until = _as_date(locked_until)
+    return until is None or _as_date(on) < until
+
+
+def _item_amount(item, price, tax_rate: float) -> float:
+    mode = "included" if getattr(item, "price_includes_tax", True) else "excluded"
+    return effective_price(price, rate_for(item, tax_rate), mode)
+
+
+def client_plan_row(client: Client, plan: Plan):
+    """El ClientPlan vigente (activo o suspendido) del cliente con ese plan, o None."""
+    for cp in getattr(client, "client_plans", None) or []:
+        if cp.plan_id == plan.id and cp.estado in ("activo", "suspendido"):
+            return cp
+    return None
+
+
+def client_plan_amount(client: Client, plan: Plan, tax_rate: float, on) -> float:
+    """Monto del plan para el cliente en `on`: el precio pactado si sigue vigente, si no el del catálogo."""
+    cp = client_plan_row(client, plan)
+    if cp is not None and price_lock_active(cp.agreed_price, cp.price_locked_until, on):
+        return _item_amount(plan, cp.agreed_price, tax_rate)
+    return item_price(plan, tax_rate)
+
+
+def client_service_terms(client: Client) -> dict:
+    """{custom_service_id: (unit_price, price_locked_until)} de los servicios pactados del cliente."""
+    session = object_session(client)
+    if session is None or client.id is None:
+        return {}
+    t = client_custom_services_association
+    rows = session.execute(
+        select(t.c.custom_service_id, t.c.unit_price, t.c.price_locked_until).where(t.c.client_id == client.id)
+    ).all()
+    return {sid: (unit, until) for sid, unit, until in rows}
+
+
+def client_service_amount(cs, terms: dict, tax_rate: float, on) -> float:
+    unit, until = terms.get(cs.id, (None, None))
+    if price_lock_active(unit, until, on):
+        return _item_amount(cs, unit, tax_rate)
+    return item_price(cs, tax_rate)
+
+
+def expire_price_locks(db, client: Client, plan: Plan, on) -> None:
+    """Borra los precios pactados cuya fecha de fin ya llegó en `on` (decisión 10 del plan de servicios):
+    desde ahora el cliente paga el precio del catálogo."""
+    cp = client_plan_row(client, plan)
+    if cp is not None and cp.price_locked_until is not None and not price_lock_active(
+        cp.agreed_price, cp.price_locked_until, on
+    ):
+        cp.agreed_price = None
+        cp.price_locked_until = None
+    t = client_custom_services_association
+    rows = db.execute(
+        select(t.c.custom_service_id, t.c.price_locked_until).where(
+            t.c.client_id == client.id, t.c.price_locked_until.is_not(None)
+        )
+    ).all()
+    expired = [sid for sid, until in rows if _as_date(until) <= _as_date(on)]
+    if expired:
+        db.execute(
+            update(t).where(t.c.client_id == client.id, t.c.custom_service_id.in_(expired))
+            .values(unit_price=None, price_locked_until=None)
+        )
 
 
 def billing_day_for(client: Client, cfg: SystemSettings) -> int:
@@ -202,6 +283,11 @@ def prorated_first_invoice_amount(base_amount: float, client: Client, cfg: Syste
     return round(base_amount * days_remaining / days_in_period, 2)
 
 
+def _period_start(client: Client, cfg: SystemSettings, period: str) -> datetime:
+    month, year = int(period[:2]), int(period[3:])
+    return period_bounds_for(billing_day_for(client, cfg), year, month)[0]
+
+
 def compute_invoice_amount(client: Client, plan: Plan, cfg: SystemSettings, period: str) -> tuple[float, bool]:
     """
     Monto que corresponde facturar a `client` por `period` ("MM/AAAA"): plan +
@@ -214,12 +300,14 @@ def compute_invoice_amount(client: Client, plan: Plan, cfg: SystemSettings, peri
     """
     recurring_services = [cs for cs in client.custom_services if cs.recurring]
     one_time_services = [cs for cs in client.custom_services if not cs.recurring]
+    on = _period_start(client, cfg, period)
+    terms = client_service_terms(client)
 
-    recurring_amount = item_price(plan, cfg.fiscal_tax_rate) + sum(
-        item_price(cs, cfg.fiscal_tax_rate) for cs in recurring_services
+    recurring_amount = client_plan_amount(client, plan, cfg.fiscal_tax_rate, on) + sum(
+        client_service_amount(cs, terms, cfg.fiscal_tax_rate, on) for cs in recurring_services
     )
     one_time_amount = sum(
-        item_price(cs, cfg.fiscal_tax_rate) for cs in one_time_services
+        client_service_amount(cs, terms, cfg.fiscal_tax_rate, on) for cs in one_time_services
     )
 
     prorated_recurring_amount = prorated_first_invoice_amount(recurring_amount, client, cfg, period)
@@ -246,20 +334,22 @@ def build_invoice_items(client: Client, plan: Plan, cfg: SystemSettings, period:
             kind="proration" if prorated else kind, period_start=period_start, period_end=period_end, **refs,
         )
 
+    terms = client_service_terms(client)
     items = [recurring(
-        f"Plan de Internet: {plan.name}", item_price(plan, tax_rate), "plan", rate_for(plan, tax_rate), plan_id=plan.id,
+        f"Plan de Internet: {plan.name}", client_plan_amount(client, plan, tax_rate, period_start), "plan",
+        rate_for(plan, tax_rate), plan_id=plan.id,
     )]
     for cs in client.custom_services:
         if cs.recurring:
             items.append(recurring(
-                f"Servicio: {cs.name}", item_price(cs, tax_rate), "service", rate_for(cs, tax_rate),
-                custom_service_id=cs.id,
+                f"Servicio: {cs.name}", client_service_amount(cs, terms, tax_rate, period_start), "service",
+                rate_for(cs, tax_rate), custom_service_id=cs.id,
             ))
     for cs in client.custom_services:
         if not cs.recurring:
             items.append(make_item(
-                f"Cargo único: {cs.name}", item_price(cs, tax_rate), rate_for(cs, tax_rate),
-                kind="one_time", custom_service_id=cs.id,
+                f"Cargo único: {cs.name}", client_service_amount(cs, terms, tax_rate, period_start),
+                rate_for(cs, tax_rate), kind="one_time", custom_service_id=cs.id,
             ))
 
     diff = money(total - sum(float(i.amount) for i in items))
@@ -372,6 +462,8 @@ def generate_invoice_for_client(
     for cs in active_custom_services:
         if not cs.recurring:
             client.custom_services.remove(cs)
+    # Los precios pactados que vencen con este periodo ya no aplican en adelante.
+    expire_price_locks(db, client, plan, _period_start(client, cfg, period))
 
     db.add(new_invoice)
     on_invoice_created(db, new_invoice, client)

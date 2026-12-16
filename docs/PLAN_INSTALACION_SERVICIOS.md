@@ -361,6 +361,30 @@ adicionales. Decisiones y comportamientos:
   tarea diaria y `new_clients_only` con precio pactado.
 - Tests: cada modo, cancelación, clientes suspendidos, cliente con cambio de plan propio ya pendiente.
 
+**Estado (2026-12-16): implementada.** Migración `0038_plan_changes`; `services/plan_changes.py`;
+tareas `app.workers.plan_changes` (sincronización en segundo plano y aplicación diaria a las 00:05); API
+`/plans/{id}/change-preview`, `/custom-services/{id}/change-preview` y `/plan-changes` (lista y
+cancelación); tests en `tests/test_plan_changes.py`. Cómo quedó cada modo:
+
+- **Inmediatamente**: cambia el catálogo; el precio nuevo va en la próxima factura de todos.
+- **Al terminar el ciclo** (por defecto en el diálogo): cambia el catálogo (los clientes nuevos ya pagan el
+  precio nuevo) y cada cliente actual queda con el precio anterior como `agreed_price` hasta el inicio de su
+  siguiente periodo. `next_cycle` reutiliza así el precio pactado, sin un mecanismo aparte.
+- **En una fecha**: nada cambia hasta ese día; la tarea diaria lo aplica como «Inmediatamente». Se puede
+  cancelar desde la tarjeta del plan o servicio. Mientras haya uno programado, no se acepta otro cambio de
+  precio o velocidad.
+- **Solo clientes nuevos**: los actuales conservan el precio anterior hasta la fecha elegida (12 meses por
+  defecto, decisión 10).
+- **Velocidad** (decisión propia, a confirmar): en MikroTik todos los clientes de un plan comparten el perfil
+  PPPoE, así que la velocidad no se puede diferir cliente por cliente. En «al terminar el ciclo» y «solo
+  clientes nuevos» se aplica a todos en el acto, y el diálogo lo avisa; para diferirla se usa «en una
+  fecha». Si solo cambia la velocidad, el diálogo ofrece únicamente «inmediatamente» y «en una fecha».
+- Los clientes que ya tienen un precio pactado vigente no se tocan. Al facturar un periodo que empieza
+  en la fecha de fin o después, el precio pactado se borra.
+- El precio pactado también se usa en el prorrateo al cambiar de plan.
+- Servicios adicionales: lo mismo, con `client_custom_services.unit_price` y `price_locked_until`.
+- Sin `apply_mode`, la API mantiene el comportamiento anterior (inmediato).
+
 ### Fase 3 — Descuentos en la facturación
 - `client_discounts`, cálculo de descuentos en `build_invoice_items`, conteo de ciclos y su reverso al
   anular.

@@ -18,7 +18,7 @@ from app.models.client_plan import ClientPlan
 from app.models.plan import Plan
 from app.models.system_settings import SystemSettings
 from app.schemas.bulk_plan_change import PlanChangeSpec
-from app.services.billing_cycle import compute_plan_change_proration, item_price
+from app.services.billing_cycle import client_plan_amount, compute_plan_change_proration, item_price
 from app.services.client_export import apply_client_filters
 from app.services.plan_assignment import PlanAssignmentError, assign_plan
 
@@ -145,7 +145,7 @@ def build_plan_changes(db: Session, spec: PlanChangeSpec) -> PlanChangeBuild:
         adjustment = 0.0
         if spec.apply == "immediate" and old:
             amount, days_remaining, _ = compute_plan_change_proration(
-                item_price(old, cfg.fiscal_tax_rate),
+                client_plan_amount(c, old, cfg.fiscal_tax_rate, now),
                 item_price(new, cfg.fiscal_tax_rate),
                 c, cfg, now,
             )

@@ -18,6 +18,9 @@ import { computePriceBreakdown } from '@/lib/pricing'
 import { effectiveTaxRate } from '@/lib/plans'
 import { Badge, Checkbox, ConfirmDelete, ErrorBox, Field, FilterChips, FormActions, Modal, type BadgeTone } from '../shared'
 import { apiError } from '../format'
+import { ApplyChangeDialog } from '../changes/ApplyChangeDialog'
+import { OpenChangeNote } from '../changes/OpenChangeNote'
+import { invalidateChanges, scheduledChanges, useCancelChange, useOpenChanges, type ApplyOptions } from '../changes/changes'
 
 type Category = 'addon' | 'one_time' | 'equipment_rental'
 
@@ -76,6 +79,9 @@ export function CustomServicesPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [deleteErrorMessage, setDeleteErrorMessage] = useState<string | null>(null)
   const [filter, setFilter] = useState<Filter>('all')
+  // Edición del precio de un servicio que tienen clientes: se pregunta cuándo aplicarla.
+  const [applyRequest, setApplyRequest] = useState<{ data: ServiceFormData; changes: Record<string, unknown> } | null>(null)
+  const [applyError, setApplyError] = useState<string | null>(null)
 
   const { data: services = [], isLoading } = useQuery<CustomService[]>({
     queryKey: ['custom-services'],
@@ -96,19 +102,40 @@ export function CustomServicesPage() {
   const priceMode = watch('price_includes_tax') === false ? 'excluded' : 'included'
   const priceBreakdown = computePriceBreakdown(Number(watch('price')) || 0, formRate, priceMode)
 
+  const { data: openChanges = [] } = useOpenChanges('service', isAdmin)
+  const cancelChange = useCancelChange('service')
+
   const saveMutation = useMutation({
-    mutationFn: async (data: ServiceFormData) => {
-      if (editingService) await api.put(`/custom-services/${editingService.id}`, data)
+    mutationFn: async ({ data, options }: { data: ServiceFormData; options?: ApplyOptions }) => {
+      if (editingService) await api.put(`/custom-services/${editingService.id}`, { ...data, ...options })
       else await api.post('/custom-services', data)
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['custom-services'] })
       queryClient.invalidateQueries({ queryKey: ['custom-services-form'] })
+      invalidateChanges(queryClient, 'service')
       setDialogOpen(false)
+      setApplyRequest(null)
       setEditingService(null)
     },
-    onError: (err) => setErrorMessage(apiError(err, 'Error al guardar el servicio')),
+    onError: (err, variables) => {
+      const message = apiError(err, 'Error al guardar el servicio')
+      if (variables.options) setApplyError(message)
+      else setErrorMessage(message)
+    },
   })
+
+  const submitService = (data: ServiceFormData) => {
+    if (editingService && editingService.clients_count > 0) {
+      const changes = scheduledChanges('service', editingService as unknown as Record<string, unknown>, data)
+      if (changes) {
+        setApplyError(null)
+        setApplyRequest({ data, changes })
+        return
+      }
+    }
+    saveMutation.mutate({ data })
+  }
 
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => { await api.delete(`/custom-services/${id}`) },
@@ -243,6 +270,16 @@ export function CustomServicesPage() {
                     <Users className="w-3.5 h-3.5" />
                     {service.clients_count ? `${service.clients_count} cliente(s) lo tienen` : 'Ningún cliente lo tiene'}
                   </p>
+                  {openChanges.filter((c) => c.custom_service_id === service.id).map((c) => (
+                    <div key={c.id} className="mt-3">
+                      <OpenChangeNote
+                        change={c}
+                        canCancel={isAdmin}
+                        cancelling={cancelChange.isPending && cancelChange.variables === c.id}
+                        onCancel={() => cancelChange.mutate(c.id)}
+                      />
+                    </div>
+                  ))}
                 </div>
                 {isAdmin && (
                   <div className="flex items-center justify-end gap-2 border-t border-border/50 px-5 py-3">
@@ -256,9 +293,23 @@ export function CustomServicesPage() {
         </div>
       )}
 
+      {applyRequest && editingService && (
+        <ApplyChangeDialog
+          target="service"
+          targetId={editingService.id}
+          targetName={editingService.name}
+          oldValues={editingService as unknown as Record<string, unknown>}
+          newValues={applyRequest.changes}
+          pending={saveMutation.isPending}
+          error={applyError}
+          onCancel={() => setApplyRequest(null)}
+          onConfirm={(options) => saveMutation.mutate({ data: applyRequest.data, options })}
+        />
+      )}
+
       {dialogOpen && (
         <Modal title={editingService ? `Editar: ${editingService.name}` : 'Agregar servicio'} onClose={() => setDialogOpen(false)} size="md">
-          <form onSubmit={handleSubmit((data) => saveMutation.mutate(data))} className="p-5 space-y-4">
+          <form onSubmit={handleSubmit(submitService)} className="p-5 space-y-4">
             <ErrorBox message={errorMessage} />
             <Field label="Nombre del servicio *" error={errors.name?.message}>
               <input type="text" placeholder="IP fija" {...register('name')} className="input-field" />

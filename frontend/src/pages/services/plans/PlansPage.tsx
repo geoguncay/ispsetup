@@ -21,6 +21,9 @@ import { BurstEditor } from './BurstEditor'
 import { burstErrors } from './burst'
 import { Badge, Checkbox, ConfirmDelete, ErrorBox, Field, FilterChips, FormActions, Modal, Tabs, type BadgeTone } from '../shared'
 import { apiError } from '../format'
+import { ApplyChangeDialog } from '../changes/ApplyChangeDialog'
+import { OpenChangeNote } from '../changes/OpenChangeNote'
+import { invalidateChanges, scheduledChanges, useCancelChange, useOpenChanges, type ApplyOptions } from '../changes/changes'
 
 interface Plan {
   id: string
@@ -266,6 +269,9 @@ export function PlansPage() {
   const [deleteErrorMessage, setDeleteErrorMessage] = useState<string | null>(null)
   const [tab, setTab] = useState<FormTab>('general')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+  // Edición con cambio de precio o velocidad en un plan con clientes: se pregunta cuándo aplicarla.
+  const [applyRequest, setApplyRequest] = useState<{ data: PlanFormData; changes: Record<string, unknown> } | null>(null)
+  const [applyError, setApplyError] = useState<string | null>(null)
 
   const { data: plans = [], isLoading } = useQuery({ queryKey: ['plans'], queryFn: fetchPlans })
 
@@ -313,10 +319,13 @@ export function PlansPage() {
 
   const tabErrors = (t: FormTab) => TAB_FIELDS[t].some((f) => Boolean((errors as FieldErrors<PlanFormData>)[f]))
 
+  const { data: openChanges = [] } = useOpenChanges('plan', isAdmin)
+  const cancelChange = useCancelChange('plan')
+
   const saveMutation = useMutation({
-    mutationFn: async (data: PlanFormData) => {
+    mutationFn: async ({ data, options }: { data: PlanFormData; options?: ApplyOptions }) => {
       if (editingPlan) {
-        await api.put(`/plans/${editingPlan.id}`, data)
+        await api.put(`/plans/${editingPlan.id}`, { ...data, ...options })
       } else {
         await api.post('/plans', data)
       }
@@ -324,12 +333,31 @@ export function PlansPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['plans'] })
       queryClient.invalidateQueries({ queryKey: ['installation-types'] })
+      invalidateChanges(queryClient, 'plan')
       setDialogOpen(false)
+      setApplyRequest(null)
       setEditingPlan(null)
       reset()
     },
-    onError: (err) => setErrorMessage(apiError(err, 'Error al guardar el plan')),
+    onError: (err, variables) => {
+      const message = apiError(err, 'Error al guardar el plan')
+      if (variables.options) setApplyError(message)
+      else setErrorMessage(message)
+    },
   })
+
+  const submitPlan = (data: PlanFormData) => {
+    if (editingPlan) {
+      const changes = scheduledChanges('plan', editingPlan as unknown as Record<string, unknown>, data)
+      const clients = (editingPlan.active_clients ?? 0) + (editingPlan.suspended_clients ?? 0)
+      if (changes && clients > 0) {
+        setApplyError(null)
+        setApplyRequest({ data, changes })
+        return
+      }
+    }
+    saveMutation.mutate({ data })
+  }
 
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => { await api.delete(`/plans/${id}`) },
@@ -495,6 +523,17 @@ export function PlansPage() {
                     </span>
                   </div>
 
+                  {openChanges.filter((c) => c.plan_id === plan.id).map((c) => (
+                    <div key={c.id} className="mb-3">
+                      <OpenChangeNote
+                        change={c}
+                        canCancel={isAdmin}
+                        cancelling={cancelChange.isPending && cancelChange.variables === c.id}
+                        onCancel={() => cancelChange.mutate(c.id)}
+                      />
+                    </div>
+                  ))}
+
                   {formatFupSummary(plan) && (
                     <div className="flex items-center gap-2 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-2 text-[11px] text-amber-400">
                       <Gauge className="w-3.5 h-3.5 shrink-0" />
@@ -525,9 +564,23 @@ export function PlansPage() {
         </div>
       )}
 
+      {applyRequest && editingPlan && (
+        <ApplyChangeDialog
+          target="plan"
+          targetId={editingPlan.id}
+          targetName={editingPlan.name}
+          oldValues={editingPlan as unknown as Record<string, unknown>}
+          newValues={applyRequest.changes}
+          pending={saveMutation.isPending}
+          error={applyError}
+          onCancel={() => setApplyRequest(null)}
+          onConfirm={(options) => saveMutation.mutate({ data: applyRequest.data, options })}
+        />
+      )}
+
       {dialogOpen && (
         <Modal title={editingPlan ? `Editar: ${editingPlan.name}` : 'Agregar plan'} onClose={() => setDialogOpen(false)} size="xl">
-          <form onSubmit={handleSubmit((data) => saveMutation.mutate(data), onInvalid)} className="p-5 space-y-5">
+          <form onSubmit={handleSubmit(submitPlan, onInvalid)} className="p-5 space-y-5">
             <ErrorBox message={errorMessage} />
 
             <Tabs

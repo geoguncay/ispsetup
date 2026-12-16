@@ -15,7 +15,7 @@ from sqlalchemy import text
 
 
 from app.api import client_billing
-from app.api import auth, routers_api, load_balancers_api, access_points_api, users, company, clients, plans, traffic_api, custom_services, installation_types, promotions, sites_api, invoices, payments, suppliers_api, inventory_api, system_settings_api, audit_logs_api, zerotier_api, reports_api, map_topology_api, dashboard_api, alerts_api, backups_api
+from app.api import auth, routers_api, load_balancers_api, access_points_api, users, company, clients, plans, traffic_api, custom_services, installation_types, promotions, plan_changes, sites_api, invoices, payments, suppliers_api, inventory_api, system_settings_api, audit_logs_api, zerotier_api, reports_api, map_topology_api, dashboard_api, alerts_api, backups_api, diagnostics_api, speedtest
 from app.core.config import settings
 from app.core.logging_config import configure_logging
 from app.core.database import engine
@@ -96,6 +96,7 @@ app.include_router(traffic_api.router, prefix="/api")
 app.include_router(custom_services.router, prefix="/api")
 app.include_router(installation_types.router, prefix="/api")
 app.include_router(promotions.router, prefix="/api")
+app.include_router(plan_changes.router, prefix="/api")
 app.include_router(sites_api.router, prefix="/api")
 app.include_router(map_topology_api.router, prefix="/api")
 app.include_router(invoices.router, prefix="/api")
@@ -109,6 +110,8 @@ app.include_router(reports_api.router, prefix="/api")
 app.include_router(dashboard_api.router, prefix="/api")
 app.include_router(alerts_api.router, prefix="/api")
 app.include_router(backups_api.router, prefix="/api")
+app.include_router(diagnostics_api.router, prefix="/api")
+app.include_router(speedtest.router, prefix="/api")
 
 
 

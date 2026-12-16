@@ -35,8 +35,19 @@ import { NetworkMapWorkspace } from '@/pages/maps/NetworkMapWorkspace'
 import { InventoryPage } from '@/pages/inventory/InventoryPage'
 import { ProvidersPage } from '@/pages/inventory/ProvidersPage'
 import { SettingsPage } from '@/pages/settings/SettingsPage'
+import { ToolsIndexPage } from '@/pages/tools/ToolsIndexPage'
 import { BurstSimulatorPage } from '@/pages/tools/burst/BurstSimulatorPage'
 import { SplitterCalculatorPage } from '@/pages/tools/splitter/SplitterCalculatorPage'
+import { UnitConverterPage } from '@/pages/tools/units/UnitConverterPage'
+import { Ipv4CalculatorPage } from '@/pages/tools/ipv4/Ipv4CalculatorPage'
+import { ScriptGeneratorPage } from '@/pages/tools/scripts/ScriptGeneratorPage'
+import { PtpLinkPage } from '@/pages/tools/ptp/PtpLinkPage'
+import { OverbookingPage } from '@/pages/tools/overbooking/OverbookingPage'
+import { ProrationPage } from '@/pages/tools/proration/ProrationPage'
+import { DiagnosticsPage } from '@/pages/tools/diagnostics/DiagnosticsPage'
+import { TerrainProfilePage } from '@/pages/tools/terrain/TerrainProfilePage'
+import { PcqSimulatorPage } from '@/pages/tools/pcq/PcqSimulatorPage'
+import { SpeedTestPage } from '@/pages/tools/speedtest/SpeedTestPage'
 
 
 
@@ -123,9 +134,19 @@ function AppContent() {
           <Route path="/maps/fiber" element={<NetworkMapWorkspace initialMedium="fiber" initialMode="map" />} />
           <Route path="/inventory" element={<InventoryPage />} />
           <Route path="/providers" element={<ProvidersPage />} />
-          <Route path="/tools" element={<Navigate to="/tools/burst" replace />} />
+          <Route path="/tools" element={<ToolsIndexPage />} />
           <Route path="/tools/burst" element={<BurstSimulatorPage />} />
           <Route path="/tools/splitter" element={<SplitterCalculatorPage />} />
+          <Route path="/tools/units" element={<UnitConverterPage />} />
+          <Route path="/tools/ipv4" element={<Ipv4CalculatorPage />} />
+          <Route path="/tools/scripts" element={<ScriptGeneratorPage />} />
+          <Route path="/tools/ptp" element={<PtpLinkPage />} />
+          <Route path="/tools/overbooking" element={<OverbookingPage />} />
+          <Route path="/tools/proration" element={<ProrationPage />} />
+          <Route path="/tools/diagnostics" element={<DiagnosticsPage />} />
+          <Route path="/tools/terrain" element={<TerrainProfilePage />} />
+          <Route path="/tools/pcq" element={<PcqSimulatorPage />} />
+          <Route path="/tools/speedtest" element={<SpeedTestPage />} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/audit-logs" element={<Navigate to="/settings" replace />} />

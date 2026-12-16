@@ -171,7 +171,7 @@ def test_plan_change_preview_matches_immediate_assignment(client: TestClient):
     old_plan = db.query(Plan).filter(Plan.name == "Plan Básico 10M").first()
     new_plan = db.query(Plan).filter(Plan.name == "Plan Fibra 50M").first()
     c = _make_client_with_active_plan(db, router.id, old_plan.id)
-    client_id, new_plan_id = c.id, new_plan.id
+    client_id, new_plan_id, old_price = c.id, new_plan.id, float(old_plan.price)
     db.close()
 
     headers = {"Authorization": f"Bearer {token}"}
@@ -186,6 +186,8 @@ def test_plan_change_preview_matches_immediate_assignment(client: TestClient):
     assert preview["is_same_plan"] is False
     assert preview["immediate_adjustment_amount"] > 0  # upgrade
     assert preview["next_period_amount"] == 40.0
+    # Lo que paga hoy por su plan (el básico, con el precio del catálogo e impuesto incluido).
+    assert preview["old_plan_amount"] == old_price
 
     assign_resp = client.post(
         f"/api/clients/{client_id}/assign-plan",

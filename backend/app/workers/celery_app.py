@@ -30,6 +30,7 @@ celery_app = Celery(
         "app.workers.client_history",
         "app.workers.notifications",
         "app.workers.alerts",
+        "app.workers.plan_changes",
     ],
 )
 
@@ -174,6 +175,11 @@ celery_app.conf.update(
         "generate-monthly-invoices": {
             "task": "app.workers.billing.generate_monthly_invoices",
             "schedule": crontab(minute=0),
+        },
+        # Cambios de precio o velocidad programados para hoy, antes de la generación de facturas
+        "apply-scheduled-plan-changes": {
+            "task": "app.workers.plan_changes.apply_scheduled_plan_changes",
+            "schedule": crontab(hour=0, minute=5),
         },
         # Verificación diaria de facturas vencidas a las 2:00 AM
         "check-overdue-invoices": {

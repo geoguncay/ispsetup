@@ -192,6 +192,8 @@ class PlanChangePreview(BaseModel):
     period_end: datetime
     immediate_adjustment_amount: float
     next_period_amount: float
+    # Monto que paga hoy por su plan (impuesto y precio pactado incluidos); None sin plan activo.
+    old_plan_amount: float | None = None
 
 
 # Schema para ClientPlan

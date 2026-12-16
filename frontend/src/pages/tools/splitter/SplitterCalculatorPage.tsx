@@ -3,13 +3,14 @@
  * un splitter balanceado (NAP) en cada derivación.
  */
 import { useState } from 'react'
-import { GitBranch, Plus, Trash2, Sparkles, RotateCcw, ArrowDown } from 'lucide-react'
+import { GitBranch, Plus, Trash2, Sparkles, RotateCcw, ArrowDown, List, Network } from 'lucide-react'
 import { NumberField, Stat, ToolHeader } from '../shared'
 import { usePersistentState } from '../usePersistentState'
 import {
   BALANCED, PRESETS, TERMINAL, UNBALANCED, WAVELENGTHS, autoAdjust, calculate, statusOf,
   type NetworkParams, type PowerStatus, type Stage,
 } from './calc'
+import { Topology } from './Topology'
 
 const newId = () => Math.random().toString(36).slice(2, 9)
 
@@ -54,6 +55,12 @@ export function SplitterCalculatorPage() {
   const stages = saved.stages
   const setStages = (next: Stage[]) => setSaved({ stages: next })
   const [showTable, setShowTable] = useState(false)
+  const [{ view }, setViewState] = usePersistentState<{ view: 'stages' | 'topology' }>('tools.splitter.view', { view: 'stages' })
+  const setView = (v: 'stages' | 'topology') => setViewState({ view: v })
+  const editStage = (id: string) => {
+    setView('stages')
+    requestAnimationFrame(() => document.getElementById(`stage-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
+  }
 
   const setParam = <K extends keyof typeof params>(key: K, value: (typeof params)[K]) => setParams((p) => ({ ...p, [key]: value }))
   const updateStage = (id: string, patch: Partial<Stage>) => setStages(stages.map((s) => (s.id === id ? { ...s, ...patch } : s)))
@@ -144,8 +151,27 @@ export function SplitterCalculatorPage() {
             />
           </div>
 
+          <div className="inline-flex overflow-hidden rounded-lg border border-border/60 text-sm">
+            {([['stages', 'Etapas', List], ['topology', 'Topología', Network]] as const).map(([v, label, Icon]) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => setView(v)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 ${view === v ? 'bg-brand-500 text-white' : 'text-muted-foreground hover:text-foreground'}`}
+              >
+                <Icon className="w-3.5 h-3.5" /> {label}
+              </button>
+            ))}
+          </div>
+
+          {view === 'topology' && (
+            <div className="glass-card p-4">
+              <Topology results={results} params={params} totalStages={stages.length} onSelect={editStage} />
+            </div>
+          )}
+
           {/* Cascada */}
-          <div className="space-y-2">
+          {view === 'stages' && <div className="space-y-2">
             <div className="glass-card px-4 py-2.5 flex items-center justify-between">
               <span className="text-sm font-semibold text-foreground">OLT</span>
               <span className="font-mono text-sm text-cyan-400">{dbm(params.oltPower)}</span>
@@ -153,7 +179,7 @@ export function SplitterCalculatorPage() {
             {stages.map((stage, i) => {
               const r = results[i]
               return (
-                <div key={stage.id}>
+                <div key={stage.id} id={`stage-${stage.id}`}>
                   <div className="flex justify-center py-0.5 text-muted-foreground"><ArrowDown className="w-4 h-4" /></div>
                   <div className={`glass-card p-3 space-y-3 ${r ? '' : 'opacity-50'}`}>
                     <div className="flex items-center justify-between gap-2">
@@ -219,7 +245,7 @@ export function SplitterCalculatorPage() {
             <button type="button" onClick={addStage} className="btn-secondary w-full justify-center text-xs py-2 mt-2">
               <Plus className="w-3.5 h-3.5" /> Agregar etapa
             </button>
-          </div>
+          </div>}
 
           {/* Tabla de referencia */}
           <div className="glass-card p-4">

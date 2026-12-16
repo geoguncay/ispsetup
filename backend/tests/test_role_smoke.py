@@ -29,6 +29,7 @@ EXPECTED_TASKS = {
     "app.workers.lb_traffic.rollup_lb_samples",
     "app.workers.billing.generate_monthly_invoices",
     "app.workers.billing.check_overdue_invoices",
+    "app.workers.plan_changes.apply_scheduled_plan_changes",
 }
 
 

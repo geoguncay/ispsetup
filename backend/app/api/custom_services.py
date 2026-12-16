@@ -16,6 +16,8 @@ from app.schemas.custom_service import (
     CustomServiceUpdate,
     recurring_for,
 )
+from app.schemas.plan_change import ChangePreviewRequest, ChangePreviewResponse
+from app.services import plan_changes
 from app.services.audit_service import AuditAction, audit_detail, changed_fields, log_event
 
 router = APIRouter(prefix="/custom-services", tags=["custom-services"])
@@ -99,7 +101,7 @@ def update_custom_service(
     if not cs:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Servicio no encontrado")
 
-    update_data = payload.model_dump(exclude_unset=True)
+    update_data = payload.model_dump(exclude_unset=True, exclude={"apply_mode", "effective_at", "price_locked_until"})
     for key in ("name", "price", "price_includes_tax", "category", "recurring", "active"):
         if key in update_data and update_data[key] is None:
             update_data.pop(key)
@@ -111,9 +113,21 @@ def update_custom_service(
             cs.category if update_data["recurring"] and cs.category != "one_time"
             else "addon" if update_data["recurring"] else "one_time"
         )
+    # Precio según el modo elegido: ya, al terminar el ciclo, en una fecha o solo clientes nuevos.
+    try:
+        update_data, scheduled, applied_now = plan_changes.plan_change_for_update(
+            db, "service", cs, update_data, mode=payload.apply_mode, effective_at=payload.effective_at,
+            lock_until=payload.price_locked_until, user=current_user,
+        )
+    except plan_changes.PlanChangeError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
     before = {key: getattr(cs, key, None) for key in update_data}
     for field, value in update_data.items():
         setattr(cs, field, value)
+    for change in (scheduled, applied_now):
+        if change is not None:
+            db.add(change)
 
     try:
         db.commit()
@@ -132,10 +146,25 @@ def update_custom_service(
         detail=audit_detail(
             "Servicio adicional actualizado",
             changes=changed_fields(before, {key: getattr(cs, key, None) for key in update_data}),
+            apply_mode=payload.apply_mode or "immediate",
+            scheduled_for=scheduled.effective_at.isoformat() if scheduled else None,
+            scheduled_changes=scheduled.new_values if scheduled else None,
+            price_kept_for=applied_now.locked_count if applied_now and applied_now.locked_count else None,
         ),
     )
 
     return _response(cs, _clients_count(db, [cs.id]).get(cs.id, 0))
+
+
+@router.post("/{service_id}/change-preview", response_model=ChangePreviewResponse)
+def preview_service_change(
+    service_id: uuid.UUID, payload: ChangePreviewRequest, db: DBSession, _: AdminOnly
+) -> dict:
+    """Impacto de un cambio de precio: clientes afectados e ingreso mensual antes y después."""
+    cs = db.get(CustomService, service_id)
+    if not cs:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Servicio no encontrado")
+    return plan_changes.preview(db, "service", cs, payload.model_dump(exclude_none=True))
 
 
 @router.delete("/{service_id}", status_code=status.HTTP_204_NO_CONTENT)

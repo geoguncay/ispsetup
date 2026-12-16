@@ -15,9 +15,11 @@ client_custom_services_association = Table(
     Base.metadata,
     Column("client_id", Uuid(native_uuid=False), ForeignKey("clients.id", ondelete="CASCADE"), primary_key=True),
     Column("custom_service_id", Uuid(native_uuid=False), ForeignKey("custom_services.id", ondelete="CASCADE"), primary_key=True),
-    # Condiciones pactadas con el cliente (null = las del catálogo). Se usan desde la Fase 5 del plan
-    # de servicios (docs/PLAN_INSTALACION_SERVICIOS.md); por ahora la facturación usa el catálogo.
+    # Condiciones pactadas con el cliente (null = las del catálogo). `unit_price` lo usa la facturación
+    # hasta `price_locked_until` (null = sin fecha de fin); el resto se usa desde fases posteriores de
+    # docs/PLAN_INSTALACION_SERVICIOS.md.
     Column("unit_price", Numeric(10, 2), nullable=True),
+    Column("price_locked_until", DateTime(timezone=True), nullable=True),
     Column("quantity", Integer, nullable=False, default=1, server_default="1"),
     Column("start_date", DateTime(timezone=True), nullable=True),
     Column("end_date", DateTime(timezone=True), nullable=True),

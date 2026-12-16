@@ -3,27 +3,12 @@
  * MikroTik frente a distintos usos del cliente.
  */
 import { useEffect, useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
 import { Gauge, Play, Pause, RotateCcw, Sparkles } from 'lucide-react'
-import api from '@/services/api'
 import { burstErrors } from '@/pages/services/plans/burst'
 import { NumberField, Stat, ToolHeader } from '../shared'
 import { usePersistentState } from '../usePersistentState'
+import { usePlans } from '../usePlans'
 import { PROFILE_LABELS, simulate, theoreticalBurst, type BurstParams, type SimSample, type UsageProfile } from './simulate'
-
-interface PlanLite {
-  id: string
-  name: string
-  speed_down_kbps?: number
-  speed_up_kbps?: number
-  speed_down_mbps: number
-  speed_up_mbps: number
-  burst_limit_down_kbps?: number | null
-  burst_limit_up_kbps?: number | null
-  burst_threshold_down_kbps?: number | null
-  burst_threshold_up_kbps?: number | null
-  burst_time_seconds?: number | null
-}
 
 interface FormState {
   rateMbps: number
@@ -135,10 +120,7 @@ export function BurstSimulatorPage() {
   const [playing, setPlaying] = useState(false)
   const [speed, setSpeed] = useState(2)
 
-  const { data: plans = [] } = useQuery({
-    queryKey: ['plans'],
-    queryFn: async () => (await api.get<PlanLite[]>('/plans')).data,
-  })
+  const { data: plans = [] } = usePlans()
 
   const params: BurstParams = {
     rate: form.rateMbps * 1000,

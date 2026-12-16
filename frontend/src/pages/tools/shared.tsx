@@ -1,6 +1,6 @@
 /** Piezas comunes de las páginas del menú Herramientas. */
 import { useState, type ComponentType, type ReactNode } from 'react'
-import { Check, Copy, Download } from 'lucide-react'
+import { ArrowLeft, Check, Copy, Download } from 'lucide-react'
 
 export function ToolHeader({ icon: Icon, title, description, actions }: {
   icon: ComponentType<{ className?: string }>
@@ -11,6 +11,16 @@ export function ToolHeader({ icon: Icon, title, description, actions }: {
   return (
     <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
       <div>
+        {/* Botón de retroceso a la página principal de herramientas */}
+        <button 
+          type="button" 
+          onClick={() => window.history.back()} aria-label="Volver a Herramientas" 
+          title="Volver a Herramientas" 
+          className="btn-secondary text-xs py-1.5 my-3 hover:text-cyan-400 transition-colors"
+          >
+          <ArrowLeft className="w-4 h-4 text-cyan-400" />
+          Herramientas   
+        </button>
         <h1 className="sm:text-2xl font-bold text-foreground flex items-center gap-2">
           <Icon className="w-6 h-6 text-cyan-400" />
           {title}

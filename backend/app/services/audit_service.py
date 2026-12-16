@@ -45,6 +45,7 @@ class AuditAction:
     UPDATE_BACKUP_SETTINGS = "UPDATE_BACKUP_SETTINGS"
     IMPORT_CLIENTS = "IMPORT_CLIENTS"
     TEST_GATEWAY_CONNECTION = "TEST_GATEWAY_CONNECTION"
+    RUN_ROUTER_DIAGNOSTIC = "RUN_ROUTER_DIAGNOSTIC"
     UPDATE_GATEWAY_QUEUE = "UPDATE_GATEWAY_QUEUE"
     SYNC_PPPOE_PROFILES = "SYNC_PPPOE_PROFILES"
     SYNC_GATEWAY = "SYNC_GATEWAY"
@@ -124,6 +125,7 @@ class AuditAction:
     CREATE_PROMOTION = "CREATE_PROMOTION"
     UPDATE_PROMOTION = "UPDATE_PROMOTION"
     DELETE_PROMOTION = "DELETE_PROMOTION"
+    CANCEL_PLAN_CHANGE = "CANCEL_PLAN_CHANGE"
     CREATE_SUPPLIER = "CREATE_SUPPLIER"
     UPDATE_SUPPLIER = "UPDATE_SUPPLIER"
     DELETE_SUPPLIER = "DELETE_SUPPLIER"
@@ -175,6 +177,7 @@ ACTION_DEFAULTS: dict[str, tuple[str, str, str]] = {
     AuditAction.LOAD_BALANCER_OFFLINE: ("LoadBalancer", "Balanceador", "Balanceador fuera de línea"),
     AuditAction.IMPORT_CLIENTS: ("Router", "Router", "Clientes importados desde el router"),
     AuditAction.TEST_GATEWAY_CONNECTION: ("Router", "Router", "Prueba de conexión ejecutada"),
+    AuditAction.RUN_ROUTER_DIAGNOSTIC: ("Router", "Router", "Diagnóstico remoto ejecutado"),
     AuditAction.UPDATE_GATEWAY_QUEUE: ("Router", "Router", "Cola padre actualizada"),
     AuditAction.SYNC_PPPOE_PROFILES: ("Router", "Router", "Perfiles PPPoE sincronizados"),
     AuditAction.SYNC_GATEWAY: ("Router", "Router", "Sincronización con router ejecutada"),
@@ -248,6 +251,7 @@ ACTION_DEFAULTS: dict[str, tuple[str, str, str]] = {
     AuditAction.CREATE_PROMOTION: ("Promotion", "Promoción", "Promoción creada"),
     AuditAction.UPDATE_PROMOTION: ("Promotion", "Promoción", "Promoción actualizada"),
     AuditAction.DELETE_PROMOTION: ("Promotion", "Promoción", "Promoción eliminada"),
+    AuditAction.CANCEL_PLAN_CHANGE: ("Plan", "Plan", "Cambio programado cancelado"),
     AuditAction.CREATE_SUPPLIER: ("Supplier", "Proveedor", "Proveedor creado"),
     AuditAction.UPDATE_SUPPLIER: ("Supplier", "Proveedor", "Proveedor actualizado"),
     AuditAction.DELETE_SUPPLIER: ("Supplier", "Proveedor", "Proveedor eliminado"),

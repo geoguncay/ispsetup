@@ -36,6 +36,7 @@ from app.services.billing_cycle import (
     compute_invoice_amount,
     compute_plan_change_proration,
     current_period_bounds,
+    client_plan_amount,
     item_price,
     generate_invoice_for_client,
     oldest_pending_period,
@@ -1152,8 +1153,9 @@ def preview_plan_change(
 
     new_plan_effective_price = item_price(new_plan, cfg.fiscal_tax_rate)
 
+    old_plan_effective_price = None
     if old_plan:
-        old_plan_effective_price = item_price(old_plan, cfg.fiscal_tax_rate)
+        old_plan_effective_price = client_plan_amount(client, old_plan, cfg.fiscal_tax_rate, now)
         immediate_adjustment_amount, days_remaining, days_in_period = compute_plan_change_proration(
             old_plan_effective_price, new_plan_effective_price, client, cfg, now
         )
@@ -1172,6 +1174,7 @@ def preview_plan_change(
         period_end=period_end,
         immediate_adjustment_amount=immediate_adjustment_amount,
         next_period_amount=new_plan_effective_price,
+        old_plan_amount=old_plan_effective_price,
     )
 
 

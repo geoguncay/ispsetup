@@ -10,6 +10,8 @@ import uuid
 
 from pydantic import BaseModel, Field
 
+from app.schemas.plan_change import ApplyOptions
+
 ServiceCategory = Literal["addon", "one_time", "equipment_rental"]
 
 
@@ -34,7 +36,7 @@ class CustomServiceCreate(CustomServiceBase):
     pass
 
 
-class CustomServiceUpdate(BaseModel):
+class CustomServiceUpdate(ApplyOptions):
     name: str | None = Field(default=None, min_length=2, max_length=120)
     price: float | None = Field(default=None, gt=0.0)
     price_includes_tax: bool | None = Field(default=None)

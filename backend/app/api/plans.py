@@ -12,8 +12,9 @@ from app.models.plan import Plan
 from app.models.client_plan import ClientPlan
 from app.models.installation_type import InstallationType
 from app.schemas.plan import PlanCreate, PlanResponse, PlanUpdate
+from app.schemas.plan_change import ChangePreviewRequest, ChangePreviewResponse
+from app.services import plan_changes
 from app.services.audit_service import AuditAction, audit_detail, changed_fields, log_event
-from app.services.plan_sync import NETWORK_FIELDS, sync_plan_to_routers
 
 router = APIRouter(prefix="/plans", tags=["plans"])
 
@@ -77,7 +78,7 @@ def update_plan(
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plan no encontrado")
 
-    update_data = payload.model_dump(exclude_unset=True)
+    update_data = payload.model_dump(exclude_unset=True, exclude={"apply_mode", "effective_at", "price_locked_until"})
     burst_fields = {
         "burst_limit_up_kbps", "burst_limit_down_kbps", "burst_threshold_up_kbps",
         "burst_threshold_down_kbps", "burst_time_seconds", "speed_up_kbps", "speed_down_kbps",
@@ -93,19 +94,27 @@ def update_plan(
         if burst_errors:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=" ".join(burst_errors))
     # Columnas que no admiten nulo: un null explícito se ignora.
-    for key in ("status", "category", "sort_order", "highlight"):
+    for key in ("status", "category", "sort_order", "highlight", "price", "price_includes_tax",
+                "speed_down_kbps", "speed_up_kbps", "name"):
         if key in update_data and update_data[key] is None:
             update_data.pop(key)
     if "default_installation_type_id" in update_data:
         _check_installation_type(db, update_data["default_installation_type_id"])
+
+    # Precio y velocidad según el modo elegido: ya, al terminar el ciclo, en una fecha o solo clientes nuevos.
+    try:
+        update_data, scheduled, applied_now = plan_changes.plan_change_for_update(
+            db, "plan", p, update_data, mode=payload.apply_mode, effective_at=payload.effective_at,
+            lock_until=payload.price_locked_until, user=current_user,
+        )
+    except plan_changes.PlanChangeError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
     before = {key: getattr(p, key, None) for key in update_data}
-    old_name = p.name
-    if "speed_down_kbps" in update_data:
-        p.speed_down_mbps = update_data["speed_down_kbps"] // 1000
-    if "speed_up_kbps" in update_data:
-        p.speed_up_mbps = update_data["speed_up_kbps"] // 1000
-    for field, value in update_data.items():
-        setattr(p, field, value)
+    plan_changes.apply_catalog(p, update_data)
+    for change in (scheduled, applied_now):
+        if change is not None:
+            db.add(change)
     try:
         db.commit()
         db.refresh(p)
@@ -116,8 +125,9 @@ def update_plan(
             detail=f"Ya existe un plan con el nombre: {payload.name}",
         )
     changes = changed_fields(before, {key: getattr(p, key, None) for key in update_data})
-    # Solo los cambios que afectan al router se propagan a MikroTik (IP fija y PPPoE).
-    sync = sync_plan_to_routers(db, p, old_name=old_name) if NETWORK_FIELDS.intersection(changes) else None
+    # MikroTik (IP fija y PPPoE) se actualiza en segundo plano cuando el cambio toca la red.
+    if applied_now is not None and applied_now.status == "applying":
+        plan_changes.dispatch(db, applied_now)
     log_event(
         db, AuditAction.UPDATE_PLAN,
         entity_type="Plan", entity_id=p.id, entity_name=p.name,
@@ -125,11 +135,26 @@ def update_plan(
         detail=audit_detail(
             "Plan actualizado",
             changes=changes,
-            router_sync=sync.as_dict() if sync else None,
+            apply_mode=payload.apply_mode or "immediate",
+            scheduled_for=scheduled.effective_at.isoformat() if scheduled else None,
+            scheduled_changes=scheduled.new_values if scheduled else None,
+            price_kept_for=applied_now.locked_count if applied_now and applied_now.locked_count else None,
+            price_locked_until=payload.price_locked_until.isoformat() if payload.price_locked_until else None,
         ),
     )
-
+    db.refresh(p)
     return p
+
+
+@router.post("/{plan_id}/change-preview", response_model=ChangePreviewResponse)
+def preview_plan_change(
+    plan_id: uuid.UUID, payload: ChangePreviewRequest, db: DBSession, _: AdminOnly
+) -> dict:
+    """Impacto de un cambio de precio o velocidad: clientes afectados e ingreso mensual antes y después."""
+    p = db.get(Plan, plan_id)
+    if not p:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plan no encontrado")
+    return plan_changes.preview(db, "plan", p, payload.model_dump(exclude_none=True))
 
 
 @router.delete("/{plan_id}", status_code=status.HTTP_204_NO_CONTENT)
