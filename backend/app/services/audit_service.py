@@ -135,6 +135,7 @@ class AuditAction:
     SET_AGREED_PRICE = "SET_AGREED_PRICE"
     CLEAR_AGREED_PRICE = "CLEAR_AGREED_PRICE"
     TERMINATE_CLIENT = "TERMINATE_CLIENT"
+    CONVERT_LEGACY_INSTALLATIONS = "CONVERT_LEGACY_INSTALLATIONS"
     CREATE_SUPPLIER = "CREATE_SUPPLIER"
     UPDATE_SUPPLIER = "UPDATE_SUPPLIER"
     DELETE_SUPPLIER = "DELETE_SUPPLIER"
@@ -270,6 +271,7 @@ ACTION_DEFAULTS: dict[str, tuple[str, str, str]] = {
     AuditAction.SET_AGREED_PRICE: ("Client", "Cliente", "Precio especial fijado"),
     AuditAction.CLEAR_AGREED_PRICE: ("Client", "Cliente", "Precio especial quitado"),
     AuditAction.TERMINATE_CLIENT: ("Client", "Cliente", "Baja del servicio"),
+    AuditAction.CONVERT_LEGACY_INSTALLATIONS: ("CustomService", "Servicio", "Instalaciones convertidas del sistema anterior"),
     AuditAction.CREATE_SUPPLIER: ("Supplier", "Proveedor", "Proveedor creado"),
     AuditAction.UPDATE_SUPPLIER: ("Supplier", "Proveedor", "Proveedor actualizado"),
     AuditAction.DELETE_SUPPLIER: ("Supplier", "Proveedor", "Proveedor eliminado"),

@@ -67,3 +67,33 @@ class InstallationTypeResponse(InstallationTypeBase):
     plans_using: int = 0
     created_at: datetime
     updated_at: datetime
+
+
+class LegacyServiceCandidate(BaseModel):
+    """Servicio de pago único del sistema anterior que se puede pasar a tipo de instalación (Fase 7)."""
+    id: uuid.UUID
+    name: str
+    price: float
+    price_includes_tax: bool
+    active: bool
+    suggested: bool
+    pending_clients: int
+    charged_invoices: int
+    type_exists: bool
+
+
+class LegacyConvertInput(BaseModel):
+    service_ids: list[uuid.UUID] = Field(min_length=1)
+    deactivate: bool = True
+    dry_run: bool = False
+
+
+class LegacyConvertResult(BaseModel):
+    service_id: uuid.UUID
+    name: str
+    installation_type_id: uuid.UUID | None = None
+    type_created: bool
+    pending_created: int
+    charged_created: int
+    deactivated: bool
+    skipped: list[dict]

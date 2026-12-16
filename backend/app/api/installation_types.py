@@ -14,8 +14,12 @@ from app.schemas.installation_type import (
     InstallationTypeCreate,
     InstallationTypeResponse,
     InstallationTypeUpdate,
+    LegacyConvertInput,
+    LegacyConvertResult,
+    LegacyServiceCandidate,
     validate_installation,
 )
+from app.services import legacy_installations
 from app.services.audit_service import AuditAction, audit_detail, changed_fields, log_event
 
 router = APIRouter(prefix="/installation-types", tags=["installation-types"])
@@ -75,6 +79,39 @@ def create_installation_type(
                             commitment_months=item.commitment_months),
     )
     return _response(item, 0)
+
+
+@router.get("/legacy", response_model=list[LegacyServiceCandidate])
+def list_legacy_services(db: DBSession, _: AdminOnly) -> list[dict]:
+    """Servicios de pago único que se pueden pasar a tipos de instalación (Fase 7)."""
+    return legacy_installations.candidates(db)
+
+
+@router.post("/legacy/convert", response_model=list[LegacyConvertResult])
+def convert_legacy_services(payload: LegacyConvertInput, db: DBSession, current_user: AdminOnly) -> list[dict]:
+    try:
+        results = legacy_installations.convert(
+            db, payload.service_ids, deactivate=payload.deactivate, dry_run=payload.dry_run, user=current_user,
+        )
+    except legacy_installations.LegacyInstallationError as exc:
+        db.rollback()
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+    if payload.dry_run:
+        db.rollback()
+        return results
+    db.commit()
+    for r in results:
+        log_event(
+            db, AuditAction.CONVERT_LEGACY_INSTALLATIONS,
+            entity_type="CustomService", entity_id=r["service_id"], entity_name=r["name"],
+            user_id=current_user.id, user_name=current_user.name,
+            detail=audit_detail(
+                "Instalaciones convertidas del sistema anterior", type_created=r["type_created"],
+                pending_created=r["pending_created"], charged_created=r["charged_created"],
+                deactivated=r["deactivated"], skipped=len(r["skipped"]),
+            ),
+        )
+    return results
 
 
 @router.get("/{installation_type_id}", response_model=InstallationTypeResponse)

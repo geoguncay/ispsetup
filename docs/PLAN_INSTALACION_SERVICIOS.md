@@ -534,6 +534,27 @@ cancelación); tests en `tests/test_plan_changes.py`. Cómo quedó cada modo:
 - Planes existentes → `status=active`, sin permanencia ni reconexión.
 - Las facturas históricas no se tocan.
 
+**Estado (2026-12-16): implementada.** `services/legacy_installations.py`; API `GET /installation-types/legacy`
+y `POST /installation-types/legacy/convert`; tests en `tests/test_legacy_installations.py`. Sin migración de
+Alembic: no se sabe de antemano qué servicio era la instalación, así que la conversión la elige el
+administrador desde **Instalaciones → «Traer del sistema anterior»** (el botón solo aparece si queda algo que
+convertir).
+- **Por cada servicio elegido** (solo de pago único): se crea un tipo de instalación pagada, sin permanencia,
+  con el mismo precio, IVA y código SRI (si ya existe uno con ese nombre, se usa ese).
+- **Por facturar** (el servicio sigue asignado al cliente): instalación `pending` cobrada en la primera
+  factura; si el cliente tenía un precio pactado para el servicio, se respeta. Se le quita el servicio para
+  no cobrarla dos veces. Un cliente que ya tiene una instalación por facturar se salta y se informa.
+- **Ya facturadas** (línea del servicio en una factura no anulada): instalación `charged` que apunta a esa
+  factura, con la fecha de emisión como fecha de instalación y sin permanencia. Las facturas no cambian.
+  Desde ahora, anular esa factura deja la instalación otra vez por facturar, como con las nuevas.
+- **Vista previa**: «Ver qué cambia» corre lo mismo y lo deshace; luego «Convertir». Es repetible: no
+  duplica instalaciones. Opcionalmente desactiva el servicio si ya no queda asignado a nadie. Auditado
+  (`CONVERT_LEGACY_INSTALLATIONS`).
+- **Planes**: no hizo falta nada; la migración `0037` ya dejó los existentes en `active`, sin permanencia ni
+  reconexión.
+- Pendiente: cargar precios pactados e instalaciones desde Excel para clientes que ya existen (la
+  importación solo actualiza datos de contacto). Hoy se hace cliente por cliente desde la tarjeta «Contrato».
+
 ## 11. Decisiones
 
 ### Tomadas (2026-12-15)

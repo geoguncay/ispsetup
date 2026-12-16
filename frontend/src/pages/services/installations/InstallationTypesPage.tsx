@@ -4,7 +4,7 @@
  */
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Edit2, PlusCircle, RefreshCw, Trash2, Wrench, CalendarClock, AlertTriangle } from 'lucide-react'
+import { Edit2, PlusCircle, RefreshCw, Trash2, Wrench, CalendarClock, AlertTriangle, History } from 'lucide-react'
 import { useForm, type Resolver } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -16,6 +16,7 @@ import { effectiveTaxRate, MEDIUM_LABELS, type Medium } from '@/lib/plans'
 import { Badge, Checkbox, ConfirmDelete, ErrorBox, Field, FilterChips, FormActions, Modal } from '../shared'
 import { apiError, money } from '../format'
 import { earlyTerminationFee, type EarlyTerminationMode } from './earlyTermination'
+import { LegacyInstallationsDialog, type LegacyService } from './LegacyInstallationsDialog'
 
 type Mode = 'paid' | 'free_commitment'
 
@@ -91,11 +92,19 @@ export function InstallationTypesPage() {
   const [confirmDelete, setConfirmDelete] = useState<InstallationType | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [filter, setFilter] = useState<ModeFilter>('all')
+  const [legacyOpen, setLegacyOpen] = useState(false)
 
   const { data: items = [], isLoading } = useQuery<InstallationType[]>({
     queryKey: ['installation-types'],
     queryFn: async () => (await api.get('/installation-types')).data,
   })
+  // Servicios de pago único del sistema anterior que aún se pueden pasar a instalaciones (Fase 7).
+  const { data: legacy = [] } = useQuery<LegacyService[]>({
+    queryKey: ['installation-types-legacy'],
+    queryFn: async () => (await api.get('/installation-types/legacy')).data,
+    enabled: isAdmin,
+  })
+  const legacyPending = legacy.filter((s) => s.pending_clients > 0 || s.charged_invoices > 0)
   const { data: fiscal } = useQuery({ queryKey: ['fiscal-settings'], queryFn: getFiscalSettings })
   const globalRate = fiscal?.fiscal_tax_rate ?? 0
   const taxName = fiscal?.fiscal_tax_name || 'IVA'
@@ -168,12 +177,22 @@ export function InstallationTypesPage() {
           </h1>
         </div>
         {isAdmin && (
-          <button onClick={() => open(null)} className="btn-primary w-full sm:w-auto justify-center">
-            <PlusCircle className="w-4 h-4" />
-            Agregar instalación
-          </button>
+          <div className="flex flex-col sm:flex-row gap-2">
+            {legacyPending.length > 0 && (
+              <button onClick={() => setLegacyOpen(true)} className="btn-secondary w-full sm:w-auto justify-center">
+                <History className="w-4 h-4" />
+                Traer del sistema anterior
+              </button>
+            )}
+            <button onClick={() => open(null)} className="btn-primary w-full sm:w-auto justify-center">
+              <PlusCircle className="w-4 h-4" />
+              Agregar instalación
+            </button>
+          </div>
         )}
       </div>
+
+      {legacyOpen && <LegacyInstallationsDialog services={legacy} onClose={() => setLegacyOpen(false)} />}
 
       {items.length > 0 && (
         <FilterChips
