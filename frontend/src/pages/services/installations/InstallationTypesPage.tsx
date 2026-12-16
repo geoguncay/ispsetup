@@ -166,9 +166,6 @@ export function InstallationTypesPage() {
             <Wrench className="w-6 h-6 text-cyan-400" />
             Instalaciones
           </h1>
-          <p className="text-xs text-muted-foreground mt-1">
-            Tipos de instalación que se eligen al registrar un cliente: pagada o gratis con permanencia.
-          </p>
         </div>
         {isAdmin && (
           <button onClick={() => open(null)} className="btn-primary w-full sm:w-auto justify-center">

@@ -84,6 +84,8 @@ from app.core import storage
 from app.core.config import settings
 from app.schemas.traffic import TrafficResponse
 from app.schemas.invoice import InvoiceResponse
+from app.services import reconnection
+from app.services.discounts import discounts_lost_by
 from app.services.audit_service import AuditAction, audit_detail, log_event
 
 logger = logging.getLogger(__name__)
@@ -1175,6 +1177,8 @@ def preview_plan_change(
         immediate_adjustment_amount=immediate_adjustment_amount,
         next_period_amount=new_plan_effective_price,
         old_plan_amount=old_plan_effective_price,
+        discounts_lost=[d.name for d in discounts_lost_by(db, client.id, new_plan)]
+        if not (old_plan and old_plan.id == new_plan.id) else [],
     )
 
 
@@ -1444,6 +1448,8 @@ def reactivate_client(
     client_id: uuid.UUID,
     db: DBSession,
     current_user: CurrentUser,
+    waive_reconnection: bool = False,
+    waive_reason: str | None = None,
 ) -> SuspensionLog:
     """
     Reactiva a un cliente suspendido:
@@ -1452,12 +1458,28 @@ def reactivate_client(
     - Remueve IP de address-list 'suspendidos' en MikroTik.
     - Habilita la cola simple en MikroTik.
     - Cierra el registro en SuspensionLog.
+    - Si estaba suspendido por mora y el cargo por reconexión está activo, lo deja para la próxima
+      factura mensual. Un administrador puede exonerarlo (`waive_reconnection`, con motivo).
     """
     client = db.get(Client, client_id)
     if not client:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cliente no encontrado")
     if client.active:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="El cliente ya está activo.")
+    waive_reason = (waive_reason or "").strip() or None
+    if waive_reconnection:
+        if current_user.role != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="Solo un administrador puede exonerar el cargo por reconexión."
+            )
+        if not waive_reason:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="Indica el motivo para exonerar el cargo por reconexión."
+            )
+    reconnection_charge = reconnection.charge_on_reactivation(
+        db, client, reconnection.open_suspension(db, client), user=current_user,
+        waive_reason=waive_reason if waive_reconnection else None,
+    )
 
     # 1. Actualizar estado
     client.active = True
@@ -1522,13 +1544,29 @@ def reactivate_client(
     db.commit()
     db.refresh(log)
 
+    detail = None
+    if reconnection_charge is not None:
+        detail = {
+            "reconnection_fee": float(reconnection_charge.amount),
+            "reconnection_waived": reconnection_charge.status == "waived",
+            "waive_reason": reconnection_charge.waive_reason,
+        }
     log_event(
         db, AuditAction.ACTIVATE_CLIENT,
         entity_type="Client", entity_id=str(client.id), entity_name=client.full_name,
-        user_id=current_user.id, user_name=current_user.name,
+        user_id=current_user.id, user_name=current_user.name, detail=detail,
     )
 
     return log
+
+
+@router.get("/{client_id}/reconnection-fee")
+def get_reconnection_fee(client_id: uuid.UUID, db: DBSession, _: CurrentUser) -> dict:
+    """Si reactivar ahora al cliente genera cargo por reconexión y de cuánto (para el diálogo de reactivar)."""
+    client = db.get(Client, client_id)
+    if not client:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cliente no encontrado")
+    return reconnection.preview(db, client)
 
 
 @router.post("/{client_id}/defer-suspension")

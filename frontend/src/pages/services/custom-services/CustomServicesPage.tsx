@@ -192,7 +192,6 @@ export function CustomServicesPage() {
             <Package className="w-6 h-6 text-cyan-400" />
             Servicios adicionales
           </h1>
-          <p className="text-xs text-muted-foreground mt-1">Lo que se suma al plan: adicionales mensuales, cargos únicos y alquiler de equipos.</p>
         </div>
         {isAdmin && (
           <button onClick={() => openDialog(null)} className="btn-primary w-full sm:w-auto justify-center">

@@ -2,14 +2,9 @@ import { useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { CalendarClock, HandCoins, ReceiptText, X } from 'lucide-react'
-import { money } from './types'
+import { errorText, money } from './types'
 
-const errorText = (err: unknown, fallback: string) =>
-  (err as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
-    ? String((err as { response: { data: { detail: unknown } } }).response.data.detail)
-    : fallback
-
-function Shell({ title, icon, onClose, children }: { title: string; icon: ReactNode; onClose: () => void; children: ReactNode }) {
+export function Shell({ title, icon, onClose, children }: { title: string; icon: ReactNode; onClose: () => void; children: ReactNode }) {
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" role="dialog" aria-modal="true">
       <div className="glass-card mx-4 w-full max-w-md animate-fade-in p-6">
@@ -24,7 +19,7 @@ function Shell({ title, icon, onClose, children }: { title: string; icon: ReactN
   )
 }
 
-function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
     <label className="block space-y-1.5">
       <span className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">{label}</span>
@@ -34,7 +29,7 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
   )
 }
 
-function Footer({ pending, error, label, onClose }: { pending: boolean; error: string | null; label: string; onClose: () => void }) {
+export function Footer({ pending, error, label, onClose }: { pending: boolean; error: string | null; label: string; onClose: () => void }) {
   return (
     <>
       {error && <div className="rounded border border-destructive/20 bg-destructive/10 p-3 text-xs text-destructive">{error}</div>}

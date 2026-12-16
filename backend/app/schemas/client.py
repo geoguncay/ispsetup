@@ -194,6 +194,8 @@ class PlanChangePreview(BaseModel):
     next_period_amount: float
     # Monto que paga hoy por su plan (impuesto y precio pactado incluidos); None sin plan activo.
     old_plan_amount: float | None = None
+    # Descuentos de promociones que no incluyen el plan nuevo: se pierden al aplicar el cambio.
+    discounts_lost: list[str] = []
 
 
 # Schema para ClientPlan

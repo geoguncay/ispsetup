@@ -18,6 +18,8 @@ export interface CollectionSettings {
   late_fee_value: number
   late_fee_after_days: number
   promise_max_days: number
+  reconnection_fee_enabled: boolean
+  reconnection_fee_value: number
 }
 
 /** Recargo por mora y plazo de promesas (Ajustes → Facturación y cobros → Cobranza). */

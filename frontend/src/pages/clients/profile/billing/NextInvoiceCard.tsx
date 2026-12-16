@@ -6,6 +6,7 @@ import type { BillingSummary } from './types'
 
 const KIND_LABELS: Record<string, string> = {
   plan: 'Mensual', service: 'Mensual', proration: 'Prorrateo', one_time: 'Pago único', adjustment: 'Ajuste', manual: 'Manual',
+  reconnection: 'Reconexión',
 }
 
 /** Próxima factura con el mismo desglose que usará la generación real (plan, servicios, cargos únicos, impuesto). */
@@ -34,8 +35,20 @@ export function NextInvoiceCard({ next, stopped }: { next: BillingSummary['next_
                   <span className="ml-2 rounded border border-border px-1.5 py-0.5 text-[9px] uppercase text-muted-foreground">
                     {KIND_LABELS[item.kind] ?? item.kind}
                   </span>
+                  {!!item.discount_amount && (
+                    <span className="block text-[11px] text-emerald-400">
+                      Descuento {item.discount_label ? `${item.discount_label} ` : ''}−{money(item.discount_amount)}
+                    </span>
+                  )}
                 </span>
-                <span className="font-mono font-semibold text-foreground">{money(item.amount)}</span>
+                <span className="text-right font-mono font-semibold text-foreground">
+                  {!!item.discount_amount && (
+                    <span className="block text-[11px] font-normal text-muted-foreground line-through">
+                      {money(item.amount + item.discount_amount)}
+                    </span>
+                  )}
+                  {money(item.amount)}
+                </span>
               </li>
             ))}
           </ul>

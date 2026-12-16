@@ -126,6 +126,9 @@ class AuditAction:
     UPDATE_PROMOTION = "UPDATE_PROMOTION"
     DELETE_PROMOTION = "DELETE_PROMOTION"
     CANCEL_PLAN_CHANGE = "CANCEL_PLAN_CHANGE"
+    ADD_CLIENT_DISCOUNT = "ADD_CLIENT_DISCOUNT"
+    CANCEL_CLIENT_DISCOUNT = "CANCEL_CLIENT_DISCOUNT"
+    WAIVE_CLIENT_CHARGE = "WAIVE_CLIENT_CHARGE"
     CREATE_SUPPLIER = "CREATE_SUPPLIER"
     UPDATE_SUPPLIER = "UPDATE_SUPPLIER"
     DELETE_SUPPLIER = "DELETE_SUPPLIER"
@@ -252,6 +255,9 @@ ACTION_DEFAULTS: dict[str, tuple[str, str, str]] = {
     AuditAction.UPDATE_PROMOTION: ("Promotion", "Promoción", "Promoción actualizada"),
     AuditAction.DELETE_PROMOTION: ("Promotion", "Promoción", "Promoción eliminada"),
     AuditAction.CANCEL_PLAN_CHANGE: ("Plan", "Plan", "Cambio programado cancelado"),
+    AuditAction.ADD_CLIENT_DISCOUNT: ("Client", "Cliente", "Descuento aplicado"),
+    AuditAction.CANCEL_CLIENT_DISCOUNT: ("Client", "Cliente", "Descuento cancelado"),
+    AuditAction.WAIVE_CLIENT_CHARGE: ("Client", "Cliente", "Cargo exonerado"),
     AuditAction.CREATE_SUPPLIER: ("Supplier", "Proveedor", "Proveedor creado"),
     AuditAction.UPDATE_SUPPLIER: ("Supplier", "Proveedor", "Proveedor actualizado"),
     AuditAction.DELETE_SUPPLIER: ("Supplier", "Proveedor", "Proveedor eliminado"),

@@ -392,6 +392,36 @@ cancelación); tests en `tests/test_plan_changes.py`. Cómo quedó cada modo:
 - Cargo por reconexión.
 - Tests: cada tipo de descuento, combinables, prorrateo + descuento, IVA incluido o no, anulación.
 
+**Estado (2026-12-16): implementada.** Migración `0039_client_discounts`; modelos `ClientDiscount`,
+`ClientDiscountUse` y `ClientCharge`; `services/discounts.py`, `services/reconnection.py`;
+`api/client_discounts.py`; tests en `tests/test_client_discounts.py`.
+- **Descuentos**: tabla `client_discounts` con copia de la promoción (nombre, tipo, valor, alcance, planes,
+  combinable, ciclos). Empiezan en el primer periodo sin facturar. Cada factura mensual que los aplica deja
+  un registro en `client_discount_uses`; al completar los ciclos pasan a `finished`. Con fecha de fin (en vez
+  de ciclos) dejan de aplicar a los periodos que empiezan después de ella.
+- **Cálculo** (`billing_cycle._invoice_lines`): precio pactado → descuento → prorrateo. Orden de los
+  combinables: precio fijo, monto, porcentaje, meses gratis; ninguna línea baja de $0. Los montos fijos están
+  en los términos del ítem (si el precio no incluye IVA, se les suma). Un `fixed_amount` con alcance
+  "servicios" o "todo" es un monto por factura que se reparte entre las líneas hasta agotarse. La línea
+  guarda `unit_price` (antes del descuento), `discount_amount` y `discount_label` ("Navidad (2/3)"); el PDF
+  muestra la columna «Desc.» solo si hay descuento.
+- **Reverso**: anular o eliminar la factura devuelve el ciclo (y reabre el descuento si se había cerrado
+  por completarlo) y deja otra vez pendiente el cargo por reconexión que llevaba.
+- **Una sola a la vez** (decisión 9): se rechaza (409) un descuento si hay uno activo, salvo que el nuevo y
+  todos los activos sean combinables.
+- **Perfil → Facturación → «Descuentos y cargos»**: aplicar una promoción vigente (valida plan,
+  elegibilidad y cupo; suma un canje) o un descuento manual o de ley (motivo obligatorio); cancelar con
+  motivo; exonerar un cargo pendiente. Solo administradores; todo queda en la auditoría.
+- **Cambio de plan**: si el plan nuevo no está en la promoción, la vista previa lo avisa
+  (`discounts_lost`) y el descuento pasa a `lost` al aplicar el cambio (también en los cambios diferidos).
+- **Reconexión**: Ajustes → Cobranza (no en Suspensión: es un cargo, junto al recargo por mora) activa el
+  cargo y su valor predeterminado (IVA incluido); el plan puede tener el suyo. Se genera al reactivar solo
+  si la suspensión abierta vino de una factura vencida (`SuspensionLog.invoice_id`): manual, por pago o por
+  reactivación programada. Queda en `client_charges` y entra en la próxima factura mensual como línea
+  `reconnection`. Al reactivar desde el perfil se muestra el monto y un administrador puede exonerarlo con
+  motivo.
+- Los descuentos a la instalación (`applies_to = installation`) quedan para la Fase 4.
+
 ### Fase 4 — Instalación y alta del cliente
 - `client_installations`, `services/contract.py` (permanencia y penalidad).
 - Alta con plan, promoción, instalación y servicios; `POST /clients/preview-billing`; resumen nuevo.

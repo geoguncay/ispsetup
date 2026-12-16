@@ -22,6 +22,7 @@ import { CreateTicketDialog } from './CreateTicketDialog'
 import { DeleteClientDialog } from './DeleteClientDialog'
 import { DisconnectSessionDialog } from './DisconnectSessionDialog'
 import { SuspensionDialogs } from './SuspensionDialogs'
+import { ReconnectionDialog } from './ReconnectionDialog'
 import { InfoTab } from './tabs/InfoTab'
 import { ServiceTab } from './tabs/ServiceTab'
 import { StatsTab } from './stats/StatsTab'
@@ -137,7 +138,7 @@ export function ClientProfilePage() {
           onDefer={() => suspension.setDeferOpen(true)}
           onSuspend={() => suspension.setSuspendOpen(true)}
           onDeferReactivation={() => suspension.setDeferReactivationOpen(true)}
-          onReactivate={() => suspension.reactivateClientMutation.mutate()}
+          onReactivate={suspension.requestReactivate}
           onBack={goBack}
           onEdit={() => setEditOpen(true)}
         />
@@ -159,7 +160,7 @@ export function ClientProfilePage() {
           cancelReactivationPending={suspension.cancelScheduledReactivationMutation.isPending}
           onCancelDefer={() => suspension.setConfirmCancelDeferOpen(true)}
           onCancelReactivation={() => suspension.setConfirmCancelReactivationOpen(true)}
-          onReactivate={() => suspension.reactivateClientMutation.mutate()}
+          onReactivate={suspension.requestReactivate}
         />
       </div>
 
@@ -289,6 +290,14 @@ export function ClientProfilePage() {
       )}
 
       <SuspensionDialogs client={client} suspension={suspension} />
+      {suspension.reconnectionFee !== null && (
+        <ReconnectionDialog
+          amount={suspension.reconnectionFee}
+          pending={suspension.reactivateClientMutation.isPending}
+          onClose={() => suspension.setReconnectionFee(null)}
+          onConfirm={(waive) => suspension.reactivateClientMutation.mutate(waive)}
+        />
+      )}
 
       {confirmDisconnectSessionOpen && (
         <DisconnectSessionDialog

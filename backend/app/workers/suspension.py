@@ -11,6 +11,7 @@ from app.models.client_plan import ClientPlan
 from app.models.invoice import Invoice
 from app.services.billing_ledger import UNPAID_STATUSES
 from app.services.billing_collections import promise_holds_suspension
+from app.services import reconnection
 from app.models.suspension_log import SuspensionLog
 from app.models.system_settings import SystemSettings
 from app.services.router.address_list import suspend_ip_in_firewall, unsuspend_ip_in_firewall
@@ -264,6 +265,7 @@ def process_scheduled_reactivations():
 
         for client in pending_clients:
             try:
+                reconnection.charge_on_reactivation(db, client, reconnection.open_suspension(db, client))
                 client.active = True
                 client.scheduled_reactivation = None
 

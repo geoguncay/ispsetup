@@ -141,10 +141,15 @@ export function useClientSuspension(id: string | undefined, addToast: AddToast) 
     }
   })
 
+  // Cargo por reconexión: si reactivar ahora lo genera, se pide confirmación (y se puede exonerar).
+  const [reconnectionFee, setReconnectionFee] = useState<number | null>(null)
+
   // Mutación para reactivar cliente
   const reactivateClientMutation = useMutation({
-    mutationFn: async () => {
-      await api.post(`/clients/${id}/reactivate`)
+    mutationFn: async (waive?: { reason: string }) => {
+      await api.post(`/clients/${id}/reactivate`, null, {
+        params: waive ? { waive_reconnection: true, waive_reason: waive.reason } : undefined,
+      })
     },
     onSuccess: () => {
       suppressAutoToastRef.current = true
@@ -152,6 +157,9 @@ export function useClientSuspension(id: string | undefined, addToast: AddToast) 
       queryClient.invalidateQueries({ queryKey: ['client-plans', id] })
       queryClient.invalidateQueries({ queryKey: ['client-suspensions', id] })
       queryClient.invalidateQueries({ queryKey: ['clients'] })
+      queryClient.invalidateQueries({ queryKey: ['client-invoices', id] })
+      queryClient.invalidateQueries({ queryKey: ['client-discounts', id] })
+      setReconnectionFee(null)
       addToast('Cliente reactivado correctamente.', 'success')
     },
     onError: (err: any) => {
@@ -159,6 +167,20 @@ export function useClientSuspension(id: string | undefined, addToast: AddToast) 
       addToast(msg, 'error')
     }
   })
+
+  /** Reactiva; si corresponde cargo por reconexión, primero abre el diálogo que lo muestra. */
+  const requestReactivate = async () => {
+    try {
+      const { data } = await api.get(`/clients/${id}/reconnection-fee`)
+      if (data?.applies) {
+        setReconnectionFee(Number(data.amount))
+        return
+      }
+    } catch {
+      // Sin vista previa del cargo se reactiva igual: el servidor decide si lo cobra.
+    }
+    reactivateClientMutation.mutate(undefined)
+  }
 
   // Consultar Historial de Suspensiones
   const { data: suspensionHistory = [], isLoading: isLoadingSuspensions } = useQuery({
@@ -173,7 +195,7 @@ export function useClientSuspension(id: string | undefined, addToast: AddToast) 
   const activeSuspension = suspensionHistory.find((sh: any) => !sh.reactivated_at)
 
   const anyDialogOpen = suspendOpen || deferOpen || confirmCancelDeferOpen ||
-    confirmCancelReactivationOpen || deferReactivationOpen
+    confirmCancelReactivationOpen || deferReactivationOpen || reconnectionFee !== null
 
   return {
     allowDeferral,
@@ -196,6 +218,8 @@ export function useClientSuspension(id: string | undefined, addToast: AddToast) 
     cancelScheduledReactivationMutation,
     deferReactivationMutation,
     reactivateClientMutation,
+    requestReactivate,
+    reconnectionFee, setReconnectionFee,
     suspensionHistory,
     isLoadingSuspensions,
     activeSuspension,

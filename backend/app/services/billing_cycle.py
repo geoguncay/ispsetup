@@ -8,7 +8,9 @@ desde `app.api.clients` (cambio de plan inmediato) sin acoplar la API al
 paquete de tareas Celery.
 """
 import calendar
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from typing import Callable
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import object_session
@@ -288,79 +290,127 @@ def _period_start(client: Client, cfg: SystemSettings, period: str) -> datetime:
     return period_bounds_for(billing_day_for(client, cfg), year, month)[0]
 
 
-def compute_invoice_amount(client: Client, plan: Plan, cfg: SystemSettings, period: str) -> tuple[float, bool]:
-    """
-    Monto que corresponde facturar a `client` por `period` ("MM/AAAA"): plan +
-    servicios personalizados activos, con impuesto según Ajustes >
-    Facturación. Si `period` es su primer periodo y arrancó a mitad de mes,
-    prorratea el plan y los servicios recurrentes (los servicios NO
-    recurrentes —ej. una instalación— se cobran completos, sin prorratear).
+@dataclass
+class _Line:
+    """Línea de la factura antes de prorratear: `full` es el monto sin descuento y `net` con descuento."""
+    description: str
+    kind: str
+    full: float
+    rate: float
+    recurring: bool
+    to_amount: Callable[[float], float]
+    refs: dict
+    net: float = 0.0
+    labels: list = field(default_factory=list)
 
-    Devuelve (monto_total, fue_prorrateado).
+
+def _invoice_lines(client: Client, plan: Plan, cfg: SystemSettings, period: str):
     """
-    recurring_services = [cs for cs in client.custom_services if cs.recurring]
-    one_time_services = [cs for cs in client.custom_services if not cs.recurring]
+    Líneas de la factura de `period` con los precios pactados vigentes al inicio del periodo y los
+    descuentos activos ya restados (sin prorrateo), más los cargos pendientes (reconexión).
+    Devuelve (líneas, {descuento: monto}, cargos).
+    """
+    from app.services import discounts  # evita import circular
+
+    tax_rate = float(cfg.fiscal_tax_rate or 0)
     on = _period_start(client, cfg, period)
     terms = client_service_terms(client)
 
-    recurring_amount = client_plan_amount(client, plan, cfg.fiscal_tax_rate, on) + sum(
-        client_service_amount(cs, terms, cfg.fiscal_tax_rate, on) for cs in recurring_services
-    )
-    one_time_amount = sum(
-        client_service_amount(cs, terms, cfg.fiscal_tax_rate, on) for cs in one_time_services
-    )
+    def to_amount(item):
+        return lambda value: _item_amount(item, value, tax_rate)
 
-    prorated_recurring_amount = prorated_first_invoice_amount(recurring_amount, client, cfg, period)
-    total = round(prorated_recurring_amount + one_time_amount, 2)
-    return total, prorated_recurring_amount != recurring_amount
+    lines = [_Line(
+        f"Plan de Internet: {plan.name}", "plan", client_plan_amount(client, plan, tax_rate, on),
+        rate_for(plan, tax_rate), True, to_amount(plan), {"plan_id": plan.id},
+    )]
+    for cs in client.custom_services:
+        if cs.recurring:
+            lines.append(_Line(
+                f"Servicio: {cs.name}", "service", client_service_amount(cs, terms, tax_rate, on),
+                rate_for(cs, tax_rate), True, to_amount(cs), {"custom_service_id": cs.id},
+            ))
+    for cs in client.custom_services:
+        if not cs.recurring:
+            lines.append(_Line(
+                f"Cargo único: {cs.name}", "one_time", client_service_amount(cs, terms, tax_rate, on),
+                rate_for(cs, tax_rate), False, to_amount(cs), {"custom_service_id": cs.id},
+            ))
+    for line in lines:
+        line.net = round(float(line.full), 2)
+    used = discounts.apply_discounts(lines, discounts.discounts_for_period(client, period, on))
+    return lines, used, discounts.pending_charges(client)
+
+
+def compute_invoice_amount(client: Client, plan: Plan, cfg: SystemSettings, period: str) -> tuple[float, bool]:
+    """
+    Monto que corresponde facturar a `client` por `period` ("MM/AAAA"): plan + servicios
+    personalizados activos (con precio pactado y descuentos), con impuesto según Ajustes >
+    Facturación, más los cargos pendientes (reconexión). Si `period` es su primer periodo y arrancó a
+    mitad de mes, prorratea el plan y los servicios recurrentes después del descuento (los servicios NO
+    recurrentes —ej. una instalación— y los cargos se cobran completos).
+
+    Devuelve (monto_total, fue_prorrateado).
+    """
+    lines, _, charges = _invoice_lines(client, plan, cfg, period)
+    recurring_full = sum(line.full for line in lines if line.recurring)
+    recurring_net = sum(line.net for line in lines if line.recurring)
+    one_time = sum(line.net for line in lines if not line.recurring)
+    prorated = prorated_first_invoice_amount(recurring_full, client, cfg, period) != recurring_full
+    total = round(
+        prorated_first_invoice_amount(recurring_net, client, cfg, period) + one_time
+        + sum(float(c.amount) for c in charges), 2,
+    )
+    return total, prorated
 
 
 def build_invoice_items(client: Client, plan: Plan, cfg: SystemSettings, period: str) -> list:
     """
     Líneas de la factura de `period`: plan, servicios recurrentes (ambos prorrateados si es el primer
-    periodo y arrancó a mitad de mes) y servicios de pago único. La suma coincide exactamente con
-    `compute_invoice_amount` (la diferencia de redondeo del prorrateo se absorbe en la línea del plan).
+    periodo y arrancó a mitad de mes), servicios de pago único y cargos pendientes. Cada descuento va en
+    su línea (`discount_amount`, `discount_label`); `unit_price` es el precio antes del descuento. La
+    suma coincide exactamente con `compute_invoice_amount` (la diferencia de redondeo del prorrateo se
+    absorbe en la línea del plan).
     """
-
-    tax_rate = float(cfg.fiscal_tax_rate or 0)
     month, year = int(period[:2]), int(period[3:])
     period_start, period_end = period_bounds_for(billing_day_for(client, cfg), year, month)
     total, prorated = compute_invoice_amount(client, plan, cfg, period)
+    lines, _, charges = _invoice_lines(client, plan, cfg, period)
 
-    def recurring(description: str, full: float, kind: str, rate: float, **refs):
-        amount = prorated_first_invoice_amount(full, client, cfg, period)
-        return make_item(
-            f"{description} (prorrateado)" if prorated else description, amount, rate,
-            kind="proration" if prorated else kind, period_start=period_start, period_end=period_end, **refs,
-        )
-
-    terms = client_service_terms(client)
-    items = [recurring(
-        f"Plan de Internet: {plan.name}", client_plan_amount(client, plan, tax_rate, period_start), "plan",
-        rate_for(plan, tax_rate), plan_id=plan.id,
-    )]
-    for cs in client.custom_services:
-        if cs.recurring:
-            items.append(recurring(
-                f"Servicio: {cs.name}", client_service_amount(cs, terms, tax_rate, period_start), "service",
-                rate_for(cs, tax_rate), custom_service_id=cs.id,
-            ))
-    for cs in client.custom_services:
-        if not cs.recurring:
-            items.append(make_item(
-                f"Cargo único: {cs.name}", client_service_amount(cs, terms, tax_rate, period_start),
-                rate_for(cs, tax_rate), kind="one_time", custom_service_id=cs.id,
-            ))
+    items = []
+    for line in lines:
+        if line.recurring:
+            amount = prorated_first_invoice_amount(line.net, client, cfg, period)
+            gross = prorated_first_invoice_amount(line.full, client, cfg, period)
+            item = make_item(
+                f"{line.description} (prorrateado)" if prorated else line.description, amount, line.rate,
+                kind="proration" if prorated else line.kind, period_start=period_start, period_end=period_end,
+                **line.refs,
+            )
+        else:
+            amount, gross = line.net, line.full
+            item = make_item(line.description, amount, line.rate, kind=line.kind, **line.refs)
+        _set_discount(item, gross, line.labels)
+        items.append(item)
+    for charge in charges:
+        items.append(make_item(charge.description, float(charge.amount), float(charge.tax_rate), kind=charge.kind))
 
     diff = money(total - sum(float(i.amount) for i in items))
     if abs(diff) >= 0.005:
         first = items[0]
         first.amount = money(float(first.amount) + diff)
-        first.unit_price = first.amount
+        first.unit_price = money(float(first.amount) + float(first.discount_amount or 0))
         first.tax_amount = split_tax(first.amount, float(first.tax_rate))
     for position, item in enumerate(items):
         item.position = position
     return items
+
+
+def _set_discount(item, gross: float, labels: list) -> None:
+    discount = money(float(gross) - float(item.amount))
+    item.discount_amount = discount if discount >= 0.005 else 0
+    if item.discount_amount:
+        item.unit_price = money(gross)
+        item.discount_label = ", ".join(labels)[:120] or None
 
 
 def oldest_unpaid_period(db, client_id, start_date: datetime, now: datetime) -> str:
@@ -440,9 +490,12 @@ def generate_invoice_for_client(
     responsabilidad del llamador (ver `app.workers.billing.generate_monthly_invoices`
     y el endpoint de generación manual en `app.api.clients`).
     """
+    from app.services import discounts  # evita import circular
+
     period = period or now.strftime("%m/%Y")
     issue_date = now
     due_date = resolve_due_date(issue_date, client, cfg)
+    discounts.finish_expired(db, client, _period_start(client, cfg, period))
 
     active_custom_services = list(client.custom_services)
     total_amount, _ = compute_invoice_amount(client, plan, cfg, period)
@@ -458,6 +511,10 @@ def generate_invoice_for_client(
         custom_services=active_custom_services,
         items=build_invoice_items(client, plan, cfg, period),
     )
+    db.add(new_invoice)
+    _, used, charges = _invoice_lines(client, plan, cfg, period)
+    discounts.record_uses(db, new_invoice, period, used)
+    discounts.record_charges(new_invoice, charges)
 
     for cs in active_custom_services:
         if not cs.recurring:
@@ -465,6 +522,5 @@ def generate_invoice_for_client(
     # Los precios pactados que vencen con este periodo ya no aplican en adelante.
     expire_price_locks(db, client, plan, _period_start(client, cfg, period))
 
-    db.add(new_invoice)
     on_invoice_created(db, new_invoice, client)
     return new_invoice

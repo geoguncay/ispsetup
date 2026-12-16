@@ -6,6 +6,7 @@ import { ClientBillingParamsCard } from '../ClientBillingParamsCard'
 import { BillingSummaryCard } from '../billing/BillingSummaryCard'
 import { DebtAgingCard } from '../billing/DebtAgingCard'
 import { NextInvoiceCard } from '../billing/NextInvoiceCard'
+import { DiscountsCard } from '../billing/DiscountsCard'
 import { BillingMonthlyChart } from '../billing/BillingMonthlyChart'
 import { LedgerTable } from '../billing/LedgerTable'
 import type { LedgerActions } from '../billing/LedgerTable'
@@ -196,6 +197,8 @@ export function BillingSection({ clientId, client, addToast, onNewInvoice, onCli
           </div>
         </>
       )}
+
+      <DiscountsCard clientId={clientId} isAdmin={isAdmin} addToast={addToast} />
 
       {monthly.data && <BillingMonthlyChart data={monthly.data} />}
 

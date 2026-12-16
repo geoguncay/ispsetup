@@ -307,7 +307,8 @@ def next_invoice_projection(db: Session, client: Client, invoices: list[Invoice]
         "amount": amount, "subtotal": money(amount - tax), "tax": tax, "is_prorated": prorated,
         "plan_name": plan.name,
         "items": [{"description": i.description, "kind": i.kind, "amount": money(i.amount),
-                   "tax_amount": money(i.tax_amount)} for i in items],
+                   "tax_amount": money(i.tax_amount), "discount_amount": money(i.discount_amount or 0),
+                   "discount_label": i.discount_label} for i in items],
     }
 
 

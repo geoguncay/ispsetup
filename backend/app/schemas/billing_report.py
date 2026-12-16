@@ -11,6 +11,8 @@ class BillingLineItem(BaseModel):
     kind: str
     amount: float
     tax_amount: float
+    discount_amount: float = 0
+    discount_label: str | None = None
 
 
 class NextInvoiceProjection(BaseModel):

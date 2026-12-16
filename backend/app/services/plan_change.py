@@ -92,6 +92,11 @@ def apply_plan_change(db: Session, client: Client, new_plan: Plan, commit: bool 
             disabled=not client.active
         )
 
+    # La promoción que no incluye el plan nuevo se pierde (4.4 del plan de servicios).
+    from app.services.discounts import lose_for_plan_change  # evita import circular
+
+    lose_for_plan_change(db, client, new_plan)
+
     new_client_plan = ClientPlan(
         cliente_id=client.id,
         plan_id=new_plan.id,

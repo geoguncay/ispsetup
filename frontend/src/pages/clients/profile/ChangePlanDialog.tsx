@@ -156,6 +156,12 @@ export function ChangePlanDialog({ clientId: id, client, addToast, onClose }: Ch
                 ) : planChangePreview && !planChangePreview.is_same_plan ? (
                   <div className="bg-brand-500/5 border border-brand-500/20 rounded-lg p-3 space-y-1.5">
                     <span className="text-[10px] font-semibold text-brand-400 uppercase tracking-wider block">Detalle del cambio</span>
+                    {planChangePreview.discounts_lost?.length > 0 && (
+                      <p className="rounded border border-amber-500/30 bg-amber-500/10 p-2 text-xs text-amber-400">
+                        El plan nuevo no está incluido en {planChangePreview.discounts_lost.length > 1 ? 'las promociones' : 'la promoción'}{' '}
+                        «{planChangePreview.discounts_lost.join('», «')}»: el descuento se pierde al aplicar el cambio.
+                      </p>
+                    )}
                     <div className="flex items-center justify-between text-xs">
                       <span className="text-muted-foreground">Nuevo plan</span>
                       <span className="font-mono font-semibold text-foreground">

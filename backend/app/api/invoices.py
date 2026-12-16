@@ -33,6 +33,7 @@ from app.schemas.invoice import (
     InvoiceVoid,
 )
 from app.services.audit_service import AuditAction, audit_detail, changed_fields, log_event
+from app.services.discounts import revert_invoice
 from app.services.billing_ledger import (
     UNPAID_STATUSES,
     LedgerError,
@@ -721,6 +722,7 @@ def delete_invoice(
             detail="Solo se pueden eliminar facturas pendientes o vencidas sin pagos asociados.",
         )
     release_invoice_credit(db, invoice, user_id=current_user.id)
+    revert_invoice(db, invoice)
 
     period = invoice.period
     amount = invoice.amount

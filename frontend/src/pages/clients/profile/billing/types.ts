@@ -5,6 +5,8 @@ export interface BillingLineItem {
   kind: string
   amount: number
   tax_amount: number
+  discount_amount?: number
+  discount_label?: string | null
 }
 
 export interface BillingSummary {
@@ -143,3 +145,9 @@ export const INVOICE_STATUS: Record<string, { label: string; className: string }
 }
 
 export const money = (v: number | null | undefined) => `$${Number(v ?? 0).toFixed(2)}`
+
+/** Mensaje de error de la API (`detail`) o el texto por defecto. */
+export const errorText = (err: unknown, fallback: string) =>
+  (err as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
+    ? String((err as { response: { data: { detail: unknown } } }).response.data.detail)
+    : fallback

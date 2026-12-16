@@ -194,9 +194,6 @@ export function PromotionsPage() {
             <BadgePercent className="w-6 h-6 text-cyan-400" />
             Promociones
           </h1>
-          <p className="text-xs text-muted-foreground mt-1">
-            Descuentos por tiempo limitado. Por defecto no se combinan con otro descuento, salvo que la promoción lo permita.
-          </p>
         </div>
         {isAdmin && (
           <button onClick={() => open(null)} className="btn-primary w-full sm:w-auto justify-center">

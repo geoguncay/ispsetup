@@ -37,6 +37,7 @@ from app.services.cash_closing_export import (
     method_label,
 )
 from app.services.pdf_generator import generate_receipt_pdf
+from app.services import reconnection
 from app.services.router.address_list import unsuspend_ip_in_firewall
 from app.services.router.pppoe import sync_pppoe_secret_in_router
 from app.services.router.queue import toggle_client_queue
@@ -56,6 +57,7 @@ def _strip_tz(dt: datetime) -> datetime:
 def _reactivate_client(db: Session, client: Client, current_user) -> None:
     """Reactiva en la base y en MikroTik a un cliente suspendido y cierra su SuspensionLog abierto."""
     logger.info(f"Detectado cliente suspendido {client.full_name} ({client.id}). Procediendo a reactivación...")
+    reconnection.charge_on_reactivation(db, client, reconnection.open_suspension(db, client), user=current_user)
     client.active = True
 
     suspended_plan = (

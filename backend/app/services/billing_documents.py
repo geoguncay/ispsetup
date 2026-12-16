@@ -156,11 +156,12 @@ def invoice_lines(invoice: Invoice) -> list[dict]:
         return [{
             "description": item.description, "quantity": float(item.quantity), "unit_price": float(item.unit_price),
             "tax_rate": float(item.tax_rate), "tax": float(item.tax_amount), "amount": float(item.amount),
+            "discount": float(item.discount_amount or 0), "discount_label": item.discount_label,
         } for item in items]
     description = invoice.concept or (f"Plan de Internet: {invoice.plan.name}" if invoice.plan else "Servicio de Internet")
     amount = float(invoice.amount)
     return [{"description": description, "quantity": 1.0, "unit_price": amount, "tax_rate": 0.0, "tax": 0.0,
-             "amount": amount}]
+             "amount": amount, "discount": 0.0, "discount_label": None}]
 
 
 def generate_invoice_pdf(invoice: Invoice, company: Company | None, now: datetime | None = None) -> BytesIO:
@@ -185,15 +186,26 @@ def generate_invoice_pdf(invoice: Invoice, company: Company | None, now: datetim
         story.append(Spacer(1, 8))
 
     lines = invoice_lines(invoice)
-    data = [["Descripción", "Cant.", "P. unitario", "IVA", "Total"]]
+    # La columna de descuento solo aparece si alguna línea lo tiene (va en la misma línea, como pide el SRI).
+    with_discount = any(line["discount"] > 0 for line in lines)
+    header = ["Descripción", "Cant.", "P. unitario"] + (["Desc."] if with_discount else []) + ["IVA", "Total"]
+    data = [header]
     for line in lines:
-        data.append([
-            Paragraph(escape(line["description"]), s["body"]),
-            f"{line['quantity']:g}", _usd(line["unit_price"]),
+        description = escape(line["description"])
+        if line["discount"] > 0 and line["discount_label"]:
+            description += f"<br/><font size='7' color='#6b7280'>Descuento: {escape(line['discount_label'])}</font>"
+        row = [Paragraph(description, s["body"]), f"{line['quantity']:g}", _usd(line["unit_price"])]
+        if with_discount:
+            row.append(f"-{_usd(line['discount'])}" if line["discount"] > 0 else "")
+        row += [
             f"{_usd(line['tax'])} ({line['tax_rate']:g}%)" if line["tax_rate"] else _usd(line["tax"]),
             _usd(line["amount"]),
-        ])
-    story.append(_grid(data, [262, 40, 75, 80, 75], numeric_cols=(1, 2, 3, 4)))
+        ]
+        data.append(row)
+    if with_discount:
+        story.append(_grid(data, [212, 34, 70, 66, 80, 70], numeric_cols=(1, 2, 3, 4, 5)))
+    else:
+        story.append(_grid(data, [262, 40, 75, 80, 75], numeric_cols=(1, 2, 3, 4)))
     story.append(Spacer(1, 6))
 
     total = float(invoice.amount)

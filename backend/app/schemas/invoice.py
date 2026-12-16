@@ -50,6 +50,8 @@ class InvoiceItemResponse(BaseModel):
     amount: float
     tax_rate: float
     tax_amount: float
+    discount_amount: float = 0
+    discount_label: str | None = None
     period_start: datetime | None = None
     period_end: datetime | None = None
 

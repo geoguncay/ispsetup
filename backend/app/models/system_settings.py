@@ -147,6 +147,10 @@ class SystemSettings(Base):
     late_fee_value: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False, default=0, server_default="0")
     late_fee_after_days: Mapped[int] = mapped_column(Integer, nullable=False, default=5, server_default="5")
     promise_max_days: Mapped[int] = mapped_column(Integer, nullable=False, default=7, server_default="7")
+    # Cargo por reconexión al reactivar a un cliente suspendido por mora; va en su próxima factura
+    # mensual. El plan puede tener su propio valor (`Plan.reconnection_fee`).
+    reconnection_fee_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    reconnection_fee_value: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False, default=0, server_default="0")
 
     # Catálogos
     payment_methods: Mapped[list | None] = mapped_column(JSON, nullable=True)

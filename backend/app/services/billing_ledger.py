@@ -327,6 +327,9 @@ def void_invoice(db: Session, invoice: Invoice, reason: str | None = None, user_
     from app.services.billing_collections import close_credit_notes  # evita import circular
 
     close_credit_notes(db, invoice, user_id=user_id)
+    from app.services.discounts import revert_invoice  # evita import circular
+
+    revert_invoice(db, invoice)
     invoice.status = "cancelled"
     invoice.cancelled_at = datetime.now()
     invoice.cancel_reason = reason
@@ -408,7 +411,7 @@ def sync_items_with_amount(invoice: Invoice, tax_rate: float) -> None:
     if len(items) == 1:
         item = items[0]
         item.amount = money(invoice.amount)
-        item.unit_price = money(float(item.amount) / float(item.quantity or 1))
+        item.unit_price = money((float(item.amount) + float(item.discount_amount or 0)) / float(item.quantity or 1))
         item.tax_amount = split_tax(item.amount, item.tax_rate)
         if invoice.concept and item.kind in ("manual", "adjustment"):
             item.description = invoice.concept[:255]
