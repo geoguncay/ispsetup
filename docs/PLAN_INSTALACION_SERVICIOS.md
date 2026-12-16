@@ -427,6 +427,36 @@ cancelación); tests en `tests/test_plan_changes.py`. Cómo quedó cada modo:
 - Alta con plan, promoción, instalación y servicios; `POST /clients/preview-billing`; resumen nuevo.
 - Tests: instalación pagada (primera factura y separada), gratis al 100 %, promoción con permanencia.
 
+**Estado (2026-12-16): implementada.** Migración `0040_client_installations`; modelo `ClientInstallation`;
+`services/installation.py`, `services/contract.py`, `services/onboarding.py`; tests en
+`tests/test_client_installations.py`.
+- **Instalación pactada**: al crear el cliente se copia el tipo (precio de lista, IVA, permanencia, modo y
+  valor de la penalidad). Los montos se guardan con IVA incluido. El monto cobrado se puede bajar en el alta
+  (también el técnico) con motivo obligatorio; la diferencia aparece como descuento en la línea con el motivo
+  como etiqueta. No puede superar el precio de lista.
+- **En la factura**: la instalación pendiente entra como línea `installation` en la siguiente factura mensual,
+  sin prorrateo. Con «factura aparte» se emite al guardar una factura solo de instalación con
+  `invoices.kind = "installation"`: esas facturas **no ocupan el periodo** (la generación mensual, la manual y
+  las proyecciones las ignoran al buscar si un periodo ya está facturado). La gratis va siempre en la primera
+  factura: precio de referencia, 100 % de descuento, «bonificada, permanencia N meses». Si se anula o elimina
+  la factura, la instalación vuelve a quedar pendiente.
+- **Estados**: `pending` · `charged` · `waived` · `terminated_early`. «En permanencia» y «completada» no se
+  guardan: se calculan en `services/contract.py` a partir de la fecha de instalación.
+- **Promoción en el alta**: se copia como descuento del cliente desde su primer periodo, con la permanencia
+  que exige (`client_discounts.commitment_months`) y suma un canje. Se valida plan, elegibilidad y cupo.
+- **Permanencia y penalidad** (`contract_for(db, client)`): beneficios de la instalación y de las promociones
+  con permanencia; gana la que termina más tarde. Penalidad = suma de lo que falta recuperar de cada uno
+  (`prorated`, `fixed`, `remaining_months`; las promociones siempre prorratean el descuento ya recibido). Meses
+  que faltan redondeados hacia arriba. `GET /clients/{id}/contract` lo expone (la tarjeta es de la Fase 5).
+- **Vista previa** (`POST /clients/preview-billing`): crea el cliente en un SAVEPOINT, genera su primera
+  factura con el código real, calcula la siguiente y deshace todo. Devuelve mensualidad con y sin promoción,
+  primera factura con su detalle, factura de instalación aparte, la siguiente y la permanencia.
+- **Frontend**: en el paso «Plan y servicios» del alta, tarjetas «Promoción» (solo las vigentes que aplican al
+  plan elegido y no son solo para clientes existentes) e «Instalación» (tipos activos del medio elegido; monto,
+  motivo y forma de cobro). El panel «Resumen» muestra el cálculo del servidor.
+- Pendiente: el paso «Facturación» del formulario sigue con su simulador de fechas propio
+  (`getSimulation()`); el resumen ya no depende de él para los montos del alta.
+
 ### Fase 5 — Perfil del cliente
 - Tarjeta de contrato, edición de instalación y servicios (si aún no se facturaron), precio especial.
 - Importación y exportación en Excel con las columnas nuevas.

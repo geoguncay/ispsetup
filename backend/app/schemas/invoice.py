@@ -84,6 +84,7 @@ class InvoiceResponse(BaseModel):
     status: str
     created_at: datetime
     concept: str | None = None
+    kind: str | None = None
     client_name: str | None = None
     client_cedula: str | None = None
     router_name: str | None = None

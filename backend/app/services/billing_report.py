@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.models.billing_ledger import ClientCreditMovement, PaymentAllocation
 from app.models.client import Client
 from app.models.client_plan import ClientPlan
-from app.models.invoice import Invoice
+from app.models.invoice import NON_PERIODIC_KINDS, Invoice
 from app.models.payment import ClientPayment
 from app.models.payment_promise import PaymentPromise
 from app.models.suspension_log import SuspensionLog
@@ -292,7 +292,7 @@ def next_invoice_projection(db: Session, client: Client, invoices: list[Invoice]
     if plan is None:
         return None
     cfg = db.query(SystemSettings).first() or SystemSettings()
-    billed = {inv.period for inv in invoices if inv.status != "cancelled"}
+    billed = {inv.period for inv in invoices if inv.status != "cancelled" and inv.kind not in NON_PERIODIC_KINDS}
     period = now.strftime("%m/%Y")
     while period in billed:
         period = advance_period(period)

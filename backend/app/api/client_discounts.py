@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, status
 from app.core.deps import AdminOnly, CurrentUser, DBSession
 from app.models.client import Client
 from app.models.client_discount import ClientCharge, ClientDiscount
-from app.models.invoice import Invoice
+from app.models.invoice import Invoice, periodic_clause
 from app.models.promotion import Promotion
 from app.schemas.client_discount import (
     ClientChargeResponse,
@@ -18,7 +18,9 @@ from app.schemas.client_discount import (
     ClientDiscountEnd,
     ClientDiscountResponse,
 )
+from app.schemas.client_contract import ContractResponse
 from app.services import discounts
+from app.services.contract import contract_for
 from app.services.audit_service import AuditAction, audit_detail, log_event
 from app.services.billing_cycle import advance_period
 from app.services.plan_assignment import current_plan_of
@@ -38,7 +40,7 @@ def first_unbilled_period(db, client: Client, now: datetime | None = None) -> st
     now = now or datetime.now()
     billed = {
         p for (p,) in db.query(Invoice.period)
-        .filter(Invoice.client_id == client.id, Invoice.status != "cancelled")
+        .filter(Invoice.client_id == client.id, Invoice.status != "cancelled", periodic_clause())
         .all()
     }
     period = now.strftime("%m/%Y")
@@ -132,6 +134,12 @@ def cancel_client_discount(
         ),
     )
     return discount
+
+
+@router.get("/{client_id}/contract", response_model=ContractResponse)
+def get_client_contract(client_id: uuid.UUID, db: DBSession, _: CurrentUser) -> dict:
+    """Permanencia del cliente (instalación y promociones que la exigen) y cargo si se retira hoy."""
+    return contract_for(db, _client(db, client_id)).as_dict(date.today())
 
 
 @router.get("/{client_id}/charges", response_model=list[ClientChargeResponse])

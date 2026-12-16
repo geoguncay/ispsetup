@@ -10,7 +10,7 @@ from sqlalchemy import or_
 from app.core import database
 from app.models.client import Client
 from app.models.client_plan import ClientPlan
-from app.models.invoice import Invoice
+from app.models.invoice import Invoice, periodic_clause
 from app.models.plan import Plan
 from app.models.system_settings import SystemSettings
 from app.services.billing_cycle import (
@@ -149,7 +149,7 @@ def generate_monthly_invoices(
                 db.query(Invoice)
                 .filter(
                     Invoice.client_id == client.id, Invoice.period == current_period,
-                    Invoice.status != "cancelled",
+                    Invoice.status != "cancelled", periodic_clause(),
                 )
                 .first()
             )

@@ -43,6 +43,8 @@ class ClientDiscount(Base):
     # Planes de la promoción (vacío = todos). Si el cliente cambia a un plan fuera de la lista, se pierde.
     plan_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     stackable: Mapped[bool] = mapped_column(nullable=False, default=False)
+    # Permanencia que exige la promoción (copia); cuenta desde la instalación o, sin ella, desde el alta.
+    commitment_months: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Primer periodo "MM/AAAA" en que aplica; ciclos totales (None = sin límite) y ya aplicados.
     start_period: Mapped[str] = mapped_column(String(7), nullable=False)
     cycles_total: Mapped[int | None] = mapped_column(Integer, nullable=True)

@@ -16,7 +16,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import object_session
 
 from app.models.client import Client, client_custom_services_association
-from app.models.invoice import Invoice
+from app.models.invoice import Invoice, periodic_clause
 from app.models.plan import Plan
 from app.models.system_settings import SystemSettings
 from app.services.billing_ledger import make_item, money, on_invoice_created, split_tax
@@ -337,8 +337,31 @@ def _invoice_lines(client: Client, plan: Plan, cfg: SystemSettings, period: str)
             ))
     for line in lines:
         line.net = round(float(line.full), 2)
+    installations = discounts.pending_installations(client)
+    for inst in installations:
+        lines.append(installation_line(inst))
     used = discounts.apply_discounts(lines, discounts.discounts_for_period(client, period, on))
-    return lines, used, discounts.pending_charges(client)
+    return lines, used, discounts.pending_charges(client), installations
+
+
+def installation_line(inst) -> "_Line":
+    """Línea de la instalación pendiente: precio de lista con la parte no cobrada como descuento (gratis con
+    permanencia = 100 %). No se prorratea."""
+    mode = "included" if inst.price_includes_tax else "excluded"
+    rate = float(inst.tax_rate or 0)
+    if inst.mode == "free_commitment":
+        months = f", permanencia {inst.commitment_months} meses" if inst.commitment_months else ""
+        description, label = f"Instalación: {inst.name} (bonificada{months})", "Instalación bonificada"
+    else:
+        description, label = f"Instalación: {inst.name}", inst.price_change_reason or "Precio ajustado"
+    line = _Line(
+        description, "installation", round(float(inst.list_price), 2), rate, False,
+        lambda value: effective_price(value, rate, mode), {},
+    )
+    line.net = round(float(inst.charged_amount), 2)
+    if line.full - line.net >= 0.005:
+        line.labels.append(label)
+    return line
 
 
 def compute_invoice_amount(client: Client, plan: Plan, cfg: SystemSettings, period: str) -> tuple[float, bool]:
@@ -351,7 +374,7 @@ def compute_invoice_amount(client: Client, plan: Plan, cfg: SystemSettings, peri
 
     Devuelve (monto_total, fue_prorrateado).
     """
-    lines, _, charges = _invoice_lines(client, plan, cfg, period)
+    lines, _, charges, _ = _invoice_lines(client, plan, cfg, period)
     recurring_full = sum(line.full for line in lines if line.recurring)
     recurring_net = sum(line.net for line in lines if line.recurring)
     one_time = sum(line.net for line in lines if not line.recurring)
@@ -374,7 +397,7 @@ def build_invoice_items(client: Client, plan: Plan, cfg: SystemSettings, period:
     month, year = int(period[:2]), int(period[3:])
     period_start, period_end = period_bounds_for(billing_day_for(client, cfg), year, month)
     total, prorated = compute_invoice_amount(client, plan, cfg, period)
-    lines, _, charges = _invoice_lines(client, plan, cfg, period)
+    lines, _, charges, _ = _invoice_lines(client, plan, cfg, period)
 
     items = []
     for line in lines:
@@ -427,7 +450,7 @@ def oldest_unpaid_period(db, client_id, start_date: datetime, now: datetime) -> 
     """
     paid_periods = {
         p for (p,) in db.query(Invoice.period)
-        .filter(Invoice.client_id == client_id, Invoice.status == "paid")
+        .filter(Invoice.client_id == client_id, Invoice.status == "paid", periodic_clause())
         .all()
     }
     year, month = start_date.year, start_date.month
@@ -456,7 +479,7 @@ def oldest_pending_period(db, client_id, start_date: datetime, now: datetime) ->
     """
     billed_periods = {
         p for (p,) in db.query(Invoice.period)
-        .filter(Invoice.client_id == client_id, Invoice.status != "cancelled")
+        .filter(Invoice.client_id == client_id, Invoice.status != "cancelled", periodic_clause())
         .all()
     }
     year, month = start_date.year, start_date.month
@@ -512,9 +535,13 @@ def generate_invoice_for_client(
         items=build_invoice_items(client, plan, cfg, period),
     )
     db.add(new_invoice)
-    _, used, charges = _invoice_lines(client, plan, cfg, period)
+    # La factura va a la base antes de que los cargos, la instalación y los usos de descuento la apunten
+    # (Postgres valida la clave foránea en cada sentencia).
+    db.flush()
+    _, used, charges, installations = _invoice_lines(client, plan, cfg, period)
     discounts.record_uses(db, new_invoice, period, used)
     discounts.record_charges(new_invoice, charges)
+    discounts.record_installations(new_invoice, installations)
 
     for cs in active_custom_services:
         if not cs.recurring:

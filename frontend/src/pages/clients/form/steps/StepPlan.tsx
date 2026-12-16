@@ -1,10 +1,11 @@
 import { X, Loader2, Layers, Plus, Search } from 'lucide-react'
 import type { ClientFormCtx } from '../useClientForm'
+import { SignupTermsCard } from './SignupTermsCard'
 
 
 /** Paso 4: plan de internet, fecha de corte y servicios de valor agregado. */
 export function StepPlan({ ctx }: { ctx: ClientFormCtx }) {
-  const { client, customServices, cutoffDates, errors, isChangingPlan, isEdit, isLoadingPlanChangePreview, planChangeMode, planChangePreview, plans, register, selectedCustomServiceIds, selectedPlanId, serviceSearch, setPlanChangeMode, setServiceSearch, setShowServiceDropdown, setValue, showServiceDropdown, watchCreatedAt, watchDiaPago } = ctx
+  const { client, customServices, cutoffDates, errors, isChangingPlan, isEdit, isLoadingPlanChangePreview, planChangeMode, planChangePreview, plans, register, selectedCustomServiceIds, selectedPlanId, serviceSearch, setPlanChangeMode, setServiceSearch, setShowServiceDropdown, setValue, showServiceDropdown, signup, watchBillingStart, watchCreatedAt, watchDiaPago } = ctx
   return (
     <div className="space-y-5 max-w-3xl mx-auto py-4 animate-fade-in">
       <div className="flex items-center gap-2 text-brand-400 text-xs font-semibold uppercase tracking-wider">
@@ -346,6 +347,8 @@ export function StepPlan({ ctx }: { ctx: ClientFormCtx }) {
           )}
         </div>
       </div>
+
+      {!isEdit && <SignupTermsCard signup={signup} hasPlan={!!selectedPlanId} billingStart={watchBillingStart} />}
     </div>
   )
 }

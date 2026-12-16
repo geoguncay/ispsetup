@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 import type { ClientFormCtx } from './useClientForm'
+import { describePromotion } from './signupTerms'
+import type { BillingPreview, PromotionOption } from './signupTerms'
 
 const MEDIUM_LABELS: Record<string, string> = { radio: 'Radioenlace', fiber: 'Fibra óptica (GPON)' }
 
@@ -39,6 +41,7 @@ export function SummaryPanel({ ctx }: { ctx: ClientFormCtx }) {
   }
 
   const empty = <span className="text-muted-foreground font-normal">—</span>
+  const preview = ctx.signup.preview.data
 
   return (
     <div className="space-y-5">
@@ -71,6 +74,9 @@ export function SummaryPanel({ ctx }: { ctx: ClientFormCtx }) {
         )}
       </section>
 
+      {!ctx.isEdit && plan && preview ? (
+        <PreviewSection preview={preview} planPrice={Number(plan.price)} loading={ctx.signup.preview.isFetching} />
+      ) : (
       <section>
         <h4 className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-1">Plan y facturación</h4>
         <Row label="Plan">
@@ -82,6 +88,68 @@ export function SummaryPanel({ ctx }: { ctx: ClientFormCtx }) {
           {firstInvoiceAmount === null ? empty : <span className="font-mono">${firstInvoiceAmount.toFixed(2)}</span>}
         </Row>
       </section>
+      )}
+      {!ctx.isEdit && ctx.signup.preview.isError && (
+        <p className="text-[11px] text-destructive">{previewError(ctx.signup.preview.error)}</p>
+      )}
     </div>
+  )
+}
+
+const usd = (n: number) => `$${Number(n).toFixed(2)}`
+const dmy = (iso: string) => iso.split('-').reverse().join('/')
+
+function previewError(err: unknown): string {
+  const detail = (err as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
+  return typeof detail === 'string' ? detail : 'No se pudo calcular la facturación.'
+}
+
+/** Plan y facturación con el cálculo del servidor (el mismo de la factura real). */
+function PreviewSection({ preview, planPrice, loading }: { preview: BillingPreview; planPrice: number; loading: boolean }) {
+  const { discount, installation } = preview
+  const hasDiscount = preview.monthly_with_discounts + 0.005 < preview.monthly_regular
+  const first = preview.first_invoice
+  return (
+    <section className={loading ? 'opacity-60 transition-opacity' : 'transition-opacity'}>
+      <h4 className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-1">Plan y facturación</h4>
+      <Row label={preview.plan_name}><span className="font-mono">{usd(planPrice)} / mes</span></Row>
+      {discount && (
+        <Row label={discount.name}>
+          <span className="font-mono text-emerald-400">
+            {describePromotion({ discount_type: discount.discount_type as PromotionOption['discount_type'], value: discount.value, duration_months: discount.cycles_total })}
+          </span>
+        </Row>
+      )}
+      <Row label={hasDiscount ? 'Mensualidad con promoción' : 'Total mensual'}>
+        <span className="font-mono text-brand-400">{usd(preview.monthly_with_discounts)}</span>
+        {hasDiscount && <span className="block text-[10px] font-normal text-muted-foreground">luego {usd(preview.monthly_regular)}</span>}
+      </Row>
+      {installation && (
+        <Row label={installation.name}>
+          {installation.mode === 'free_commitment'
+            ? <>Gratis <span className="font-normal text-muted-foreground">(ref. {usd(installation.list_price)})</span></>
+            : <span className="font-mono">{usd(installation.charged_amount)}{installation.charge_mode === 'separate_invoice' ? ' · aparte' : ''}</span>}
+        </Row>
+      )}
+      {preview.commitment_end && (
+        <Row label="Permanencia">{preview.commitment_months} m · hasta {dmy(preview.commitment_end)}</Row>
+      )}
+      <Row label={`Primera factura (${first.period})`}><span className="font-mono">{usd(first.amount)}</span></Row>
+      <ul className="space-y-0.5 py-1 text-[11px] text-muted-foreground">
+        {first.items.map((item, i) => (
+          <li key={i} className="flex justify-between gap-2">
+            <span className="min-w-0 truncate">
+              {item.description}
+              {item.discount_amount > 0 && <span className="text-emerald-400"> · −{usd(item.discount_amount)}</span>}
+            </span>
+            <span className="font-mono">{usd(item.amount)}</span>
+          </li>
+        ))}
+      </ul>
+      {preview.separate_invoice && (
+        <Row label="Factura de instalación"><span className="font-mono">{usd(preview.separate_invoice.amount)}</span></Row>
+      )}
+      <Row label={`Siguiente (${preview.next_invoice.period})`}><span className="font-mono">{usd(preview.next_invoice.amount)}</span></Row>
+    </section>
   )
 }

@@ -8,6 +8,7 @@ import { EQUIPMENT_KITS, newKitItem } from './equipmentKits'
 import { getBillingDueDateSettings, getCatalogSettings } from '@/services/systemSettings'
 import { useAuthStore } from '@/stores/authStore'
 import { offeredPlans } from '@/lib/plans'
+import { useSignupTerms } from './signupTerms'
 import {
   clientSchema, DEFAULT_CENTER, DEFAULT_CUTOFF_DATES, STEP_FIELDS,
   type ClientFormData, type FormClient, type FormCustomService, type FormPlan, type FormRouter,
@@ -197,6 +198,17 @@ export function useClientForm({ open, client, onSuccess }: UseClientFormArgs) {
     const cs = customServices.find((s) => s.id === csId)
     return sum + (cs && !cs.recurring ? Number(cs.price) : 0)
   }, 0)
+
+  // Promoción e instalación del alta y vista previa de facturación calculada en el servidor (solo altas).
+  const signup = useSignupTerms({
+    open, isEdit, formVersion,
+    planId: selectedPlanId,
+    serviceIds: selectedCustomServiceIds,
+    billingStart: watch('billing_start'),
+    billingPeriodStartDay: watch('billing_period_start_day'),
+    routerId: watch('router_id'),
+    medium: watch('medium'),
+  })
 
   const watchDiaPago = watch('dia_pago')
   const watchCreatedAt = watch('created_at')
@@ -677,6 +689,10 @@ export function useClientForm({ open, client, onSuccess }: UseClientFormArgs) {
           await api.post(`/clients/${client!.id}/assign-plan`, null, { params: { plan_id: planIdToAssign, mode } })
         }
       } else {
+        if (signup.missingReason) {
+          throw { response: { data: { detail: 'Indica el motivo del cambio en el monto de la instalación (paso Plan).' } } }
+        }
+        Object.assign(payload, signup.payload())
         await api.post('/clients', payload)
       }
     },
@@ -823,6 +839,7 @@ export function useClientForm({ open, client, onSuccess }: UseClientFormArgs) {
     watchInvoiceAdvanceDays,
     watchSeparateProration,
     getSimulation,
+    signup,
     handleGetLocation,
     saveMutation,
     generateInvoiceMutation,

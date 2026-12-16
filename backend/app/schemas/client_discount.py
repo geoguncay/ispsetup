@@ -65,6 +65,7 @@ class ClientDiscountResponse(BaseModel):
     applies_to: str
     plan_ids: list[str]
     stackable: bool
+    commitment_months: int | None = None
     start_period: str
     cycles_total: int | None
     cycles_applied: int

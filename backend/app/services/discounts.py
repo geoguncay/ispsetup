@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session, object_session
 
 from app.models.client import Client
 from app.models.client_discount import ClientCharge, ClientDiscount, ClientDiscountUse
+from app.models.client_installation import ClientInstallation
 from app.models.invoice import Invoice
 from app.models.plan import Plan
 from app.models.promotion import Promotion
@@ -95,6 +96,27 @@ def pending_charges(client: Client) -> list[ClientCharge]:
         .order_by(ClientCharge.created_at.asc())
         .all()
     )
+
+
+def pending_installations(client: Client) -> list[ClientInstallation]:
+    """Instalaciones por facturar: van en la próxima factura mensual (o en la separada, que ya las marca)."""
+    db = _session(client)
+    if db is None:
+        return []
+    return (
+        db.query(ClientInstallation)
+        .filter(ClientInstallation.client_id == client.id, ClientInstallation.status == "pending")
+        .order_by(ClientInstallation.created_at.asc())
+        .all()
+    )
+
+
+def record_installations(invoice: Invoice, installations: list[ClientInstallation]) -> None:
+    if invoice.id is None:
+        invoice.id = uuid.uuid4()
+    for inst in installations:
+        inst.status = "charged"
+        inst.invoice_id = invoice.id
 
 
 def cycle_label(discount: ClientDiscount) -> str:
@@ -202,7 +224,7 @@ def finish_expired(db: Session, client: Client, on) -> None:
 def revert_invoice(db: Session, invoice: Invoice) -> None:
     """
     Al anular o eliminar `invoice`: devuelve los ciclos de descuento que consumió (y reabre los que se
-    habían cerrado por completarlos) y deja otra vez pendientes sus cargos (reconexión).
+    habían cerrado por completarlos) y deja otra vez pendientes sus cargos (reconexión) y la instalación.
     """
     now = datetime.now(timezone.utc)
     uses = (
@@ -222,6 +244,12 @@ def revert_invoice(db: Session, invoice: Invoice) -> None:
         charge.status = "pending"
         charge.invoice_id = None
         charge.resolved_at = None
+    # La instalación vuelve a quedar por facturar: entra en la próxima factura mensual.
+    for inst in db.query(ClientInstallation).filter(
+        ClientInstallation.invoice_id == invoice.id, ClientInstallation.status == "charged"
+    ):
+        inst.status = "pending"
+        inst.invoice_id = None
 
 
 # ── Alta, cancelación y pérdida ─────────────────────────────────────────────────────────────
@@ -267,6 +295,7 @@ def from_promotion(promotion: Promotion, client: Client, plan: Plan | None, on: 
         "promotion_id": promotion.id, "source": "promotion", "name": promotion.name,
         "discount_type": promotion.discount_type, "value": promotion.value, "applies_to": promotion.applies_to,
         "plan_ids": plan_ids, "stackable": promotion.stackable, "cycles_total": promotion.duration_months,
+        "commitment_months": promotion.commitment_months,
     }
 
 

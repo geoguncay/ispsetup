@@ -24,7 +24,7 @@ from app.models.client_document import ClientDocument
 from app.models.suspension_log import SuspensionLog
 from app.models.pppoe_secret import PPPoESecret
 from app.models.pppoe_profile import PPPoEProfile
-from app.models.invoice import Invoice
+from app.models.invoice import Invoice, periodic_clause
 from app.models.custom_service import CustomService
 from app.models.inventory import InventoryItem
 from app.models.client_inventory import ClientInventoryItem
@@ -84,7 +84,8 @@ from app.core import storage
 from app.core.config import settings
 from app.schemas.traffic import TrafficResponse
 from app.schemas.invoice import InvoiceResponse
-from app.services import reconnection
+from app.services import onboarding, reconnection
+from app.schemas.client_contract import BillingPreviewRequest, BillingPreviewResponse
 from app.services.discounts import discounts_lost_by
 from app.services.audit_service import AuditAction, audit_detail, log_event
 
@@ -355,6 +356,16 @@ def list_clients(
     return ClientListResponse(items=enriched_items, total=total)
 
 
+@router.post("/preview-billing", response_model=BillingPreviewResponse)
+def preview_client_billing(payload: BillingPreviewRequest, db: DBSession, current_user: AdminOrTechnician) -> dict:
+    """Resumen del alta calculado con la facturación real: mensualidad con y sin promoción, primera factura
+    (prorrateo, descuento, instalación), factura de instalación aparte, la siguiente y la permanencia."""
+    try:
+        return onboarding.billing_preview(db, payload, user=current_user)
+    except onboarding.OnboardingError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
+
+
 @router.post("", response_model=ClientResponse, status_code=status.HTTP_201_CREATED)
 def create_client(payload: ClientCreate, db: DBSession, current_user: AdminOrTechnician) -> dict:
     """Crea un nuevo cliente. Opcionalmente asigna un plan inicial y sincroniza IP estática en MikroTik."""
@@ -531,6 +542,20 @@ def create_client(payload: ClientCreate, db: DBSession, current_user: AdminOrTec
         )
         db.add(client_plan)
 
+    # Promoción e instalación del alta (antes de tocar MikroTik: si algo no cuadra, no queda nada a medias)
+    signup_discount = signup_installation = separate_invoice = None
+    if payload.promotion_id or payload.installation:
+        db.flush()
+        cfg = db.query(SystemSettings).first() or SystemSettings()
+        try:
+            signup_discount, signup_installation, separate_invoice = onboarding.apply_signup_terms(
+                db, client, db.get(Plan, payload.plan_id) if payload.plan_id else None, cfg,
+                promotion_id=payload.promotion_id, installation=payload.installation, user=current_user,
+            )
+        except onboarding.OnboardingError as e:
+            db.rollback()
+            raise HTTPException(status_code=e.status_code, detail=e.detail)
+
     # Crear el registro de IP estática si se especificó
     if payload.access_method == "static" and payload.ip:
         static_ip = StaticIP(
@@ -606,6 +631,11 @@ def create_client(payload: ClientCreate, db: DBSession, current_user: AdminOrTec
             "Cliente creado", access_method=client.access_method,
             router=client.router.name if client.router else None,
             plan_id=payload.plan_id,
+            promotion=signup_discount.name if signup_discount else None,
+            installation=signup_installation.name if signup_installation else None,
+            installation_charged=float(signup_installation.charged_amount) if signup_installation else None,
+            installation_price_reason=signup_installation.price_change_reason if signup_installation else None,
+            installation_invoice=str(separate_invoice.id) if separate_invoice else None,
         ),
     )
 
@@ -1778,7 +1808,7 @@ def preview_client_next_invoice(client_id: uuid.UUID, db: DBSession, _: AdminOrT
     def _preview_for(period: str, estimated_issue_date: datetime) -> InvoicePeriodPreview:
         existing = (
             db.query(Invoice)
-            .filter(Invoice.client_id == client_id, Invoice.period == period, Invoice.status != "cancelled")
+            .filter(Invoice.client_id == client_id, Invoice.period == period, Invoice.status != "cancelled", periodic_clause())
             .first()
         )
         if existing:
@@ -1847,7 +1877,7 @@ def generate_client_invoice(client_id: uuid.UUID, db: DBSession, current_user: A
         db.query(Invoice)
         .filter(
             Invoice.client_id == client_id, Invoice.period == target_period,
-            Invoice.status != "cancelled",
+            Invoice.status != "cancelled", periodic_clause(),
         )
         .first()
     )
