@@ -469,3 +469,37 @@ def network_health_report_excel(
     )
     buffer = generate_network_health_excel(report)
     return _attachment(buffer.getvalue(), _EXCEL_MEDIA_TYPE, _dated_filename("reporte_salud_red", start, end, "xlsx"))
+
+
+# ── Contratos: bajas, penalidades, permanencias y promociones que terminan ─────
+def _contracts_range(date_from: date | None, date_to: date | None) -> tuple[date, date]:
+    today = date.today()
+    start, end = date_from or today.replace(day=1), date_to or today
+    if start > end:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="La fecha inicial es posterior a la final.")
+    return start, end
+
+
+@router.get("/contracts")
+def contracts_report(
+    db: DBSession, _: AdminOrTechnician, date_from: date | None = None, date_to: date | None = None,
+    horizon_days: int = Query(default=60, ge=1, le=365),
+) -> dict:
+    """Bajas del periodo (por defecto, el mes en curso) con su cargo por cancelación cobrado y exonerado,
+    permanencias que vencen y promociones que terminan en los próximos `horizon_days`."""
+    from app.services.reports.contracts import get_contracts_report
+
+    start, end = _contracts_range(date_from, date_to)
+    return get_contracts_report(db, start, end, horizon_days)
+
+
+@router.get("/contracts/excel")
+def contracts_report_excel(
+    db: DBSession, _: AdminOrTechnician, date_from: date | None = None, date_to: date | None = None,
+    horizon_days: int = Query(default=60, ge=1, le=365),
+) -> Response:
+    from app.services.reports.contracts import contracts_report_excel as build, get_contracts_report
+
+    start, end = _contracts_range(date_from, date_to)
+    content = build(get_contracts_report(db, start, end, horizon_days))
+    return _attachment(content, _EXCEL_MEDIA_TYPE, f"reporte_contratos_{start.isoformat()}_{end.isoformat()}.xlsx")

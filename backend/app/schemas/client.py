@@ -287,6 +287,9 @@ class ClientResponse(ClientBase):
 
     id: uuid.UUID
     active: bool
+    # Baja del servicio (Fase 6): retirado si tiene fecha.
+    terminated_at: datetime | None = None
+    termination_reason: str | None = None
     created_at: datetime
     updated_at: datetime
 

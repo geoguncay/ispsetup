@@ -49,6 +49,7 @@ def apply_client_filters(
     access_method: str | None = None,
     medium: str | None = None,
     search: str | None = None,
+    retired: bool | None = None,
 ) -> Query:
     """Filtros de la lista de clientes (los mismos para listar y exportar)."""
     if router_id:
@@ -59,6 +60,8 @@ def apply_client_filters(
         query = query.join(Router, Client.router_id == Router.id).filter(Router.site_id == site_id)
     if active is not None:
         query = query.filter(Client.active == active)
+    if retired is not None:
+        query = query.filter(Client.terminated_at.is_not(None) if retired else Client.terminated_at.is_(None))
     if access_method:
         query = query.filter(Client.access_method == access_method)
     if medium:
@@ -170,7 +173,7 @@ def build_export_rows(
             "telefono": c.phone or "",
             "direccion": c.address,
             "email": c.email or "",
-            "estado": "activo" if c.active else "inactivo",
+            "estado": "retirado" if c.terminated_at else ("activo" if c.active else "inactivo"),
             "router": c.router.name if c.router else "",
             "plan": plan_names.get(c.id, ""),
             "tipo": c.access_method,

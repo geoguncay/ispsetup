@@ -36,8 +36,10 @@ class Invoice(Base):
     # (p. ej. ajustes prorrateados por cambio de plan a mitad de periodo). Puede
     # ser negativo cuando el ajuste es a favor del cliente (downgrade).
     concept: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    # Facturas que no son la del periodo: "installation" (instalación en factura separada). No cuentan al
-    # buscar si un periodo ya está facturado (ver `periodic_clause`). None = factura normal.
+    # Facturas que no son la del periodo: "installation" (instalación en factura separada),
+    # "early_termination" (cargo por cancelación anticipada) y "final" (pendientes de un cliente que se da de
+    # baja con el periodo ya facturado). No cuentan al buscar si un periodo ya está facturado (ver
+    # `periodic_clause`). None = factura normal.
     kind: Mapped[str | None] = mapped_column(String(20), nullable=True)
     issue_date: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -80,7 +82,7 @@ class Invoice(Base):
 
 
 # Facturas aparte del ciclo mensual: no ocupan el periodo.
-NON_PERIODIC_KINDS = ("installation",)
+NON_PERIODIC_KINDS = ("installation", "early_termination", "final")
 
 
 def periodic_clause():

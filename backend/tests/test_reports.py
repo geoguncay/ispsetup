@@ -1,6 +1,6 @@
 """Tests del módulo de Reportes (Fase 4.3): ingresos, clientes, consumo y mora."""
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -16,6 +16,7 @@ from app.core.security import hash_password
 from app.main import app
 from app.models.client import Client
 from app.models.client_plan import ClientPlan
+from app.models.client_termination import ClientTermination
 from app.models.invoice import Invoice
 from app.models.payment import ClientPayment
 from app.models.plan import Plan
@@ -206,10 +207,17 @@ def test_clients_report_counts_new_suspended_and_churned():
         client_id=suspended_client.id, reason="mora",
         suspended_at=datetime(2026, 1, 20, tzinfo=timezone.utc),
     ))
+    # Un plan cancelado por un cambio de plan no es una baja.
     db.add(ClientPlan(
         cliente_id=active_client.id, plan_id=plan.id, estado="cancelado",
         fecha_fin=datetime(2026, 1, 25, tzinfo=timezone.utc),
     ))
+    # Una baja del servicio sí lo es, y el retirado ya no cuenta como suspendido.
+    retired = _client(db, router, "Retirado", "1710000012", active=False)
+    db.flush()
+    retired.created_at = datetime(2025, 6, 1, tzinfo=timezone.utc)
+    retired.terminated_at = datetime(2026, 1, 28, 12, tzinfo=timezone.utc)
+    db.add(ClientTermination(client_id=retired.id, terminated_at=date(2026, 1, 28), reason="moving"))
     db.commit()
 
     report = get_clients_report(

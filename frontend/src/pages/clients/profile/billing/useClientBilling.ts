@@ -20,6 +20,7 @@ export interface CollectionSettings {
   promise_max_days: number
   reconnection_fee_enabled: boolean
   reconnection_fee_value: number
+  early_termination_tax_rate: number
 }
 
 /** Recargo por mora y plazo de promesas (Ajustes → Facturación y cobros → Cobranza). */

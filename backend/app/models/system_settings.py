@@ -151,6 +151,8 @@ class SystemSettings(Base):
     # mensual. El plan puede tener su propio valor (`Plan.reconnection_fee`).
     reconnection_fee_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     reconnection_fee_value: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False, default=0, server_default="0")
+    # IVA del cargo por cancelación anticipada (decisión 6: configurable, 15 % por defecto).
+    early_termination_tax_rate: Mapped[float] = mapped_column(Numeric(5, 2), nullable=False, default=15, server_default="15")
 
     # Catálogos
     payment_methods: Mapped[list | None] = mapped_column(JSON, nullable=True)

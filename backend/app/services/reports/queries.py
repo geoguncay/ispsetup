@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
@@ -19,6 +19,7 @@ from app.models.billing_ledger import PaymentAllocation
 from app.models.client import Client
 from app.models.client_plan import ClientPlan
 from app.models.client_status import ClientStatus
+from app.models.client_termination import ClientTermination
 from app.models.client_status_history import (
     STATE_OFFLINE,
     STATE_ONLINE,
@@ -645,6 +646,9 @@ def get_clients_report(
         q = q.filter(ClientPlan.plan_id == plan_id)
     if medium:
         q = q.filter(Client.medium == medium)
+    # La base actual: los clientes dados de baja no cuentan como suspendidos (siguen en las bajas del periodo).
+    retired_ids = {cid for (cid,) in q.with_entities(Client.id).filter(Client.terminated_at.isnot(None)).all()}
+    q = q.filter(Client.terminated_at.is_(None))
 
     # Deduplicar por cliente por si hubiera más de un ClientPlan activo históricamente
     seen_clients: dict[uuid.UUID, object] = {}
@@ -653,7 +657,7 @@ def get_clients_report(
             seen_clients[row.id] = row
 
     client_rows = list(seen_clients.values())
-    filtered_client_ids = list(seen_clients.keys())
+    filtered_client_ids = list(seen_clients.keys()) + list(retired_ids)
 
     total_clients = len(client_rows)
     active_clients = sum(1 for r in client_rows if r.active)
@@ -739,16 +743,15 @@ def get_clients_report(
             SuspensionLog.reactivated_at >= date_from,
             SuspensionLog.reactivated_at <= date_to,
         )
-        churn_q = db.query(ClientPlan.fecha_fin).filter(
-            ClientPlan.estado == "cancelado",
-            ClientPlan.fecha_fin.isnot(None),
-            ClientPlan.fecha_fin >= date_from,
-            ClientPlan.fecha_fin <= date_to,
+        # Bajas: las del flujo «Dar de baja» (Fase 6). Un plan cancelado por un cambio de plan no es una baja.
+        churn_q = db.query(ClientTermination.terminated_at).filter(
+            ClientTermination.terminated_at >= date_from.date(),
+            ClientTermination.terminated_at <= date_to.date(),
         )
         if has_scope_filters:
             susp_q = susp_q.filter(SuspensionLog.client_id.in_(filtered_client_ids))
             react_q = react_q.filter(SuspensionLog.client_id.in_(filtered_client_ids))
-            churn_q = churn_q.filter(ClientPlan.cliente_id.in_(filtered_client_ids))
+            churn_q = churn_q.filter(ClientTermination.client_id.in_(filtered_client_ids))
 
         for dt_val, inv_id in susp_q.all():
             b = _bucket(_period_label(dt_val, "month"))
@@ -761,8 +764,8 @@ def get_clients_report(
         for (dt_val,) in react_q.all():
             _bucket(_period_label(dt_val, "month"))["reactivated"] += 1
 
-        for (dt_val,) in churn_q.all():
-            _bucket(_period_label(dt_val, "month"))["churned"] += 1
+        for (day,) in churn_q.all():
+            _bucket(_period_label(datetime.combine(day, time()), "month"))["churned"] += 1
 
     evolution = [
         ClientsMonthPoint(

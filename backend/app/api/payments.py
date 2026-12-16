@@ -166,7 +166,8 @@ def create_payment(
     resolve_promises(db, client)
 
     client_was_reactivated = False
-    if not client.active and overdue_balance(db, client.id) <= 0:
+    # Un cliente dado de baja sigue pagando su deuda, pero no se reconecta.
+    if not client.active and client.terminated_at is None and overdue_balance(db, client.id) <= 0:
         _reactivate_client(db, client, current_user)
         client_was_reactivated = True
 

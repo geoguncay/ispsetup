@@ -83,6 +83,10 @@ class Client(Base):
         Uuid(native_uuid=False), ForeignKey("plans.id", ondelete="SET NULL"), nullable=True
     )
     pending_plan_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Baja del servicio (Fase 6): retirado = tiene `terminated_at`. Queda fuera de la facturación y la
+    # suspensión automáticas, pero sigue en reportes, estado de cuenta y cobranza.
+    terminated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    termination_reason: Mapped[str | None] = mapped_column(String(30), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

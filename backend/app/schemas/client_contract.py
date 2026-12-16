@@ -156,3 +156,37 @@ class ContractResponse(BaseModel):
     benefits: list[ContractBenefit]
     plan: ContractPlan | None = None
     installations: list[ClientInstallationResponse] = []
+
+
+# ── Baja del servicio (Fase 6) ───────────────────────────────────────────────
+
+TerminationReason = Literal["provider_change", "moving", "bad_service", "economic", "other"]
+
+
+class TerminationInput(BaseModel):
+    terminated_at: date
+    reason: TerminationReason
+    notes: str | None = Field(default=None, max_length=500)
+    # None = el cargo calculado. Otro valor (0 = exonerar) es solo de administradores y exige `fee_reason`.
+    fee: float | None = Field(default=None, ge=0)
+    fee_reason: str | None = Field(default=None, max_length=255)
+
+
+class TerminationResponse(BaseModel):
+    model_config = {"from_attributes": True}
+
+    id: uuid.UUID
+    client_id: uuid.UUID
+    terminated_at: date
+    reason: str
+    notes: str | None
+    commitment_end: date | None
+    months_remaining: int
+    fee_calculated: float
+    fee_charged: float
+    fee_reason: str | None
+    penalty_invoice_id: uuid.UUID | None
+    final_invoice_id: uuid.UUID | None
+    open_balance: float
+    created_by_name: str | None
+    created_at: datetime

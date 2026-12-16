@@ -34,6 +34,7 @@ interface Client {
   access_method: 'static' | 'pppoe'
   medium?: 'radio' | 'fiber' | 'unspecified'
   active: boolean
+  terminated_at?: string | null
   scheduled_suspension?: string | null
   scheduled_reactivation?: string | null
   plan_activo: { id: string; name: string; speed_down_mbps: number; speed_up_mbps: number; price: number } | null
@@ -139,7 +140,11 @@ export function ClientsPage() {
       if (routerId) params.router_id = routerId
       if (planId) params.plan_id = planId
       if (siteId) params.site_id = siteId
-      if (active) params.active = active === 'true'
+      if (active === 'retired') params.retired = true
+      else if (active) {
+        params.active = active === 'true'
+        params.retired = false
+      }
       if (accessMethod) params.access_method = accessMethod
       if (medium) params.medium = medium
       if (healthLevel) params.health_level = healthLevel
@@ -255,7 +260,8 @@ export function ClientsPage() {
           >
             <option value="">Cualquier estado</option>
             <option value="true">Activos</option>
-            <option value="false">Inactivos / Suspendidos</option>
+            <option value="false">Suspendidos</option>
+            <option value="retired">Retirados</option>
           </select>
 
           {/* Medio físico */}
@@ -534,6 +540,13 @@ export function ClientsPage() {
 
                         <td onClick={(e) => e.stopPropagation()}>
                           {(() => {
+                            if (client.terminated_at) {
+                              return (
+                                <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full bg-zinc-500/10 text-zinc-300 border border-zinc-500/20">
+                                  <UserX className="w-3.5 h-3.5" /> Retirado
+                                </span>
+                              )
+                            }
                             let status: 'active' | 'scheduled_suspension' | 'scheduled_reactivation' | 'suspended' = 'active';
                             if (client.active) {
                               if (client.scheduled_suspension) status = 'scheduled_suspension';

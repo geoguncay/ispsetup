@@ -493,6 +493,41 @@ cancelación); tests en `tests/test_plan_changes.py`. Cómo quedó cada modo:
 - Reportes: bajas del mes, permanencias por vencer, promociones que terminan, penalidades cobradas y
   exoneradas.
 
+**Estado (2026-12-16): implementada.** Migración `0041_client_terminations`; `services/termination.py`,
+`api/client_termination.py`, `services/reports/contracts.py`; tests en `tests/test_client_termination.py`.
+- **Retirado** = `clients.terminated_at` (más `termination_reason`), en lugar de un estado nuevo: el cliente
+  queda `active = false` y su plan `cancelado`, así la facturación y la suspensión automáticas ya lo
+  ignoran. Cada baja guarda una fila en `client_terminations` (cargo calculado y cobrado, motivo del ajuste,
+  facturas, deuda al retirarse, quién la registró).
+- **Endpoints**: `GET /clients/{id}/terminate/preview?at=`, `POST /clients/{id}/terminate` (administrador o
+  técnico; cambiar o exonerar el cargo es solo de administradores, con motivo) y
+  `GET /clients/{id}/termination`. La fecha de baja no puede ser futura.
+- **Mes en curso**: con el periodo sin facturar, factura de ese periodo por los días usados (desde el inicio
+  del periodo o de la facturación, hasta la fecha de baja inclusive), con los descuentos en proporción. Con el
+  periodo ya facturado no se devuelve nada; los pendientes (cargo por reconexión, servicios de pago único,
+  instalación) van en una factura `kind="final"`. Un suspendido con «no facturar mientras está suspendido»
+  no paga días.
+- **Cargo por cancelación**: factura `kind="early_termination"`, una línea por beneficio (o una «ajustada»
+  si el administrador cambió el monto), con la tasa de IVA de **Ajustes > Cobranza** (15 % por defecto). El
+  monto lleva el IVA incluido. Las facturas `early_termination` y `final` no ocupan el periodo.
+- **Al confirmar**: corte en MikroTik como la suspensión (si ya estaba suspendido no hace falta); si el router
+  falla no se guarda nada (502). Descuentos activos → `lost`; instalación en permanencia →
+  `terminated_early` con su parte del cargo; se borran suspensiones, reactivaciones y cambios de plan
+  programados.
+- **Bloqueos**: un retirado no se reactiva (tampoco al pagar su deuda), no se suspende, no cambia de plan ni se
+  da de baja otra vez.
+- **Equipos**: los que siguen asignados a un retirado son los «por retirar»; aparecen en la vista previa. No
+  se agregó un estado nuevo: al quitarlos del cliente quedan devueltos.
+- **Reporte «Contratos»** (`GET /reports/contracts` y `/excel`, menú Reportes): bajas del periodo con su
+  cargo calculado, cobrado y exonerado (y el motivo), conteo por motivo, permanencias que vencen en los
+  próximos 30 a 180 días y promociones a las que les queda un ciclo o vencen en ese plazo. Sin PDF por ahora.
+- **Reporte de clientes**: las bajas ahora salen de `client_terminations` (antes contaba cualquier plan
+  cancelado, incluidos los cambios de plan) y los retirados ya no cuentan como suspendidos.
+- **Frontend**: botón «Dar de baja» en el perfil con su diálogo (deuda, mes en curso, permanencia y cargo,
+  exonerar, equipos por retirar), insignia «Retirado» en el perfil y la lista, filtro «Retirados» en la lista
+  de clientes, IVA del cargo en Ajustes > Cobranza y la página del reporte.
+- La exportación marca a los retirados con estado `retirado`.
+
 ### Fase 7 — Migración de datos existentes
 - Servicios no recurrentes de instalación → tipos de instalación; clientes con instalación pendiente →
   `client_installations` en `pending`; ya facturados → `charged` sin permanencia.

@@ -4,7 +4,7 @@
  */
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CalendarClock, Loader2, Percent, PlugZap, Save } from 'lucide-react'
+import { CalendarClock, Loader2, Percent, PlugZap, Save, UserX } from 'lucide-react'
 import api from '@/services/api'
 import { saveButtonClass } from '@/lib/utils'
 import type { CollectionSettings } from '@/pages/clients/profile/billing/useClientBilling'
@@ -102,6 +102,22 @@ function CollectionForm({ data, setStatusMessage }: { data: CollectionSettings; 
           <span className={label}>Valor predeterminado ($, IVA incluido)</span>
           <input type="number" min={0} step="0.01" value={form.reconnection_fee_value} onChange={(e) => set({ reconnection_fee_value: Number(e.target.value) })} className="input-field font-mono" />
         </fieldset>
+      </div>
+
+      <div className="space-y-4 border-t border-border/50 pt-5">
+        <div>
+          <h3 className="text-lg font-semibold text-foreground flex items-center gap-2">
+            <UserX className="w-5 h-5 text-brand-400" /> Cargo por cancelación anticipada
+          </h3>
+          <p className="text-muted-foreground text-xs mt-1">
+            Se factura al dar de baja a un cliente dentro de su permanencia. El monto lleva el IVA incluido; esta tasa solo
+            define el desglose de la factura. Confírmala con tu contador.
+          </p>
+        </div>
+        <label className="block max-w-xs space-y-1.5">
+          <span className={label}>IVA del cargo (%)</span>
+          <input type="number" min={0} max={100} step="0.01" value={form.early_termination_tax_rate} onChange={(e) => set({ early_termination_tax_rate: Number(e.target.value) })} className="input-field font-mono" />
+        </label>
       </div>
 
       <div className="space-y-4 border-t border-border/50 pt-5">

@@ -20,6 +20,7 @@ import { ClientStatusBanners } from './ClientStatusBanners'
 import { ChangePlanDialog } from './ChangePlanDialog'
 import { CreateTicketDialog } from './CreateTicketDialog'
 import { DeleteClientDialog } from './DeleteClientDialog'
+import { TerminateDialog } from './TerminateDialog'
 import { DisconnectSessionDialog } from './DisconnectSessionDialog'
 import { SuspensionDialogs } from './SuspensionDialogs'
 import { ReconnectionDialog } from './ReconnectionDialog'
@@ -59,12 +60,13 @@ export function ClientProfilePage() {
   const [manualInvoiceOpen, setManualInvoiceOpen] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
+  const [terminateOpen, setTerminateOpen] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [confirmDisconnectSessionOpen, setConfirmDisconnectSessionOpen] = useState(false)
 
   const suspension = useClientSuspension(id, addToast)
 
-  const anyModalOpen = editOpen || confirmDeleteOpen || changePlanOpen || suspension.anyDialogOpen ||
+  const anyModalOpen = editOpen || confirmDeleteOpen || terminateOpen || changePlanOpen || suspension.anyDialogOpen ||
     confirmDisconnectSessionOpen || manualInvoiceOpen || createTicketOpen
 
   // Consultar Cliente
@@ -141,6 +143,7 @@ export function ClientProfilePage() {
           onReactivate={suspension.requestReactivate}
           onBack={goBack}
           onEdit={() => setEditOpen(true)}
+          onTerminate={() => setTerminateOpen(true)}
         />
         <p className="text-xs text-muted-foreground">
           {[
@@ -278,6 +281,10 @@ export function ClientProfilePage() {
           setEditOpen(false)
         }}
       />
+
+      {terminateOpen && id && (
+        <TerminateDialog clientId={id} clientName={client.full_name} addToast={addToast} onClose={() => setTerminateOpen(false)} />
+      )}
 
       {confirmDeleteOpen && (
         <DeleteClientDialog

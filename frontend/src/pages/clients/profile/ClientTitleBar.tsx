@@ -1,4 +1,4 @@
-import { CheckCircle2, XCircle, CalendarClock, ArrowLeft, Edit2 } from 'lucide-react'
+import { CheckCircle2, XCircle, CalendarClock, ArrowLeft, Edit2, UserX } from 'lucide-react'
 interface ClientTitleBarProps {
   client: any
   allowDeferral: boolean
@@ -10,12 +10,13 @@ interface ClientTitleBarProps {
   onReactivate: () => void
   onBack: () => void
   onEdit: () => void
+  onTerminate: () => void
 }
 
 /** Nombre del cliente, badge de estado y acciones de suspensión / reactivación. */
 export function ClientTitleBar({
   client, allowDeferral, isSuspending, isReactivating,
-  onDefer, onSuspend, onDeferReactivation, onReactivate, onBack, onEdit,
+  onDefer, onSuspend, onDeferReactivation, onReactivate, onBack, onEdit, onTerminate,
 }: ClientTitleBarProps) {
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-2 items-center">
@@ -38,7 +39,12 @@ export function ClientTitleBar({
       <div className="flex flex-wrap md:justify-end gap-3">
           {/* Badge */}
           <div className="flex items-center gap-1.5">
-                    {client.active && client.scheduled_suspension ? (
+                    {client.terminated_at ? (
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full bg-zinc-500/10 text-zinc-300 border border-zinc-500/25">
+              <UserX className="w-3.5 h-3.5" />
+              Retirado
+            </span>
+          ) : client.active && client.scheduled_suspension ? (
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/25">
               <CalendarClock className="w-3.5 h-3.5" />
               Programado
@@ -55,7 +61,7 @@ export function ClientTitleBar({
             </span>
           )}
 
-          {client.active ? (
+          {client.terminated_at ? null : client.active ? (
             <>
               {/* Botón Aplazar (abre modal independiente) */}
               {allowDeferral && (
@@ -109,6 +115,17 @@ export function ClientTitleBar({
             <Edit2 className="w-3.5 h-3.5 text-brand-400" />
             <span>Editar</span>
           </button>
+          {!client.terminated_at && (
+            <button
+              type="button"
+              onClick={onTerminate}
+              title="Retirar al cliente: corta el servicio y lo saca de la facturación"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 md:py-3 text-sm font-semibold rounded-lg border border-rose-500/25 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 transition-all duration-200"
+            >
+              <UserX className="w-3.5 h-3.5" />
+              <span>Dar de baja</span>
+            </button>
+          )}
           </div>
       </div>
     </div>

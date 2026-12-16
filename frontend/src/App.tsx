@@ -28,6 +28,7 @@ import { InvoicesPage } from '@/pages/billing/invoices/InvoicesPage'
 import { PaymentsPage } from '@/pages/billing/payments/PaymentsPage'
 import { RevenueReportPage } from '@/pages/reports/RevenueReportPage'
 import { ClientsReportPage } from '@/pages/reports/ClientsReportPage'
+import { ContractsReportPage } from '@/pages/reports/ContractsReportPage'
 import { ConsumptionReportPage } from '@/pages/reports/ConsumptionReportPage'
 import { OverdueReportPage } from '@/pages/reports/OverdueReportPage'
 import { NetworkHealthReportPage } from '@/pages/reports/NetworkHealthReportPage'
@@ -128,6 +129,7 @@ function AppContent() {
           <Route path="/reports/traffic" element={<Navigate to="/reports/consumption" replace />} />
           <Route path="/reports/consumption" element={<ConsumptionReportPage />} />
           <Route path="/reports/overdue" element={<OverdueReportPage />} />
+          <Route path="/reports/contracts" element={<ContractsReportPage />} />
           <Route path="/reports/network-health" element={<NetworkHealthReportPage />} />
           <Route path="/maps" element={<Navigate to="/maps/radio" replace />} />
           <Route path="/maps/radio" element={<NetworkMapWorkspace initialMedium="radio" initialMode="map" />} />

@@ -252,6 +252,7 @@ def list_clients(
     plan_id: uuid.UUID | None = None,
     site_id: uuid.UUID | None = None,
     active: bool | None = None,
+    retired: bool | None = None,
     access_method: str | None = None,
     medium: str | None = None,
     search: str | None = None,
@@ -269,7 +270,7 @@ def list_clients(
 
     query = apply_client_filters(
         db.query(Client), router_id=router_id, access_point_id=access_point_id, plan_id=plan_id, site_id=site_id,
-        active=active, access_method=access_method, medium=medium, search=search,
+        active=active, retired=retired, access_method=access_method, medium=medium, search=search,
     )
 
     # Salud: último puntaje guardado. health_level = good | fair | poor | unknown (sin datos de red)
@@ -650,6 +651,7 @@ def export_clients_count(
     plan_id: uuid.UUID | None = None,
     site_id: uuid.UUID | None = None,
     active: bool | None = None,
+    retired: bool | None = None,
     access_method: str | None = None,
     medium: str | None = None,
     search: str | None = None,
@@ -658,7 +660,7 @@ def export_clients_count(
     from app.services.client_export import MAX_EXPORT_ROWS, apply_client_filters
 
     query = apply_client_filters(
-        db.query(Client.id), router_id=router_id, plan_id=plan_id, site_id=site_id, active=active,
+        db.query(Client.id), router_id=router_id, plan_id=plan_id, site_id=site_id, active=active, retired=retired,
         access_method=access_method, medium=medium, search=search,
     )
     return {"count": query.count(), "max": MAX_EXPORT_ROWS}
@@ -675,6 +677,7 @@ def export_clients(
     plan_id: uuid.UUID | None = None,
     site_id: uuid.UUID | None = None,
     active: bool | None = None,
+    retired: bool | None = None,
     access_method: str | None = None,
     medium: str | None = None,
     search: str | None = None,
@@ -691,7 +694,7 @@ def export_clients(
         raise HTTPException(status_code=403, detail="Solo un administrador puede exportar contraseñas PPPoE.")
 
     query = svc.apply_client_filters(
-        db.query(Client), router_id=router_id, plan_id=plan_id, site_id=site_id, active=active,
+        db.query(Client), router_id=router_id, plan_id=plan_id, site_id=site_id, active=active, retired=retired,
         access_method=access_method, medium=medium, search=search,
     )
     total = query.count()
@@ -1238,6 +1241,8 @@ def assign_client_plan(
     if not client:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cliente no encontrado")
 
+    if client.terminated_at is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="El cliente está dado de baja.")
     new_plan = db.get(Plan, plan_id)
     if not new_plan:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plan no encontrado")
@@ -1404,6 +1409,8 @@ def suspend_client(
     client = db.get(Client, client_id)
     if not client:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cliente no encontrado")
+    if client.terminated_at is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="El cliente está dado de baja.")
     if not client.active:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="El cliente ya está suspendido o inactivo.")
     if reactivate_at is not None and _is_in_the_past(reactivate_at):
@@ -1494,6 +1501,8 @@ def reactivate_client(
     client = db.get(Client, client_id)
     if not client:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cliente no encontrado")
+    if client.terminated_at is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="El cliente está dado de baja.")
     if client.active:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="El cliente ya está activo.")
     waive_reason = (waive_reason or "").strip() or None

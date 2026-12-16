@@ -30,6 +30,7 @@ export const ACTION_LABELS: Record<string, string> = {
   WAIVE_CLIENT_INSTALLATION: 'Instalación anulada',
   SET_AGREED_PRICE: 'Precio especial fijado',
   CLEAR_AGREED_PRICE: 'Precio especial quitado',
+  TERMINATE_CLIENT: 'Baja del servicio',
   CREATE_SUPPLIER: 'Proveedor creado', UPDATE_SUPPLIER: 'Proveedor actualizado', DELETE_SUPPLIER: 'Proveedor eliminado',
   CREATE_PRODUCT_CATEGORY: 'Categoría creada', UPDATE_PRODUCT_CATEGORY: 'Categoría actualizada',
   CREATE_INVENTORY_ITEM: 'Artículo creado', UPDATE_INVENTORY_ITEM: 'Artículo actualizado', DELETE_INVENTORY_ITEM: 'Artículo eliminado',

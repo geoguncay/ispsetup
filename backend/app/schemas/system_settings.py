@@ -268,6 +268,7 @@ class CollectionSettings(BaseModel):
     promise_max_days: int | None = Field(default=None, ge=1, le=60)
     reconnection_fee_enabled: bool | None = None
     reconnection_fee_value: float | None = Field(default=None, ge=0, le=10000)
+    early_termination_tax_rate: float | None = Field(default=None, ge=0, le=100)
 
 
 class CollectionSettingsRead(BaseModel):
@@ -280,6 +281,7 @@ class CollectionSettingsRead(BaseModel):
     promise_max_days: int
     reconnection_fee_enabled: bool
     reconnection_fee_value: float
+    early_termination_tax_rate: float
 
 
 # ── Catálogos generales ────────────────────────────────────────────────────
