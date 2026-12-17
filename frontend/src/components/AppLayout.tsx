@@ -4,7 +4,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { LayoutDashboard, Router, Users, LogOut, Menu, X, ChevronDown, Settings, Network, Zap, Building, BarChart2, AlertTriangle, Receipt, DollarSign, Package, Truck, Bell, TrendingUp, Shuffle, MapPin, Radio, Cable, HeartPulse, BadgePercent, Wrench, Calculator, FileSignature } from 'lucide-react'
+import { LayoutDashboard, Router, Users, UsersRound, LogOut, Menu, X, ChevronDown, Settings, Network, Zap, PlugZap, Building, Receipt, DollarSign, Package, Boxes, Toolbox, Truck, Bell, TrendingUp, Shuffle, MapPin, Radio, Cable, BadgePercent, Wrench, Calculator, ChartNoAxesCombined, Cog } from 'lucide-react'
 import { useAuthStore } from '@/stores/authStore'
 import api from '@/services/api'
 import { getDeviceModulesSettings } from '@/services/systemSettings'
@@ -29,7 +29,7 @@ interface NavGroupItem {
 type NavItem = (NavLinkItem & { roles?: string[] }) | NavGroupItem
 
 const navItems: NavItem[] = [
-  { to: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
+  { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
   {
     label: 'Dispositivos',
     icon: Network,
@@ -40,7 +40,7 @@ const navItems: NavItem[] = [
   },
   {
     label: 'Suscriptores',
-    icon: Users,
+    icon: UsersRound,
     roles: ['admin', 'technician'],
     items: [
       { to: '/clients', icon: Users, label: 'Clientes' },
@@ -56,17 +56,12 @@ const navItems: NavItem[] = [
       { to: '/invoices', icon: Receipt, label: 'Facturas' },
     ]
   },
-  {
+    {
     label: 'Reportes',
-    icon: TrendingUp,
+    icon: ChartNoAxesCombined,
     roles: ['admin', 'technician'],
     items: [
-      { to: '/reports/revenue', icon: DollarSign, label: 'Ingresos' },
-      { to: '/reports/clients', icon: Users, label: 'Clientes' },
-      { to: '/reports/consumption', icon: BarChart2, label: 'Consumo' },
-      { to: '/reports/overdue', icon: AlertTriangle, label: 'Mora' },
-      { to: '/reports/contracts', icon: FileSignature, label: 'Contratos' },
-      { to: '/reports/network-health', icon: HeartPulse, label: 'Salud de red' },
+      { to: '/reports', icon: TrendingUp, label: 'Reportes' },
     ]
   },
   {
@@ -80,18 +75,18 @@ const navItems: NavItem[] = [
   },
   {
     label: 'Servicios',
-    icon: Zap,
+    icon: PlugZap,
     roles: ['admin', 'technician'],
     items: [
       { to: '/plans', icon: Zap, label: 'Planes' },
       { to: '/promotions', icon: BadgePercent, label: 'Promociones' },
       { to: '/installation-types', icon: Wrench, label: 'Instalaciones' },
-      { to: '/custom-services', icon: Package, label: 'Servicios' },
+      { to: '/custom-services', icon: Cog, label: 'Servicios' },
     ]
   },
   {
     label: 'Inventario',
-    icon: Package,
+    icon: Boxes,
     roles: ['admin', 'technician'],
     items: [
       { to: '/inventory', icon: Package, label: 'Stock' },
@@ -100,7 +95,7 @@ const navItems: NavItem[] = [
   },
   {
     label: 'Herramientas',
-    icon: Calculator,
+    icon: Toolbox,
     roles: ['admin', 'technician'],
     items: [
       { to: '/tools', icon: Calculator, label: 'Tools' },
@@ -257,6 +252,12 @@ export function AppLayout() {
   // El contador solo cuenta lo que requiere atención; las de tipo "info" aparecen en la lista.
   const urgentCount = alerts.filter((a) => a.severity !== 'info').length
 
+  // Bloquea el scroll del documento mientras el shell está montado (ver body.app-shell en index.css).
+  useEffect(() => {
+    document.body.classList.add('app-shell')
+    return () => document.body.classList.remove('app-shell')
+  }, [])
+
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
@@ -345,7 +346,7 @@ export function AppLayout() {
   }
 
   return (
-    <div className="flex min-h-screen h-dvh w-full overflow-hidden">
+    <div className="flex h-dvh w-full overflow-hidden overscroll-none">
       {/* Sidebar desktop */}
       <SidebarContent {...sidebarProps} />
 
@@ -504,7 +505,7 @@ export function AppLayout() {
         </header>
 
         {/* Page content */}
-        <main className={isFullBleed ? 'flex-1 min-h-0 overflow-hidden p-0' : 'flex-1 overflow-x-hidden overflow-y-auto p-6'}>
+        <main className={isFullBleed ? 'flex-1 min-h-0 overflow-hidden p-0' : 'flex-1 overflow-x-hidden overflow-y-auto overscroll-contain p-6'}>
           {isFullBleed ? (
             <div className="h-full w-full min-h-0 min-w-0">
               <Outlet />

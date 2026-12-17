@@ -7,6 +7,7 @@ import { useQuery } from '@tanstack/react-query'
 import {
   Receipt, Download, FileSpreadsheet, Loader2, Calendar, RotateCcw,
   TrendingUp, TrendingDown,
+  ArrowLeft,
 } from 'lucide-react'
 import api from '@/services/api'
 import { useToast } from '@/hooks/useToast'
@@ -756,6 +757,17 @@ export function ReportHeader({
   return (
     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
       <div>
+        {/* Botón de retroceso a la página principal de los reportes */}
+        <button
+          type="button"
+          onClick={() => window.history.back()}
+          aria-label="Volver a Reportes"
+          title="Volver a Reportes"
+          className="btn-secondary text-xs py-1.5 my-3 hover:text-brand-400 transition-colors"
+        >
+          <ArrowLeft className="w-4 h-4 text-brand-400" />
+          Reportes
+        </button>
         <h1 className="text-xl font-bold text-foreground flex items-center gap-2">
           <Icon className="w-5 h-5 text-brand-400" /> {title}
         </h1>

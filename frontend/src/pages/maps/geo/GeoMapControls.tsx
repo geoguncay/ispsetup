@@ -50,7 +50,7 @@ export function GeoMapControls({
     <>
       {/* Banner de reubicación rápida de un nodo seleccionado */}
       {movingNode && !presentation && (
-        <div className="absolute bottom-3 sm:bottom-4 left-1/2 z-[560] -translate-x-1/2 flex flex-wrap items-center justify-center gap-2 sm:gap-3 w-[calc(100%-1.5rem)] sm:w-auto max-w-lg rounded-2xl sm:rounded-full border border-sky-400/60 bg-slate-950/95 px-3.5 sm:px-4 py-2 text-center sm:text-left text-xs font-medium text-sky-100 shadow-2xl backdrop-blur-md">
+        <div className="absolute bottom-3 sm:bottom-4 left-1/2 z-[30] -translate-x-1/2 flex flex-wrap items-center justify-center gap-2 sm:gap-3 w-[calc(100%-1.5rem)] sm:w-auto max-w-lg rounded-2xl sm:rounded-full border border-sky-400/60 bg-slate-950/95 px-3.5 sm:px-4 py-2 text-center sm:text-left text-xs font-medium text-sky-100 shadow-2xl backdrop-blur-md">
           <span>
             Reubicando <strong>{movingNode.name}</strong>: arrastra el pin o haz clic en el nuevo punto del mapa.
           </span>
@@ -67,7 +67,7 @@ export function GeoMapControls({
       {/* Leyenda interactiva Weak → Strong (con inversión rápida de escala) */}
       {showRfLegend && (
         <div
-          className={`absolute top-[60px] right-2.5 sm:top-[68px] sm:right-3 z-[460] flex items-center gap-2 rounded-lg border px-2.5 sm:px-3 py-1.5 text-[10px] font-medium shadow-lg backdrop-blur-md ${
+          className={`absolute top-[60px] left-2.5 sm:top-[68px] sm:left-3 z-[20] flex items-center gap-2 rounded-lg border px-2.5 sm:px-3 py-1.5 text-[10px] font-medium shadow-lg backdrop-blur-md ${
             isLight
               ? 'border-slate-300 bg-white/95 text-slate-700'
               : 'border-border/70 bg-card/90 text-foreground'
@@ -106,7 +106,7 @@ export function GeoMapControls({
       {/* Controles flotantes Zoom In, Zoom Out y Focus */}
       {!presentation && (
         <div
-          className={`absolute bottom-3 left-2.5 sm:left-3 lg:bottom-12 z-[470] flex flex-col overflow-hidden rounded-xl border shadow-xl backdrop-blur-md ${
+          className={`absolute bottom-3 left-2.5 sm:left-3 lg:bottom-12 z-[20] flex flex-col overflow-hidden rounded-xl border shadow-xl backdrop-blur-md ${
             isLight ? 'border-slate-300 bg-white/95' : 'border-border/70 bg-card/90'
           }`}
         >
@@ -155,7 +155,7 @@ export function GeoMapControls({
       {/* Selector rápido de tema del mapa: Oscuro | Claro | Sistema (mismo estilo que el lienzo de topología) */}
       {!presentation && (
         <div
-          className={`absolute bottom-3 left-14 lg:bottom-12 z-[470] flex items-center rounded-lg border p-0.5 shadow-lg backdrop-blur-md ${
+          className={`absolute bottom-3 left-14 lg:bottom-12 z-[20] flex items-center rounded-lg border p-0.5 shadow-lg backdrop-blur-md ${
             isLight ? 'border-slate-300 bg-white/95' : 'border-border/70 bg-card/90'
           }`}
           title="Tema del mapa"
@@ -187,7 +187,7 @@ export function GeoMapControls({
       {/* Leyenda discreta inferior-izquierda */}
       {!presentation && (
         <div
-          className={`pointer-events-none absolute bottom-3 left-3 z-[450] hidden lg:flex items-center gap-3 rounded-lg border px-3 py-1.5 text-[10px] backdrop-blur-md ${
+          className={`pointer-events-none absolute bottom-12 right-3 z-[20] hidden lg:flex items-center gap-3 rounded-lg border px-3 py-1.5 text-[10px] backdrop-blur-md ${
             isLight
               ? 'border-slate-300 bg-white/95 text-slate-600 shadow-sm'
               : 'border-border/60 bg-card/85 text-muted-foreground'

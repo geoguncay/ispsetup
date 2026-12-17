@@ -16,7 +16,6 @@ import { filterSnapshot } from './utils/filterSnapshot'
 import { buildLayerDevices, extractApiError, mergeFilters, nodeHasCoordinates } from './utils/mapHelpers'
 import { buildRfProfileData } from './utils/rfProfileData'
 import { TopCommandBar } from './components/TopCommandBar'
-import { AlertsPanel } from './components/AlertsPanel'
 import { FiltersPanel } from './components/FiltersPanel'
 import { InspectorPanel } from './components/InspectorPanel'
 import { ViewsModal } from './components/ViewsModal'
@@ -80,9 +79,7 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
   const [includedNodes, setIncludedNodes] = useState<string[] | null>(null)
   const [savedPositions, setSavedPositions] = useState<Record<string, { x: number; y: number }>>({})
   const [hasUnsavedLayout, setHasUnsavedLayout] = useState(false)
-
   const [filtersOpen, setFiltersOpen] = useState(false)
-  const [alertsOpen, setAlertsOpen] = useState(false)
   const [editing, setEditing] = useState(false)
   const [presentation, setPresentation] = useState(false)
   const [viewsModalOpen, setViewsModalOpen] = useState(false)
@@ -229,7 +226,6 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
   const enterPresentation = useCallback(() => {
     setEditing(false)
     setFiltersOpen(false)
-    setAlertsOpen(false)
     setSelection(null)
     setPresentation(true)
     workspaceRef.current?.requestFullscreen?.().catch(() => {})
@@ -286,7 +282,6 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
     setSelection(target)
     if (target) {
       setFiltersOpen(false)
-      setAlertsOpen(false)
     }
   }, [])
 
@@ -299,7 +294,6 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
         persistMapPreferences({ hiddenNodes: nextHidden })
       }
       setFiltersOpen(false)
-      setAlertsOpen(false)
       setSelection({ kind: 'node', nodeType, id })
       setFocusTarget({ key, nonce: Date.now() })
       if (viewMode !== 'topology' && !nodeHasCoordinates(snap.snapshot, nodeType, id)) {
@@ -677,14 +671,6 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
           filtersOpen={filtersOpen}
           onToggleFilters={() => {
             setFiltersOpen((v) => {
-              if (!v) setAlertsOpen(false)
-              return !v
-            })
-          }}
-          alertsOpen={alertsOpen}
-          onToggleAlerts={() => {
-            setAlertsOpen((v) => {
-              if (!v) setFiltersOpen(false)
               return !v
             })
           }}
@@ -698,16 +684,6 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
           }}
           fetching={snap.isFetching}
           onRefresh={() => snap.refetch()}
-          onFocusNode={handleFocusNode}
-        />
-      )}
-
-      {/* Panel flotante de alertas de red */}
-      {!presentation && (
-        <AlertsPanel
-          open={alertsOpen}
-          onClose={() => setAlertsOpen(false)}
-          alerts={filtered.alerts}
           onFocusNode={handleFocusNode}
         />
       )}
@@ -811,8 +787,8 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
         )}
       </div>
 
-      {/* Inspector lateral derecho (en móvil: bottom sheet; oculto si Capas o Alertas está abierto) */}
-      {!presentation && !showRfDock && !filtersOpen && !alertsOpen && (
+      {/* Inspector lateral derecho (en móvil: bottom sheet; oculto si Capas está abierto) */}
+      {!presentation && !showRfDock && !filtersOpen && (
         <InspectorPanel
           selection={selection}
           snapshot={snap.snapshot}

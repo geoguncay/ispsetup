@@ -26,6 +26,7 @@ import { PromotionsPage } from '@/pages/services/promotions/PromotionsPage'
 import { InstallationTypesPage } from '@/pages/services/installations/InstallationTypesPage'
 import { InvoicesPage } from '@/pages/billing/invoices/InvoicesPage'
 import { PaymentsPage } from '@/pages/billing/payments/PaymentsPage'
+import { ReportsIndexPage } from '@/pages/reports/ReportsIndexPage'
 import { RevenueReportPage } from '@/pages/reports/RevenueReportPage'
 import { ClientsReportPage } from '@/pages/reports/ClientsReportPage'
 import { ContractsReportPage } from '@/pages/reports/ContractsReportPage'
@@ -61,13 +62,6 @@ const queryClient = new QueryClient({
   },
 })
 
-/** /reports (y el antiguo /reports?tab=x) → /reports/<tab>, por defecto Ingresos. */
-function ReportsRedirect() {
-  const [params] = useSearchParams()
-  const tab = params.get('tab')
-  const valid = ['revenue', 'clients', 'consumption', 'overdue', 'network-health']
-  return <Navigate to={`/reports/${tab && valid.includes(tab) ? tab : 'revenue'}`} replace />
-}
 
 function AppContent() {
   const { fetchMe, isAuthenticated } = useAuthStore()
@@ -105,37 +99,40 @@ function AppContent() {
       {/* Rutas protegidas */}
       <Route element={<ProtectedRoute />}>
         <Route element={<AppLayout />}>
-          <Route path="/dashboard" element={<DashboardPage />} />
-          <Route path="/alerts" element={<Navigate to="/settings?tab=alerts" replace />} />
+          <Route path="/" element={<DashboardPage />} />
+          {/* Dispositivos */}
           <Route path="/routers" element={<Router />} />
           <Route path="/routers/:id" element={<RouterProfilePage />} />
           <Route path="/load-balancers" element={<LoadBalancerPage />} />
           <Route path="/load-balancers/:id" element={<LoadBalancerProfilePage />} />
           <Route path="/access-points" element={<AccessPointsPage />} />
           <Route path="/access-points/:id" element={<AccessPointProfilePage />} />
-          <Route path="/traffic" element={<Navigate to="/reports/consumption" replace />} />
+          {/* Clientes */}
           <Route path="/clients" element={<ClientsPage />} />
           <Route path="/clients/:id" element={<ClientProfilePage />} />
-          <Route path="/subscribers/stats" element={<Navigate to="/reports/clients" replace />} />
+          {/* Facturación */}
+          <Route path="/invoices" element={<InvoicesPage />} />
+          <Route path="/payments" element={<PaymentsPage />} />          
+          {/* Servicios */}
           <Route path="/plans" element={<PlansPage />} />
           <Route path="/custom-services" element={<CustomServicesPage />} />
           <Route path="/promotions" element={<PromotionsPage />} />
           <Route path="/installation-types" element={<InstallationTypesPage />} />
-          <Route path="/invoices" element={<InvoicesPage />} />
-          <Route path="/payments" element={<PaymentsPage />} />
-          <Route path="/reports" element={<ReportsRedirect />} />
+          {/* Reportes */}
+          <Route path="/reports" element={<ReportsIndexPage />} />
           <Route path="/reports/revenue" element={<RevenueReportPage />} />
           <Route path="/reports/clients" element={<ClientsReportPage />} />
-          <Route path="/reports/traffic" element={<Navigate to="/reports/consumption" replace />} />
           <Route path="/reports/consumption" element={<ConsumptionReportPage />} />
           <Route path="/reports/overdue" element={<OverdueReportPage />} />
           <Route path="/reports/contracts" element={<ContractsReportPage />} />
           <Route path="/reports/network-health" element={<NetworkHealthReportPage />} />
-          <Route path="/maps" element={<Navigate to="/maps/radio" replace />} />
+          {/* Mapas */}
           <Route path="/maps/radio" element={<NetworkMapWorkspace initialMedium="radio" initialMode="map" />} />
           <Route path="/maps/fiber" element={<NetworkMapWorkspace initialMedium="fiber" initialMode="map" />} />
+          {/* Inventario */}
           <Route path="/inventory" element={<InventoryPage />} />
           <Route path="/providers" element={<ProvidersPage />} />
+          {/* Herramientas */}
           <Route path="/tools" element={<ToolsIndexPage />} />
           <Route path="/tools/burst" element={<BurstSimulatorPage />} />
           <Route path="/tools/splitter" element={<SplitterCalculatorPage />} />
@@ -151,7 +148,6 @@ function AppContent() {
           <Route path="/tools/speedtest" element={<SpeedTestPage />} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/settings" element={<SettingsPage />} />
-          <Route path="/audit-logs" element={<Navigate to="/settings" replace />} />
         </Route>
       </Route>
 

@@ -65,6 +65,19 @@
 				transparent 50%
 			);
 		min-height: 100vh;
+		min-height: 100dvh;
+	}
+
+	/*
+	 * Shell autenticado (AppLayout): el documento no debe rebotar ni desplazarse.
+	 * En Chrome de iOS, al cambiar el tamaño de la barra de direcciones el body
+	 * se corría completo y arrastraba el header. El scroll vive solo en <main>.
+	 */
+	body.app-shell {
+		position: fixed;
+		inset: 0;
+		overflow: hidden;
+		overscroll-behavior: none;
 	}
 
 	h1,

@@ -6,7 +6,7 @@
  */
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { RefreshCw, Trash2, Edit2, Package, PlusCircle, Users, Wrench } from 'lucide-react'
+import { RefreshCw, Trash2, Edit2, Package, PlusCircle, Users, Wrench, Cog } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useForm, type Resolver } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -189,8 +189,8 @@ export function CustomServicesPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="sm:text-2xl font-bold text-foreground flex items-center gap-2">
-            <Package className="w-6 h-6 text-cyan-400" />
-            Servicios adicionales
+            <Cog className="w-6 h-6 text-cyan-400" />
+            Servicios Personalizados
           </h1>
         </div>
         {isAdmin && (
@@ -227,7 +227,7 @@ export function CustomServicesPage() {
 
       {services.length === 0 ? (
         <div className="glass-card p-12 text-center">
-          <Package className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
+          <Cog className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
           <h3 className="text-lg font-semibold text-foreground mb-2">Sin servicios registrados</h3>
           <p className="text-muted-foreground text-sm mb-6">Agrega tu primer servicio (ej: IP fija, alquiler de router, visita técnica).</p>
           {isAdmin && (

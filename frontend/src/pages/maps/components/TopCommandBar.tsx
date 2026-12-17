@@ -3,7 +3,6 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  AlertTriangle,
   Bookmark,
   Building2,
   Columns2,
@@ -61,8 +60,6 @@ interface Props {
   defaultMedium?: MediumFilter
   filtersOpen: boolean
   onToggleFilters: () => void
-  alertsOpen: boolean
-  onToggleAlerts: () => void
   activeLayerCount: number
   editing: boolean
   onToggleEditing: () => void
@@ -96,8 +93,6 @@ export function TopCommandBar({
   defaultMedium = 'all',
   filtersOpen,
   onToggleFilters,
-  alertsOpen,
-  onToggleAlerts,
   activeLayerCount,
   editing,
   onToggleEditing,
@@ -238,7 +233,7 @@ export function TopCommandBar({
 
   return (
     // Top bar Command Map (una sola fila compacta en móvil + buscador desplegable)
-    <div className="pointer-events-none absolute top-2.5 left-2.5 right-2.5 sm:top-3 sm:left-3 sm:right-3 z-[600] flex flex-col gap-2">
+    <div className="pointer-events-none absolute top-2.5 left-2.5 right-2.5 sm:top-3 sm:left-3 sm:right-3 z-[20] flex flex-col gap-2">
       <div className="flex items-center gap-1.5 sm:gap-2">
         {/* Izquierda: Selector de vistas + Switcher de modo */}
         <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 rounded-xl border border-border/70 bg-card/90 px-1.5 sm:px-2 py-1 sm:py-1.5 shadow-xl backdrop-blur-md min-w-0">
@@ -439,7 +434,7 @@ export function TopCommandBar({
           </div>
         </div>
 
-        {/* Derecha: KPIs de salud + Alertas + Botones de acción */}
+        {/* Derecha: KPIs de salud + Botones de acción */}
         <div className="pointer-events-auto ml-auto flex items-center gap-1 sm:gap-1.5 shrink-0">
           {/* KPIs compactos NOC */}
           <div className="hidden xl:flex items-center gap-2.5 rounded-xl border border-border/70 bg-card/90 px-3 py-1.5 text-xs shadow-xl backdrop-blur-md">
@@ -476,22 +471,6 @@ export function TopCommandBar({
               <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-primary" />
             )}
           </button>
-
-          {/* Alertas clickeables */}
-          {filtered.alerts.length > 0 && (
-            <button
-              type="button"
-              onClick={onToggleAlerts}
-              className={`flex items-center gap-1 sm:gap-1.5 rounded-xl border px-2 sm:px-2.5 py-1.5 text-xs font-semibold shadow-xl backdrop-blur-md transition-colors ${alertsOpen
-                ? 'border-amber-500/50 bg-card/95 text-amber-300'
-                : 'border-border/70 bg-card/95 text-foreground hover:text-amber-300'
-                }`}
-              title="Alertas activas de red"
-            >
-              <AlertTriangle className="h-3.5 w-3.5" />
-              <span>{filtered.alerts.length}</span>
-            </button>
-          )}
 
           {/* Barra de acciones */}
           <div className="flex items-center gap-0.5 sm:gap-1 rounded-xl border border-border/70 bg-card/90 p-1 shadow-xl backdrop-blur-md">
