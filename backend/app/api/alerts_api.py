@@ -54,6 +54,7 @@ def list_events(
     alert_type: str | None = None,
     severity: str | None = None,
     entity_type: str | None = None,
+    entity_id: str | None = Query(None, max_length=64),
     review_status: str | None = Query(None, pattern="^(pending|in_progress|reviewed)$"),
     search: str | None = Query(None, max_length=100),
     page: int = Query(1, ge=1),
@@ -70,6 +71,8 @@ def list_events(
         q = q.filter(AlertEvent.severity == severity)
     if entity_type:
         q = q.filter(AlertEvent.entity_type == entity_type)
+    if entity_id:
+        q = q.filter(AlertEvent.entity_id == entity_id)
     if review_status:
         q = q.filter(AlertEvent.review_status == review_status)
     if search and search.strip():

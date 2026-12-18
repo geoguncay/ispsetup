@@ -276,6 +276,27 @@ async def check_load_balancer_health(load_balancer: LoadBalancer, cache=None) ->
         except Exception as exc:
             logger.error(f"Error al registrar cambio de conectividad de {load_balancer.name}: {exc}")
 
+    # WAN que caen o vuelven, con su nombre. Solo si el equipo ya estaba en línea y responde:
+    # al volver a línea, las WAN caídas se consideran nuevas y no generan ruido.
+    if has_previous and was_online and api_reachable:
+        previous_wans = set(old_cached.wans_down) if old_cached else set()
+        current_wans = set(wans_down)
+        if previous_wans != current_wans:
+            try:
+                from app.services.audit_service import log_wan_transitions
+
+                await asyncio.to_thread(
+                    log_wan_transitions,
+                    str(load_balancer.id),
+                    load_balancer.name,
+                    went_down=sorted(current_wans - previous_wans),
+                    came_up=sorted(previous_wans - current_wans),
+                    still_down=sorted(current_wans),
+                    ip=load_balancer.ip,
+                )
+            except Exception as exc:
+                logger.error(f"Error al registrar cambios de WAN de {load_balancer.name}: {exc}")
+
     status = LoadBalancerStatus(
         load_balancer_id=load_balancer.id,
         status=new_status_val,

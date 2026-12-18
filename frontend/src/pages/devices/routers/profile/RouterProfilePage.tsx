@@ -20,7 +20,6 @@ import { ClientImportDialog } from '@/pages/clients/ClientImportDialog'
 import { StatsTab } from './tabs/StatsTab'
 import { ClientsTab } from './tabs/ClientsTab'
 import { PppoeTab } from './tabs/PppoeTab'
-import { HistoryWithLogs } from '@/pages/devices/shared/HistoryWithLogs'
 import { HistoryTab } from './tabs/HistoryTab'
 import { InfoTab } from './tabs/InfoTab'
 import { TopologyTab } from './tabs/TopologyTab'
@@ -252,9 +251,7 @@ export function RouterProfilePage() {
           )}
 
           {effectiveActiveTab === 'historial' && (
-            <HistoryWithLogs devicePath={`/routers/${id}`} showLogs={hasServiceConfig && debugEnabled} pollingPaused={anyModalOpen}>
-              <HistoryTab routerId={id} pollingPaused={anyModalOpen} />
-            </HistoryWithLogs>
+            <HistoryTab routerId={id} pollingPaused={anyModalOpen} showLogs={hasServiceConfig && debugEnabled} />
           )}
       </div>
 

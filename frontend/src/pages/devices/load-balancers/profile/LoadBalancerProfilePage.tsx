@@ -11,7 +11,6 @@ import {
 import api from '@/services/api'
 import { LoadBalancerFormDialog } from '@/pages/devices/load-balancers/LoadBalancerFormDialog'
 import { RouterStatusBadge } from '@/pages/devices/shared/RouterStatusBadge'
-import { HistoryWithLogs } from '@/pages/devices/shared/HistoryWithLogs'
 import { useAuthStore } from '@/stores/authStore'
 import type { LoadBalancer, LbInterface, LbProfileTab, ScriptRun } from './types'
 import { hasPendingChanges } from './pendingChanges'
@@ -210,9 +209,7 @@ export function LoadBalancerProfilePage() {
       )}
 
       {visibleTab === 'historial' && (
-        <HistoryWithLogs devicePath={`/load-balancers/${id}`} showLogs={lb.api_debug === true} pollingPaused={anyModalOpen}>
-          <HistoryTab loadBalancerId={id} pollingPaused={anyModalOpen} onSelectRun={setSelectedRun} />
-        </HistoryWithLogs>
+        <HistoryTab loadBalancerId={id} pollingPaused={anyModalOpen} showLogs={lb.api_debug === true} onSelectRun={setSelectedRun} />
       )}
 
       {/* ── Dialog de edición ── */}

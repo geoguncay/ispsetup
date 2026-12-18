@@ -13,7 +13,6 @@ import {
   BarChart2,
   CheckCircle2,
   ClipboardList,
-  Clock,
   Cpu,
   Edit2,
   ExternalLink,
@@ -49,6 +48,24 @@ import { timeAgo } from '@/pages/clients/connectionStatus'
 import { apIcon, stationIcon } from '@/pages/maps/radio/radioIcons'
 import { ApDeviceFormDialog } from '../ApDeviceFormDialog'
 import { ApStatsTab } from './ApStatsTab'
+import { DeviceHistoryTable } from '@/pages/devices/shared/DeviceHistoryTable'
+import { HIDDEN_AUDIT_ACTIONS, connectionEvent, useAlertHistoryRows, type HistoryRow } from '@/pages/devices/shared/deviceHistory'
+
+/** Auditoría del AP convertida en filas del historial. */
+function auditToRows(items: AuditLogRecord[]): HistoryRow[] {
+  return items.filter((item) => !HIDDEN_AUDIT_ACTIONS.has(item.action)).map((item): HistoryRow => {
+    const conn = connectionEvent(item.action)
+    return {
+      key: `e-${item.id}`,
+      kind: conn ? 'conexion' : 'configuracion',
+      at: item.created_at,
+      event: conn?.event ?? { label: ACTION_LABELS[item.action] ?? item.action, className: 'bg-brand-500/10 text-brand-400 border border-brand-500/20' },
+      details: typeof item.detail?.summary === 'string' ? [item.detail.summary] : [],
+      by: item.user_name ?? 'Sistema',
+      connectivity: conn?.connectivity,
+    }
+  })
+}
 
 type ApTab = 'info' | 'stations' | 'stats' | 'history'
 
@@ -94,6 +111,7 @@ export function AccessPointProfilePage() {
     enabled: editOpen,
   })
 
+  const alertHistory = useAlertHistoryRows('AccessPoint', id, activeTab === 'history', anyModalOpen)
   const { data: history = [], isLoading: loadingHistory } = useQuery<AuditLogRecord[]>({
     queryKey: ['ap-history', id],
     queryFn: () => getAccessPointHistory(id!),
@@ -836,36 +854,11 @@ export function AccessPointProfilePage() {
             <ClipboardList className="w-4 h-4 text-brand-400" />
             Historial de eventos y cambios
           </h3>
-          {loadingHistory ? (
-            <div className="flex justify-center py-8 text-muted-foreground">
-              <RefreshCw className="w-5 h-5 animate-spin" />
-            </div>
-          ) : history.length === 0 ? (
-            <p className="py-8 text-center text-xs text-muted-foreground">Sin eventos registrados.</p>
-          ) : (
-            <div className="divide-y divide-border/40">
-              {history.map((item) => {
-                const summary = typeof item.detail?.summary === 'string' ? item.detail.summary : null
-                return (
-                  <div key={item.id} className="py-3 flex items-start justify-between gap-4">
-                    <div className="space-y-0.5 min-w-0">
-                      <p className="text-xs font-semibold text-foreground">
-                        {ACTION_LABELS[item.action] ?? item.action}
-                      </p>
-                      {summary && <p className="text-xs text-muted-foreground">{summary}</p>}
-                      <p className="text-[11px] text-muted-foreground/80">
-                        {item.user_name ? `Por ${item.user_name}` : 'Sistema'}
-                      </p>
-                    </div>
-                    <span className="text-[11px] font-mono text-muted-foreground shrink-0 flex items-center gap-1">
-                      <Clock className="w-3 h-3" />
-                      {new Date(item.created_at).toLocaleString('es')}
-                    </span>
-                  </div>
-                )
-              })}
-            </div>
-          )}
+          <DeviceHistoryTable
+            rows={[...auditToRows(history), ...alertHistory]}
+            loading={loadingHistory}
+            emptyText="Sin eventos registrados."
+          />
         </div>
       )}
 

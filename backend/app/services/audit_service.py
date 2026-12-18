@@ -32,6 +32,8 @@ class AuditAction:
     GATEWAY_OFFLINE = "GATEWAY_OFFLINE"
     LOAD_BALANCER_ONLINE = "LOAD_BALANCER_ONLINE"
     LOAD_BALANCER_OFFLINE = "LOAD_BALANCER_OFFLINE"
+    LOAD_BALANCER_WAN_DOWN = "LOAD_BALANCER_WAN_DOWN"
+    LOAD_BALANCER_WAN_UP = "LOAD_BALANCER_WAN_UP"
     ALERT_SENT = "ALERT_SENT"
     ALERT_FAILED = "ALERT_FAILED"
     UPDATE_TELEGRAM_SETTINGS = "UPDATE_TELEGRAM_SETTINGS"
@@ -185,6 +187,8 @@ ACTION_DEFAULTS: dict[str, tuple[str, str, str]] = {
     AuditAction.GATEWAY_OFFLINE: ("Router", "Router", "Router fuera de línea"),
     AuditAction.LOAD_BALANCER_ONLINE: ("LoadBalancer", "Balanceador", "Balanceador en línea"),
     AuditAction.LOAD_BALANCER_OFFLINE: ("LoadBalancer", "Balanceador", "Balanceador fuera de línea"),
+    AuditAction.LOAD_BALANCER_WAN_DOWN: ("LoadBalancer", "Balanceador", "WAN caída"),
+    AuditAction.LOAD_BALANCER_WAN_UP: ("LoadBalancer", "Balanceador", "WAN recuperada"),
     AuditAction.IMPORT_CLIENTS: ("Router", "Router", "Clientes importados desde el router"),
     AuditAction.TEST_GATEWAY_CONNECTION: ("Router", "Router", "Prueba de conexión ejecutada"),
     AuditAction.RUN_ROUTER_DIAGNOSTIC: ("Router", "Router", "Diagnóstico remoto ejecutado"),
@@ -459,5 +463,45 @@ def log_connectivity_change(
             entity_name=router_name,
             detail=detail,
         )
+    finally:
+        db.close()
+
+
+def log_wan_transitions(
+    load_balancer_id: str,
+    load_balancer_name: str,
+    *,
+    went_down: list[str],
+    came_up: list[str],
+    still_down: list[str],
+    ip: str | None = None,
+) -> None:
+    """
+    Registra cada WAN de un balanceador que cae o vuelve, con el nombre que se le dio.
+    `went_down` y `came_up` son etiquetas "iface (nombre)" o solo "iface", tal como las produce el chequeo.
+    Abre su propia sesión de BD — seguro de llamar desde Celery workers.
+    """
+    if not went_down and not came_up:
+        return
+    from app.core.database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        for action, wans in (
+            (AuditAction.LOAD_BALANCER_WAN_DOWN, went_down),
+            (AuditAction.LOAD_BALANCER_WAN_UP, came_up),
+        ):
+            for wan in wans:
+                detail: dict[str, Any] = {"wan": wan, "still_down": [w for w in still_down if w != wan]}
+                if ip:
+                    detail["ip"] = ip
+                log_event(
+                    db=db,
+                    action=action,
+                    entity_type="LoadBalancer",
+                    entity_id=load_balancer_id,
+                    entity_name=load_balancer_name,
+                    detail=detail,
+                )
     finally:
         db.close()

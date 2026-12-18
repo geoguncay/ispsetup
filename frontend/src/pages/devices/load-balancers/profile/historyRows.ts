@@ -1,13 +1,35 @@
 import { useQuery } from '@tanstack/react-query'
 import api from '@/services/api'
 import { formatDuration } from '@/pages/devices/shared/formatDuration'
+import type { HistoryRow as BaseHistoryRow } from '@/pages/devices/shared/deviceHistory'
 import type { PortEvent, PortEventType, ScriptRun } from './types'
 
 interface ConnectionEvent {
   id: string
-  action: 'LOAD_BALANCER_ONLINE' | 'LOAD_BALANCER_OFFLINE'
+  action: 'LOAD_BALANCER_ONLINE' | 'LOAD_BALANCER_OFFLINE' | 'LOAD_BALANCER_WAN_DOWN' | 'LOAD_BALANCER_WAN_UP'
   detail: Record<string, unknown>
   created_at: string
+}
+
+/** Separa la etiqueta de WAN "ether2 (Starlink)" en interfaz y nombre. */
+function parseWan(label: string): { iface: string; name: string | null } {
+  const match = label.match(/^(.*?)\s*\((.*)\)$/)
+  if (!match) return { iface: label, name: null }
+  return { iface: match[1].trim(), name: match[2].trim() || null }
+}
+
+function wanRow(event: ConnectionEvent): HistoryRow {
+  const down = event.action === 'LOAD_BALANCER_WAN_DOWN'
+  const wan = parseWan(String(event.detail.wan ?? ''))
+  const stillDown = Array.isArray(event.detail.still_down) ? (event.detail.still_down as string[]) : []
+  const others = stillDown.map((label) => parseWan(label).name ?? parseWan(label).iface)
+  const details = [`Interfaz ${wan.iface}`]
+  if (others.length > 0) details.push(`Otras WAN caídas: ${others.join(', ')}`)
+  return {
+    key: `w-${event.id}`, kind: 'conexion', at: event.created_at, subject: wan.name ?? wan.iface,
+    event: down ? { label: 'Desconectado', className: FAIL_CLASS } : { label: 'Conectado', className: OK_CLASS },
+    details, by: 'Sistema',
+  }
 }
 
 const REASON_LABELS: Record<string, string> = {
@@ -48,26 +70,12 @@ const EVENT_LABELS: Record<PortEventType, { label: string; className: string; du
   lan_updated: { label: 'LAN modificada', className: 'bg-brand-500/10 text-brand-400 border border-brand-500/20', durationPrefix: '' },
 }
 
-export type HistoryKind = 'conexion' | 'puerto' | 'script'
-
-export const KIND_LABELS: Record<HistoryKind, string> = { conexion: 'Conexión', puerto: 'Puerto', script: 'Script' }
-export const KIND_CLASSES: Record<HistoryKind, string> = {
-  conexion: 'bg-sky-500/10 text-sky-400 border border-sky-500/20',
-  puerto: 'bg-slate-500/10 text-slate-300 border border-slate-500/20',
-  script: 'bg-brand-500/10 text-brand-400 border border-brand-500/20',
-}
+export { KIND_CLASSES, KIND_LABELS, type HistoryKind } from '@/pages/devices/shared/deviceHistory'
 
 const OK_CLASS = 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
 const FAIL_CLASS = 'bg-destructive/10 text-destructive border border-destructive/20'
 
-export interface HistoryRow {
-  key: string
-  kind: HistoryKind
-  at: string
-  subject: string | null
-  event: { label: string; className: string }
-  details: string[]
-  by: string
+export interface HistoryRow extends BaseHistoryRow {
   run?: ScriptRun
 }
 
@@ -94,11 +102,12 @@ export function useHistoryRows(id: string | undefined, pollingPaused: boolean): 
 
   return [
     ...connectionEvents.map((event): HistoryRow => {
+      if (event.action === 'LOAD_BALANCER_WAN_DOWN' || event.action === 'LOAD_BALANCER_WAN_UP') return wanRow(event)
       const online = event.action === 'LOAD_BALANCER_ONLINE'
       return {
         key: `c-${event.id}`, kind: 'conexion', at: event.created_at, subject: null,
         event: { label: online ? 'Conectado' : 'Desconectado', className: online ? OK_CLASS : FAIL_CLASS },
-        details: connectionDetail(event), by: 'Automático',
+        details: connectionDetail(event), by: 'Sistema', connectivity: online ? 'up' : 'down',
       }
     }),
     ...portEvents.map((event): HistoryRow => {
@@ -108,7 +117,7 @@ export function useHistoryRows(id: string | undefined, pollingPaused: boolean): 
       return {
         key: `p-${event.id}`, kind: 'puerto', at: event.created_at, subject: event.interface_name || null,
         event: { label: meta.label, className: meta.className },
-        details: detail ? [detail] : [], by: event.actor_name ?? 'Automático',
+        details: detail ? [detail] : [], by: event.actor_name ?? 'Sistema',
       }
     }),
     ...scriptRuns.map((run): HistoryRow => ({

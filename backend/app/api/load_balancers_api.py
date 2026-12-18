@@ -914,7 +914,7 @@ def list_connection_events(
     _: CurrentUser,
     limit: int = Query(100, ge=1, le=500),
 ) -> list[dict]:
-    """Historial de conexiones y desconexiones del balanceador (más recientes primero)."""
+    """Historial de conexiones, desconexiones y caídas/recuperaciones de WAN del balanceador (más recientes primero)."""
     lb = db.get(LoadBalancer, load_balancer_id)
     if not lb:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Balanceador no encontrado")
@@ -923,7 +923,12 @@ def list_connection_events(
         .filter(
             AuditLog.entity_type == "LoadBalancer",
             AuditLog.entity_id == str(load_balancer_id),
-            AuditLog.action.in_([AuditAction.LOAD_BALANCER_ONLINE, AuditAction.LOAD_BALANCER_OFFLINE]),
+            AuditLog.action.in_([
+                AuditAction.LOAD_BALANCER_ONLINE,
+                AuditAction.LOAD_BALANCER_OFFLINE,
+                AuditAction.LOAD_BALANCER_WAN_DOWN,
+                AuditAction.LOAD_BALANCER_WAN_UP,
+            ]),
         )
         .order_by(AuditLog.created_at.desc())
         .limit(limit)

@@ -13,6 +13,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.models.alert import AlertEvent
+from app.services.notifications.email import html_to_text
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +81,8 @@ def open_or_update(
     event.entity_name = (entity_name or "")[:200]
     event.title = title[:200]
     if message is not None:
-        event.message = message
+        # `message` llega con el HTML de Telegram (<b>, <code>); se guarda como texto plano.
+        event.message = html_to_text(message)
     if details is not None:
         event.details = details
     if notified:

@@ -24,6 +24,8 @@ from typing import Any, Callable
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.services.notifications.email import html_to_text
+
 from app.models.alert import (
     BACKUP_KIND_ROUTER,
     BACKUP_KIND_SYSTEM,
@@ -627,7 +629,7 @@ def evaluate_rule(db: Session, rule: AlertRule, now: datetime, notify: Notifier 
                 ev = alert_events.find_open(db, _dedup_key(rule, m.entity_id))
                 if ev is not None:
                     ev.notified = True
-                    ev.message = opened_html
+                    ev.message = html_to_text(opened_html)
             db.commit()
         except Exception as exc:
             logger.warning("No se pudo encolar la alerta de la regla %s: %s", rule.name, exc)

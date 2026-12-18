@@ -121,6 +121,7 @@ export interface AlertEventFilters {
   alert_type?: string
   severity?: string
   entity_type?: string
+  entity_id?: string
   review_status?: ReviewStatus
   search?: string
   page: number
