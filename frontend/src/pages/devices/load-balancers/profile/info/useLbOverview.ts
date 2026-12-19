@@ -20,6 +20,15 @@ export interface LbDownstreamRouter {
   pppoe: number
 }
 
+export type LbOverviewPeriod = '1h' | '24h' | '7d' | '30d'
+
+export interface LbDeviceOutage {
+  started_at: string
+  ended_at: string | null
+  duration_seconds: number
+  ongoing: boolean
+}
+
 export interface LbOverview {
   period: string
   availability: {
@@ -27,16 +36,18 @@ export interface LbOverview {
     outages: number
     down_seconds: number
     observed_seconds: number
+    recent_outages?: LbDeviceOutage[]
   }
   routers: LbDownstreamRouter[]
   clients_total: number
 }
 
 /** Disponibilidad del balanceador y routers que cuelgan de él. */
-export function useLbOverview(id: string, pollingPaused: boolean) {
+export function useLbOverview(id: string | undefined, pollingPaused: boolean, period: LbOverviewPeriod = '7d') {
   return useQuery<LbOverview>({
-    queryKey: ['load-balancer-overview', id],
-    queryFn: async () => (await api.get(`/load-balancers/${id}/overview`, { params: { period: '7d' } })).data,
+    queryKey: ['load-balancer-overview', id, period],
+    queryFn: async () => (await api.get(`/load-balancers/${id}/overview`, { params: { period } })).data,
+    enabled: Boolean(id),
     refetchInterval: pollingPaused ? false : 60_000,
   })
 }

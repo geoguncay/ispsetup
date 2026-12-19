@@ -61,7 +61,7 @@ export function OverviewCards({ lb, interfaces, pollingPaused, onSelectTab }: Ov
 
   return (
     <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-      <Card title="Conexión · 7 días" icon={<Activity className="h-3.5 w-3.5" />} onClick={() => onSelectTab('historial')}>
+      <Card title="Conexión · 7 días" icon={<Activity className="h-3.5 w-3.5" />} onClick={() => onSelectTab('estadisticas')}>
         <p className={`font-mono text-lg font-semibold ${availabilityColor(availability?.availability_pct)}`}>
           {availability?.availability_pct == null ? '—' : `${availability.availability_pct}%`}
         </p>

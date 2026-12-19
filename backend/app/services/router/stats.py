@@ -14,9 +14,9 @@ from app.models.traffic_rollup import RES_1H, TrafficClientRollup
 from app.services import traffic_rollups
 from app.services.audit_service import AuditAction
 
-PERIODS = {"24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30)}
+PERIODS = {"1h": timedelta(hours=1), "24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30)}
 MAX_OUTAGE_ROWS = 10
-TOP_LIMIT = 10
+TOP_LIMIT = 20
 
 
 def _aware(value: datetime) -> datetime:
@@ -109,15 +109,38 @@ def top_clients(db: Session, router_id: uuid.UUID, start: datetime, end: datetim
     return {"ready": True, "total_bytes": grand_total, "clients": rows}
 
 
+def consumption(db: Session, router_id: uuid.UUID, start: datetime, end: datetime, unit: str, local: ZoneInfo) -> dict:
+    """
+    Bajada y subida del router por hora o por día (suma de clientes). Mismo formato que los
+    balanceadores, con una sola serie "total". Solo aparecen los intervalos con datos.
+    """
+    rows = traffic_rollups.router_split_buckets(db, start, end, router_id) or []
+    slots: dict[datetime, dict[str, int]] = {}
+    for bucket, rx, tx in rows:
+        if unit == "hour":
+            slot = bucket.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
+        else:
+            slot = bucket.astimezone(local).replace(hour=0, minute=0, second=0, microsecond=0)
+        cur = slots.setdefault(slot, {"download_bytes": 0, "upload_bytes": 0})
+        cur["download_bytes"] += rx
+        cur["upload_bytes"] += tx
+    return {
+        "unit": unit,
+        "buckets": [{"timestamp": key, "interfaces": {"total": value}} for key, value in sorted(slots.items())],
+    }
+
+
 def router_stats(db: Session, router_id: uuid.UUID, period: str, now: datetime | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
     start = now - PERIODS[period]
+    unit = "hour" if period in ("1h", "24h") else "day"
     return {
         "period": period,
         "start": start,
         "end": now,
         "availability": availability(db, router_id, start, now),
         "top": top_clients(db, router_id, start, now),
+        "consumption": consumption(db, router_id, start, now, unit, _local_timezone(db)),
     }
 
 

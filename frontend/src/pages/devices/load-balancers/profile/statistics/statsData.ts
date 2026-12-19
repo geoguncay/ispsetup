@@ -1,8 +1,14 @@
 import type { TrafficDataPoint } from '@/components/charts/TrafficChart'
 import type { LbInterface } from '../types'
 
-export type StatsRange = '1h' | '24h' | '7d' | '30d' | 'month' | 'custom'
-export type PeriodChoice = 'live' | StatsRange
+export type LbStatsPeriod = '1h' | '24h' | '7d' | '30d'
+
+export const LB_PERIOD_OPTIONS: Array<{ id: LbStatsPeriod; label: string }> = [
+  { id: '1h', label: '1 hora' },
+  { id: '24h', label: '24 horas' },
+  { id: '7d', label: '7 días' },
+  { id: '30d', label: '30 días' },
+]
 
 export type InterfaceRole = 'wan' | 'lan' | 'bridge'
 

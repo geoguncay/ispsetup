@@ -1,9 +1,13 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { AppWindow } from 'lucide-react'
 import api from '@/services/api'
 import { formatBytes } from '@/pages/devices/shared/formatBytes'
 import type { StatsPeriod } from './statsTypes'
 import { AppIcon } from './appIcons'
+
+const ROW_LIMIT_OPTIONS = [10, 20] as const
+type RowLimit = (typeof ROW_LIMIT_OPTIONS)[number]
 
 export interface AppUsageRow {
   app: string
@@ -23,6 +27,7 @@ interface AppUsageCardProps {
 
 /** Apps que más consumen en el router, por bytes de descarga y subida en el periodo. */
 export function AppUsageCard({ routerId, period, periodLabel, pollingPaused }: AppUsageCardProps) {
+  const [limit, setLimit] = useState<RowLimit>(10)
   const { data: rows = [], isLoading } = useQuery<AppUsageRow[]>({
     queryKey: ['router-app-usage', routerId, period],
     queryFn: async () => (await api.get(`/traffic/router/${routerId}/apps`, { params: { range: period } })).data,
@@ -31,25 +36,43 @@ export function AppUsageCard({ routerId, period, periodLabel, pollingPaused }: A
   })
 
   const total = rows.reduce((sum, row) => sum + row.total_bytes, 0)
+  const visibleRows = rows.slice(0, limit)
 
   return (
     <section className="glass-card p-5 space-y-3">
-      <div>
-        <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
-          <AppWindow className="h-4 w-4 text-brand-400" /> Apps más usadas · {periodLabel}
-        </h3>
-        {total > 0 && <p className="text-[11px] text-muted-foreground">Total medido: {formatBytes(total)}</p>}
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+            <AppWindow className="h-4 w-4 text-brand-400" /> Apps más usadas · {periodLabel}
+          </h3>
+          {total > 0 && <p className="text-[11px] text-muted-foreground">Total medido: {formatBytes(total)}</p>}
+        </div>
+        <div className="inline-flex shrink-0 rounded-lg border border-border bg-secondary/30 p-0.5" role="group" aria-label="Cantidad de filas">
+          {ROW_LIMIT_OPTIONS.map((option) => (
+            <button
+              key={option}
+              type="button"
+              aria-pressed={limit === option}
+              onClick={() => setLimit(option)}
+              className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${limit === option
+                ? 'bg-brand-500/20 text-brand-400'
+                : 'text-muted-foreground hover:text-foreground'}`}
+            >
+              {option}
+            </button>
+          ))}
+        </div>
       </div>
 
       {isLoading ? (
         <p className="py-8 text-center text-xs text-muted-foreground">Calculando uso por app…</p>
-      ) : rows.length === 0 ? (
+      ) : visibleRows.length === 0 ? (
         <p className="py-8 text-center text-xs text-muted-foreground">
           Todavía no hay uso por app en este periodo. Aparecerá cuando los clientes generen tráfico con el router.
         </p>
       ) : (
         <ol className="space-y-2.5">
-          {rows.map((row, index) => {
+          {visibleRows.map((row, index) => {
             const share = total > 0 ? (row.total_bytes / total) * 100 : 0
             return (
               <li key={`${row.app}-${index}`}>
@@ -76,10 +99,6 @@ export function AppUsageCard({ routerId, period, periodLabel, pollingPaused }: A
         </ol>
       )}
 
-      <p className="text-[11px] text-muted-foreground">
-        Las apps con icono están en el catálogo. Los demás son dominios detectados en la caché DNS del router.
-        {rows.some((row) => row.app === 'Desconocido') && ' "Desconocido" es tráfico sin nombre DNS ni rango IP conocido.'}
-      </p>
     </section>
   )
 }

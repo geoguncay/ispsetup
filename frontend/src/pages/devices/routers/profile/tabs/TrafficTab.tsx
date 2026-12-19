@@ -12,6 +12,8 @@ import { TrafficHistoryCard } from '../statistics/TrafficHistoryCard'
 import { TopClientsCard } from '../statistics/TopClientsCard'
 import { InterfacesCard } from '../statistics/InterfacesCard'
 import { PeakHoursCard } from '../statistics/PeakHoursCard'
+import { ConsumptionCard } from '@/pages/devices/shared/ConsumptionCard'
+import { useTimeFormat } from '@/hooks/useDateFormat'
 import { AppUsageCard } from '../statistics/AppUsageCard'
 
 /** Cliente con tráfico en vivo (mensaje del WebSocket del router). */
@@ -71,6 +73,7 @@ export function TrafficTab({
   const navigate = useNavigate()
   const [period, setPeriod] = useState<StatsPeriod>('24h')
   const periodLabel = PERIOD_OPTIONS.find((option) => option.id === period)?.label ?? ''
+  const hour12 = useTimeFormat() === '12H'
 
   const { data: stats, isLoading: loadingStats } = useQuery<RouterStats>({
     queryKey: ['router-stats', routerId, period],
@@ -130,6 +133,16 @@ export function TrafficTab({
       />
 
       <TrafficHistoryCard series={series} period={period} isLoading={loadingSeries} />
+
+      {stats?.consumption && (
+        <ConsumptionCard
+          consumption={stats.consumption}
+          items={[{ name: 'total', label: 'Clientes del router' }]}
+          allNames={['total']}
+          periodLabel={periodLabel}
+          hour12={hour12}
+        />
+      )}
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         <TopClientsCard top={stats?.top} periodLabel={periodLabel} isLoading={loadingStats} />

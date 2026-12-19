@@ -19,7 +19,7 @@ export function PppoeTab({ routerId: id, router, isAdmin, pollingPaused, onProfi
       const { data } = await api.get(`/routers/${id}/pppoe-sessions`)
       return data
     },
-    enabled: router?.settings_configured === true,
+    enabled: Boolean(id) && router?.status === 'online',
     refetchInterval: pollingPaused ? false : 8000,
   })
 

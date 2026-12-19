@@ -96,10 +96,23 @@ export function RouterConnectionCard({ router, isAdmin = false, onOpenSettings }
               )}
             </div>
 
-            {router.settings_configured === true && (
-              <div className="space-y-3 border-t border-border/40 pt-4">
-                <span className="block text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Ajustes</span>
-                {settings.map((setting) => {
+            <div className="space-y-3 border-t border-border/40 pt-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="block text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  Ajustes operativos (opcional)
+                </span>
+                {isAdmin && onOpenSettings && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenSettings('services')}
+                    className="text-xs font-medium text-brand-400 hover:underline"
+                  >
+                    {router.settings_configured ? 'Editar ajustes' : 'Configurar'}
+                  </button>
+                )}
+              </div>
+              {router.settings_configured === true ? (
+                settings.map((setting) => {
                   const Icon = setting.icon
                   return (
                     <div key={setting.label} className="flex min-w-0 items-center gap-2.5">
@@ -112,9 +125,13 @@ export function RouterConnectionCard({ router, isAdmin = false, onOpenSettings }
                       </div>
                     </div>
                   )
-                })}
-              </div>
-            )}
+                })
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  Sin ajustes adicionales aplicados. Puedes configurarlos cuando necesites automatizar colas, listas o modos de tráfico en MikroTik.
+                </p>
+              )}
+            </div>
           </div>
   )
 }

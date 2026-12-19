@@ -58,7 +58,7 @@ export function RouterProfilePage() {
   })
 
   // Ranking en vivo de clientes por consumo total
-  const { liveClients, bridgeBytes, interfaceRates, interfaceHistory } = useRouterLiveTraffic(id, router?.settings_configured, router?.traffic_accounting)
+  const { liveClients, bridgeBytes, interfaceRates, interfaceHistory } = useRouterLiveTraffic(id, router?.traffic_accounting)
 
   // Todos los clientes del router (para estadísticas y mapa de cobertura)
   const { data: allClients = [] } = useQuery<Client[]>({
@@ -69,7 +69,7 @@ export function RouterProfilePage() {
       })
       return data.items || []
     },
-    enabled: router?.settings_configured === true,
+    enabled: Boolean(id),
   })
 
   // Mutación para eliminar router
@@ -114,23 +114,23 @@ export function RouterProfilePage() {
     )
   }
 
-  const hasServiceConfig = router.settings_configured === true
   const debugEnabled = router.api_debug === true
   const usesPpp = router.security_mode === 'ppp_api' || router.security_mode === 'ppp_static_api'
+  const showPppoeTab = !router.settings_configured || usesPpp || allClients.some((c) => c.access_method === 'pppoe')
 
   const routerTabs: Array<{
     id: RouterProfileTab
     label: string
     icon: React.ComponentType<{ className?: string }>
   }> = [
-    { id: 'info', label: 'Información', icon: Server },
-    ...(hasServiceConfig ? [{ id: 'clients' as const, label: 'Clientes', icon: Users }] : []),
-    ...(hasServiceConfig ? [{ id: 'stats' as const, label: 'Estadísticas', icon: Network }] : []),
-    ...(hasServiceConfig ? [{ id: 'traffic' as const, label: 'Tráfico', icon: Activity }] : []),
-    ...(hasServiceConfig && usesPpp ? [{ id: 'pppoe' as const, label: 'Sesiones PPPoE', icon: Wifi }] : []),
-    ...(hasServiceConfig ? [{ id: 'topologia' as const, label: 'Topología', icon: Waypoints }] : []),
-    { id: 'historial', label: 'Historial', icon: ClipboardList },
-  ]
+      { id: 'info', label: 'Información', icon: Server },
+      { id: 'clients', label: 'Clientes', icon: Users },
+      { id: 'stats', label: 'Estadísticas', icon: Network },
+      { id: 'traffic', label: 'Tráfico', icon: Activity },
+      { id: 'topologia', label: 'Topología', icon: Waypoints },
+      ...(showPppoeTab ? [{ id: 'pppoe' as const, label: 'Sesiones PPPoE', icon: Wifi }] : []),
+      { id: 'historial', label: 'Historial', icon: ClipboardList },
+    ]
   const effectiveActiveTab = routerTabs.some((tab) => tab.id === activeTab) ? activeTab : 'info'
 
   return (
@@ -176,92 +176,96 @@ export function RouterProfilePage() {
 
 
       <div className="space-y-6">
-          {/* Navegación de Tabs */}
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 border-b border-border" role="tablist" aria-label="Secciones del router">
-            {routerTabs.map((tab) => {
-              const Icon = tab.icon
-              const isActive = effectiveActiveTab === tab.id
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`flex shrink-0 items-center gap-2 border-b-2 px-3 py-3 text-sm font-semibold transition-all ${isActive
-                    ? 'border-brand-500 text-brand-400'
-                    : 'border-transparent text-muted-foreground hover:text-foreground'
-                    }`}
-                >
-                  <Icon className="w-4 h-4" />
-                  {tab.label}
-                </button>
-              )
-            })}
-          </div>
+        {/* Navegación de Tabs */}
+        <div
+          className={`grid grid-cols-2 md:grid-cols-3 ${showPppoeTab ? 'lg:grid-cols-7' : 'lg:grid-cols-6'} border-b border-border`}
+          role="tablist"
+          aria-label="Secciones del router"
+        >
+          {routerTabs.map((tab) => {
+            const Icon = tab.icon
+            const isActive = effectiveActiveTab === tab.id
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => setActiveTab(tab.id)}
+                className={`flex shrink-0 items-center gap-2 border-b-2 px-3 py-3 text-sm font-semibold transition-all ${isActive
+                  ? 'border-brand-500 text-brand-400'
+                  : 'border-transparent text-muted-foreground hover:text-foreground'
+                  }`}
+              >
+                <Icon className="w-4 h-4" />
+                {tab.label}
+              </button>
+            )
+          })}
+        </div>
 
-          {effectiveActiveTab === 'info' && (
-            <InfoTab
-              routerId={id ?? ''}
-              router={router}
-              pollingPaused={anyModalOpen}
-              onSelectTab={setActiveTab}
-              allClients={allClients}
-              isAdmin={isAdmin}
-              onEditLocation={() => setEditOpen(true)}
-              onOpenSettings={openSettingsModal}
-            />
-          )}
+        {effectiveActiveTab === 'info' && (
+          <InfoTab
+            routerId={id ?? ''}
+            router={router}
+            pollingPaused={anyModalOpen}
+            onSelectTab={setActiveTab}
+            allClients={allClients}
+            isAdmin={isAdmin}
+            onEditLocation={() => setEditOpen(true)}
+            onOpenSettings={openSettingsModal}
+          />
+        )}
 
-          {effectiveActiveTab === 'stats' && (
-            <StatsTab
-              routerId={id}
-              router={router}
-              allClients={allClients}
-              pollingPaused={anyModalOpen}
-            />
-          )}
+        {effectiveActiveTab === 'stats' && (
+          <StatsTab
+            routerId={id}
+            router={router}
+            allClients={allClients}
+            pollingPaused={anyModalOpen}
+          />
+        )}
 
-          {effectiveActiveTab === 'traffic' && (
-            <TrafficTab
-              routerId={id}
-              liveClients={liveClients}
-              bridgeBytes={bridgeBytes}
-              interfaceRates={interfaceRates}
-              interfaceHistory={interfaceHistory}
-              pollingPaused={anyModalOpen}
-              trafficAccounting={router?.traffic_accounting}
-            />
-          )}
+        {effectiveActiveTab === 'traffic' && (
+          <TrafficTab
+            routerId={id}
+            liveClients={liveClients}
+            bridgeBytes={bridgeBytes}
+            interfaceRates={interfaceRates}
+            interfaceHistory={interfaceHistory}
+            pollingPaused={anyModalOpen}
+            trafficAccounting={router?.traffic_accounting}
+          />
+        )}
 
-          {effectiveActiveTab === 'topologia' && router && (
-            <TopologyTab routerId={id} router={router} interfaceRates={interfaceRates} pollingPaused={anyModalOpen} isAdmin={isAdmin} />
-          )}
+        {effectiveActiveTab === 'topologia' && router && (
+          <TopologyTab routerId={id} router={router} interfaceRates={interfaceRates} pollingPaused={anyModalOpen} isAdmin={isAdmin} />
+        )}
 
-          {effectiveActiveTab === 'clients' && (
-            <ClientsTab
-              routerId={id}
-              router={router}
-              isAdmin={isAdmin}
-              onImportClick={() => setImportingOpen(true)}
-              liveClients={liveClients}
-              pollingPaused={anyModalOpen}
-            />
-          )}
+        {effectiveActiveTab === 'clients' && (
+          <ClientsTab
+            routerId={id}
+            router={router}
+            isAdmin={isAdmin}
+            onImportClick={() => setImportingOpen(true)}
+            liveClients={liveClients}
+            pollingPaused={anyModalOpen}
+          />
+        )}
 
-          {effectiveActiveTab === 'pppoe' && (
-            <PppoeTab
-              routerId={id}
-              router={router}
-              isAdmin={isAdmin}
-              pollingPaused={anyModalOpen}
-              onProfilesSynced={() => refetchRouter()}
-            />
-          )}
+        {effectiveActiveTab === 'pppoe' && (
+          <PppoeTab
+            routerId={id}
+            router={router}
+            isAdmin={isAdmin}
+            pollingPaused={anyModalOpen}
+            onProfilesSynced={() => refetchRouter()}
+          />
+        )}
 
-          {effectiveActiveTab === 'historial' && (
-            <HistoryTab routerId={id} pollingPaused={anyModalOpen} showLogs={hasServiceConfig && debugEnabled} />
-          )}
+        {effectiveActiveTab === 'historial' && (
+          <HistoryTab routerId={id} pollingPaused={anyModalOpen} showLogs={debugEnabled} />
+        )}
       </div>
 
       {/* ── Dialog Seguridad, Tráfico, Velocidad, Ficha y Topología ── */}
@@ -275,7 +279,6 @@ export function RouterProfilePage() {
           onSuccess={() => {
             queryClient.invalidateQueries({ queryKey: ['router', id] })
             queryClient.invalidateQueries({ queryKey: ['router-queues', id] })
-            setActiveTab('stats')
           }}
         />
       )}

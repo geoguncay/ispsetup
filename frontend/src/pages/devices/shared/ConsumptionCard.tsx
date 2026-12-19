@@ -1,16 +1,26 @@
 import { useState } from 'react'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { formatBytes } from '@/pages/devices/shared/formatBytes'
-import type { ConsumptionStats, InterfaceStats } from './statsData'
+/** Consumo por intervalo: cada bucket trae bytes de bajada y subida por serie (interfaz o "total"). */
+export interface ConsumptionData {
+  unit: 'hour' | 'day'
+  buckets: Array<{ timestamp: string; interfaces: Record<string, { download_bytes: number; upload_bytes: number }> }>
+}
+
+/** Serie que se muestra: una interfaz de balanceador o la suma de clientes de un router. */
+export interface ConsumptionItem {
+  name: string
+  label: string | null
+}
 
 // Orden categórico validado para fondo oscuro; el color sigue a la interfaz, no al filtro.
 const INTERFACE_COLORS = ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#0ca30c', '#9085e9', '#e66767']
 const OTHER_COLOR = '#898781'
 
 interface ConsumptionCardProps {
-  consumption: ConsumptionStats
-  /** Interfaces que se suman (sin contar dos veces el mismo tráfico). */
-  items: InterfaceStats[]
+  consumption: ConsumptionData
+  /** Series que se suman (sin contar dos veces el mismo tráfico). */
+  items: ConsumptionItem[]
   allNames: string[]
   periodLabel: string
   hour12: boolean

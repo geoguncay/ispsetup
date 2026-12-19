@@ -64,17 +64,19 @@ export function ClientsTab({ routerId: id, router, isAdmin, onImportClick, liveC
       const { data } = await api.get(`/clients`, { params })
       return data
     },
-    enabled: router?.settings_configured === true,
+    enabled: Boolean(id),
   })
 
   // Colas simples del router: límite aplicado y tráfico actual de cada cliente (se cruzan por IP).
-  const usesSimpleQueues = router?.speed_control_type === 'simple_queues'
+  const usesSimpleQueues = !router?.settings_configured
+    || router?.speed_control_type === 'simple_queues'
     || router?.speed_control_type === 'dhcp_lease_dynamic'
   const { data: queues = [] } = useQuery<RouterQueue[]>({
     queryKey: ['router-queues', id],
     queryFn: async () => (await api.get(`/routers/${id}/queues`)).data,
-    enabled: router?.settings_configured === true && usesSimpleQueues,
+    enabled: Boolean(id) && router?.status === 'online' && usesSimpleQueues,
     refetchInterval: pollingPaused ? false : 10_000,
+    retry: false,
   })
   const queueByIp = new Map(queues.map((queue) => [queueIp(queue.target), queue]))
   const liveByClient = new Map(liveClients.map((live) => [live.client_id, live]))

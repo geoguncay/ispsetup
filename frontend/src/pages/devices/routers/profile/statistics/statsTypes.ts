@@ -1,6 +1,7 @@
-export type StatsPeriod = '24h' | '7d' | '30d'
+export type StatsPeriod = '1h' | '24h' | '7d' | '30d'
 
 export const PERIOD_OPTIONS: Array<{ id: StatsPeriod; label: string }> = [
+  { id: '1h', label: '1 hora' },
   { id: '24h', label: '24 horas' },
   { id: '7d', label: '7 días' },
   { id: '30d', label: '30 días' },
@@ -15,6 +16,11 @@ export interface RouterOutage {
 
 export interface RouterStats {
   period: StatsPeriod
+  /** Bajada y subida del router por hora o por día (suma de clientes). */
+  consumption: {
+    unit: 'hour' | 'day'
+    buckets: Array<{ timestamp: string; interfaces: Record<string, { download_bytes: number; upload_bytes: number }> }>
+  }
   availability: {
     availability_pct: number | null
     outages: number

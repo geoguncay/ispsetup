@@ -47,7 +47,7 @@ export function ResourcesCard({ data, period }: { data: RouterResources | undefi
   const rows = series.map((point) => ({ ...point, time: new Date(point.at).getTime() }))
   const hasPoints = rows.some((row) => config.lines.some((line) => row[line.key] !== null))
   const formatTick = (time: number) =>
-    period === '24h'
+    period === '1h' || period === '24h'
       ? new Date(time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       : new Date(time).toLocaleDateString([], { day: '2-digit', month: 'short' })
 

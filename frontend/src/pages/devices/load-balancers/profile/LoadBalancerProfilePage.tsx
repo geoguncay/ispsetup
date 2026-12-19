@@ -1,12 +1,12 @@
 /**
  * LoadBalancerProfilePage — Ficha del balanceador: conexión y ubicación,
- * balanceo configurado (solo lectura; se cambia con el asistente), topología, estadísticas e historial.
+ * balanceo configurado (solo lectura; se cambia con el asistente), estadísticas, tráfico, topología e historial.
  */
 import React, { useState } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
-  ArrowLeft, Shuffle, Settings2, Edit2, RefreshCw, AlertCircle, History, Server, Waypoints, BarChart3,
+  ArrowLeft, Shuffle, Settings2, Edit2, RefreshCw, AlertCircle, History, Server, Waypoints, BarChart3, Activity,
 } from 'lucide-react'
 import api from '@/services/api'
 import { LoadBalancerFormDialog } from '@/pages/devices/load-balancers/LoadBalancerFormDialog'
@@ -19,6 +19,7 @@ import { ScriptRunDetailDialog } from './ScriptRunDetailDialog'
 import { InfoTab } from './tabs/InfoTab'
 import { BalancingTab } from './tabs/BalancingTab'
 import { StatisticsTab } from './tabs/StatisticsTab'
+import { TrafficTab } from './tabs/TrafficTab'
 import { TopologyTab } from './tabs/TopologyTab'
 import { HistoryTab } from './tabs/HistoryTab'
 import { BalanceWizard } from './wizard/BalanceWizard'
@@ -30,7 +31,10 @@ export function LoadBalancerProfilePage() {
   const { user } = useAuthStore()
   const isAdmin = user?.role === 'admin'
 
-  const [activeTab, setActiveTab] = useState<LbProfileTab>('info')
+  // La pestaña vive en la URL (?tab=) para conservarla al navegar a un router conectado y regresar.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const activeTab = (searchParams.get('tab') ?? 'info') as LbProfileTab
+  const setActiveTab = (tab: LbProfileTab) => setSearchParams({ tab }, { replace: true })
   const [editOpen, setEditOpen] = useState(false)
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
@@ -53,7 +57,7 @@ export function LoadBalancerProfilePage() {
     refetchInterval: anyModalOpen ? false : 15_000,
   })
 
-  const { data: interfaces = [], dataUpdatedAt: interfacesUpdatedAt } = useQuery<LbInterface[]>({
+  const { data: interfaces = [] } = useQuery<LbInterface[]>({
     queryKey: ['load-balancer-interfaces', id],
     queryFn: async () => {
       const { data } = await api.get(`/load-balancers/${id}/interfaces`)
@@ -106,8 +110,9 @@ export function LoadBalancerProfilePage() {
   const tabs: Array<{ id: LbProfileTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'info', label: 'Información', icon: Server },
     { id: 'balanceo', label: 'Balanceo', icon: Shuffle },
-    { id: 'topologia', label: 'Topología', icon: Waypoints },
     { id: 'estadisticas', label: 'Estadísticas', icon: BarChart3 },
+    { id: 'trafico', label: 'Tráfico', icon: Activity },
+    { id: 'topologia', label: 'Topología', icon: Waypoints },
     { id: 'historial', label: 'Historial', icon: History },
   ]
 
@@ -150,7 +155,7 @@ export function LoadBalancerProfilePage() {
       </div>
 
       {/* ── Navegación de Tabs ── */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-1 border-b border-border" role="tablist" aria-label="Secciones del balanceador">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-1 border-b border-border" role="tablist" aria-label="Secciones del balanceador">
         {tabs.map((tab) => {
           const Icon = tab.icon
           const isActive = visibleTab === tab.id
@@ -202,8 +207,16 @@ export function LoadBalancerProfilePage() {
       {visibleTab === 'estadisticas' && (
         <StatisticsTab
           loadBalancerId={id}
+          lb={lb}
           interfaces={interfaces}
-          interfacesUpdatedAt={interfacesUpdatedAt}
+          pollingPaused={anyModalOpen}
+        />
+      )}
+
+      {visibleTab === 'trafico' && (
+        <TrafficTab
+          loadBalancerId={id}
+          interfaces={interfaces}
           pollingPaused={anyModalOpen}
         />
       )}

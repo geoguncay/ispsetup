@@ -16,8 +16,8 @@ logger = logging.getLogger(__name__)
 
 RS = RouterResourceSample
 # Segundos por punto de la gráfica según el periodo (máx. ~300 puntos).
-BIN_SECONDS = {"24h": 300, "7d": 3600, "30d": 4 * 3600}
-PERIOD_DELTA = {"24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30)}
+BIN_SECONDS = {"1h": 60, "24h": 300, "7d": 3600, "30d": 4 * 3600}
+PERIOD_DELTA = {"1h": timedelta(hours=1), "24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30)}
 TEMPERATURE_NAMES = ("cpu-temperature", "temperature", "board-temperature")
 
 

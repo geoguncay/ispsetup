@@ -73,9 +73,9 @@ export function StatsTab({ routerId, router, allClients, pollingPaused }: StatsT
         periodLabel={periodLabel}
       />
 
-      <OutagesCard availability={stats?.availability} periodLabel={periodLabel} />
-
       <ResourcesCard data={resources} period={period} />
+
+      <OutagesCard availability={stats?.availability} periodLabel={periodLabel} />
 
       <h2 className="pt-2 text-sm font-semibold text-foreground">Análisis comercial</h2>
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">

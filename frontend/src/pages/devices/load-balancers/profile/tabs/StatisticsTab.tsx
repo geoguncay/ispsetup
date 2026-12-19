@@ -1,271 +1,360 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { AlertCircle, BarChart3, Loader2 } from 'lucide-react'
+import { AlertCircle, PlugZap, Waypoints } from 'lucide-react'
 import api from '@/services/api'
-import TrafficChart, { formatSpeed, type TrafficDataPoint } from '@/components/charts/TrafficChart'
 import { useTimeFormat } from '@/hooks/useDateFormat'
-import { formatBytes } from '@/pages/devices/shared/formatBytes'
-import type { LbInterface } from '../types'
-import { ConsumptionCard } from '../statistics/ConsumptionCard'
-import { InterfaceStatsCard } from '../statistics/InterfaceStatsCard'
+import { formatUptime } from '@/lib/utils'
+import { AccessTypeBadge } from '@/pages/devices/shared/NetworkIdentityPanel'
+import { RouterStatusBadge } from '@/pages/devices/shared/RouterStatusBadge'
+import { PortStatusBadge } from '../PortStatusBadge'
+import type { LbInterface, LoadBalancer } from '../types'
+import { useLbOverview } from '../info/useLbOverview'
 import { OutagesCard } from '../statistics/OutagesCard'
-import { WanShareCard } from '../statistics/WanShareCard'
-import {
-  formatDuration, periodSeries, ROLE_LABEL, summedInterfaces, sumLiveRates, visibleInterfaces,
-  type InterfaceFilter, type InterfaceStats, type LoadBalancerStats, type PeriodChoice,
-} from '../statistics/statsData'
+import { formatDuration, LB_PERIOD_OPTIONS, ROLE_LABEL, type LbStatsPeriod, type LoadBalancerStats } from '../statistics/statsData'
 
-const PERIODS: Array<{ id: PeriodChoice; label: string }> = [
-  { id: 'live', label: 'En vivo' },
-  { id: '1h', label: '1 h' },
-  { id: '24h', label: '1 día' },
-  { id: '7d', label: '7 días' },
-  { id: '30d', label: '30 días' },
-  { id: 'month', label: 'Este mes' },
-  { id: 'custom', label: 'Personalizado' },
-]
-
-const LIVE_POINTS = 120 // 10 minutos a una muestra cada 5 s
+type BadgeStatus = Parameters<typeof RouterStatusBadge>[0]['status']
 
 interface StatisticsTabProps {
   loadBalancerId: string | undefined
+  lb: LoadBalancer
   interfaces: LbInterface[]
-  /** Momento de la última lectura de `interfaces` (ms). */
-  interfacesUpdatedAt: number
   pollingPaused: boolean
 }
 
-/** Estadísticas de las interfaces configuradas (WAN, LAN y bridge). */
-export function StatisticsTab({ loadBalancerId: id, interfaces, interfacesUpdatedAt, pollingPaused }: StatisticsTabProps) {
+function availabilityTone(pct: number | null | undefined): string {
+  if (pct === null || pct === undefined) return 'text-foreground'
+  if (pct >= 99.5) return 'text-emerald-400'
+  return pct >= 95 ? 'text-amber-400' : 'text-red-400'
+}
+
+/** Pestaña Estadísticas del balanceador: salud, disponibilidad del equipo, estabilidad por interfaz y alcance aguas abajo. */
+export function StatisticsTab({ loadBalancerId: id, lb, interfaces, pollingPaused }: StatisticsTabProps) {
   const hour12 = useTimeFormat() === '12H'
-  const [period, setPeriod] = useState<PeriodChoice>('24h')
-  const [filter, setFilter] = useState<InterfaceFilter>('all')
-  const [draft, setDraft] = useState({ start: '', end: '' })
-  const [custom, setCustom] = useState<{ start: string; end: string } | null>(null)
+  const [period, setPeriod] = useState<LbStatsPeriod>('24h')
+  const periodLabel = LB_PERIOD_OPTIONS.find((option) => option.id === period)?.label ?? ''
 
-  // Historial en vivo: se acumula con cada lectura mientras la pestaña está abierta.
-  const [history, setHistory] = useState<{ at: number; samples: Array<{ at: number; interfaces: LbInterface[] }> }>(
-    { at: 0, samples: [] },
-  )
-  if (interfacesUpdatedAt !== history.at) {
-    setHistory({
-      at: interfacesUpdatedAt,
-      samples: interfaces.length
-        ? [...history.samples, { at: interfacesUpdatedAt, interfaces }].slice(-LIVE_POINTS)
-        : history.samples,
-    })
-  }
+  const { data: overview } = useLbOverview(id, pollingPaused, period)
 
-  // En vivo, las tarjetas muestran además los datos de la última hora.
-  const range = period === 'live' ? '1h' : period
-  const { data: stats, isLoading, isError, error, isPlaceholderData } = useQuery<LoadBalancerStats>({
-    queryKey: ['load-balancer-stats', id, range, range === 'custom' ? custom : null],
-    queryFn: async () => {
-      const { data } = await api.get(`/load-balancers/${id}/stats`, {
-        params: { range, ...(range === 'custom' ? custom : {}) },
-      })
-      return data
-    },
-    enabled: range !== 'custom' || custom !== null,
+  const { data: stats, isError, error, isPlaceholderData } = useQuery<LoadBalancerStats>({
+    queryKey: ['load-balancer-stats', id, period, null],
+    queryFn: async () => (await api.get(`/load-balancers/${id}/stats`, { params: { range: period } })).data,
+    enabled: Boolean(id),
     placeholderData: keepPreviousData,
-    refetchInterval: !pollingPaused && (range === '1h' || range === '24h') ? 60_000 : false,
+    refetchInterval: !pollingPaused && (period === '1h' || period === '24h') ? 60_000 : false,
   })
 
   const formatMoment = (iso: string | null) =>
     iso ? new Date(iso).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12 }) : '—'
 
-  const all = stats?.interfaces ?? []
-  // Si la interfaz elegida deja de estar configurada se vuelve a "Todas".
-  const activeFilter = ['all', 'wan', 'lan'].includes(filter) || all.some((i) => i.name === filter) ? filter : 'all'
-  const visible = visibleInterfaces(all, activeFilter)
-  const summed = summedInterfaces(all, activeFilter)
+  const deviceAvailability = overview?.availability
+  const deviceOutages = deviceAvailability?.recent_outages ?? []
+  const routers = overview?.routers ?? []
+  const routersDown = routers.filter((r) => r.status && r.status !== 'online').length
+  const clientsTotal = overview?.clients_total ?? 0
 
-  const liveSeries = (items: InterfaceStats[]): TrafficDataPoint[] =>
-    history.samples.map((sample) => {
-      const rates = sumLiveRates(items, sample.interfaces)
-      return { timestamp: sample.at, rx_rate: rates?.download ?? null, tx_rate: rates?.upload ?? null }
-    })
-  const seriesFor = (items: InterfaceStats[]) =>
-    period === 'live' ? liveSeries(items) : stats ? periodSeries(stats, items) : []
-
-  const chart = seriesFor(summed)
-  const spanHours = stats ? (new Date(stats.end).getTime() - new Date(stats.start).getTime()) / 3_600_000 : 0
-  const chartRange = period === 'live' ? 'live' : spanHours <= 48 ? '24h' : '30d'
-
-  const current = sumLiveRates(summed, interfaces)
-  const total = (key: 'download_bytes' | 'upload_bytes') => summed.reduce((acc, i) => acc + i[key], 0)
-  const peak = summed.reduce<InterfaceStats | null>(
-    (best, i) => ((i.download_peak_bps ?? -1) > (best?.download_peak_bps ?? -1) ? i : best), null,
-  )
-  const measured = summed.filter((i) => i.availability_pct !== null)
-  const availability = measured.length
-    ? measured.reduce((acc, i) => acc + (i.availability_pct ?? 0), 0) / measured.length
+  const configured = stats?.interfaces ?? []
+  const wanConfigured = configured.filter((i) => i.role === 'wan')
+  const measuredLinks = (wanConfigured.length > 0 ? wanConfigured : configured).filter((i) => i.availability_pct !== null)
+  const avgLinkAvailability = measuredLinks.length
+    ? measuredLinks.reduce((acc, i) => acc + (i.availability_pct ?? 0), 0) / measuredLinks.length
     : null
-  const periodLabel = period === 'live' ? 'última hora' : 'del periodo'
+  const totalPortOutages = configured.reduce((acc, i) => acc + i.outages, 0)
 
-  const summedNote = summed.length > 1
-    ? `Suma de ${summed.map((i) => i.label || i.name).join(', ')}`
-    : summed[0] ? summed[0].label || summed[0].name : ''
+  const wanLinks = lb.wan_links ?? []
+  const wanUpCount = wanLinks.filter((w) => {
+    const live = interfaces.find((i) => i.name === w.interface)
+    return live?.running && !live.disabled
+  }).length
+  const runningPortsCount = interfaces.filter((i) => i.running && !i.disabled).length
 
   return (
-    <div className="space-y-5">
-      {/* Filtros: una sola fila sobre todo lo que afectan */}
-      <div className="glass-card p-4 flex flex-wrap items-center gap-3">
-        <div className="flex flex-wrap gap-1" role="group" aria-label="Periodo">
-          {PERIODS.map((p) => (
+    <div className={`space-y-6 transition-opacity ${isPlaceholderData ? 'opacity-60' : ''}`}>
+      {/* Encabezado y selector de periodo (mismo patrón que Estadísticas de Router) */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-sm font-semibold text-foreground">Resumen del balanceador</h2>
+        <div className="inline-flex rounded-lg border border-border bg-secondary/30 p-0.5" role="tablist" aria-label="Periodo">
+          {LB_PERIOD_OPTIONS.map((option) => (
             <button
-              key={p.id}
+              key={option.id}
               type="button"
-              aria-pressed={period === p.id}
-              onClick={() => setPeriod(p.id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${period === p.id
+              role="tab"
+              aria-selected={period === option.id}
+              onClick={() => setPeriod(option.id)}
+              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${period === option.id
                 ? 'bg-brand-500/20 text-brand-400'
-                : 'text-muted-foreground hover:text-foreground hover:bg-secondary/60'}`}
+                : 'text-muted-foreground hover:text-foreground'}`}
             >
-              {p.label}
+              {option.label}
             </button>
           ))}
         </div>
-        <select
-          aria-label="Interfaces"
-          value={activeFilter}
-          onChange={(e) => setFilter(e.target.value)}
-          className="input-field w-auto text-xs py-1.5 ml-auto"
-        >
-          <option value="all">Todas las interfaces</option>
-          <option value="wan">Solo WAN</option>
-          <option value="lan">Solo LAN</option>
-          {all.map((i) => (
-            <option key={i.name} value={i.name}>{ROLE_LABEL[i.role]} · {i.label ? `${i.label} (${i.name})` : i.name}</option>
-          ))}
-        </select>
-        {period === 'custom' && (
-          <form
-            className="w-full flex flex-wrap items-end gap-3"
-            onSubmit={(e) => {
-              e.preventDefault()
-              setCustom({ start: new Date(draft.start).toISOString(), end: new Date(draft.end).toISOString() })
-            }}
-          >
-            {(['start', 'end'] as const).map((key) => (
-              <label key={key} className="text-xs text-muted-foreground space-y-1">
-                <span className="block">{key === 'start' ? 'Desde' : 'Hasta'}</span>
-                <input
-                  type="datetime-local"
-                  required
-                  value={draft[key]}
-                  onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
-                  className="input-field text-xs py-1.5"
-                />
-              </label>
-            ))}
-            <button type="submit" className="btn-secondary text-xs py-1.5 px-3">Consultar</button>
-          </form>
-        )}
       </div>
 
+      {/* Tarjetas de salud y alcance */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <SummaryCard
+          label={`Disponibilidad · ${periodLabel}`}
+          hint={deviceAvailability
+            ? (deviceAvailability.outages
+              ? `${deviceAvailability.outages} caída${deviceAvailability.outages === 1 ? '' : 's'} · ${formatDuration(deviceAvailability.down_seconds)}`
+              : 'Sin caídas del equipo')
+            : 'Midiendo conectividad'}
+        >
+          <span className={availabilityTone(deviceAvailability?.availability_pct)}>
+            {deviceAvailability?.availability_pct == null ? '—' : `${deviceAvailability.availability_pct}%`}
+          </span>
+        </SummaryCard>
+
+        <SummaryCard
+          label="Tiempo activo"
+          hint={lb.ros_version ? `RouterOS ${lb.ros_version}${lb.hw_model ? ` · ${lb.hw_model}` : ''}` : 'Desde el último reinicio'}
+        >
+          {lb.uptime ? formatUptime(lb.uptime) : '—'}
+        </SummaryCard>
+
+        <SummaryCard
+          label={`Estabilidad de enlaces · ${periodLabel}`}
+          hint={wanLinks.length > 0
+            ? `${wanUpCount} de ${wanLinks.length} WAN con enlace · ${totalPortOutages} caída${totalPortOutages === 1 ? '' : 's'} de puerto`
+            : `${runningPortsCount} de ${interfaces.length} puertos activos`}
+        >
+          <span className={availabilityTone(avgLinkAvailability)}>
+            {avgLinkAvailability !== null
+              ? `${avgLinkAvailability.toFixed(2)}%`
+              : wanLinks.length > 0
+                ? `${wanUpCount}/${wanLinks.length}`
+                : interfaces.length > 0
+                  ? `${runningPortsCount}/${interfaces.length}`
+                  : '—'}
+          </span>
+        </SummaryCard>
+
+        <SummaryCard
+          label="Alcance aguas abajo"
+          hint={overview
+            ? `${clientsTotal} cliente${clientsTotal === 1 ? '' : 's'} detrás${routersDown ? ` · ${routersDown} router${routersDown === 1 ? '' : 's'} sin línea` : ''}`
+            : 'Calculando alcance'}
+        >
+          {overview ? `${routers.length} router${routers.length === 1 ? '' : 's'}` : '—'}
+        </SummaryCard>
+      </div>
+
+      {/* Salud y disponibilidad por interfaz */}
       {isError ? (
-        <Message icon={<AlertCircle className="w-8 h-8 text-destructive" />}>
-          {(error as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail?.toString()
-            || 'No se pudieron cargar las estadísticas.'}
-        </Message>
-      ) : period === 'custom' && !custom ? (
-        <Message icon={<BarChart3 className="w-8 h-8 opacity-40" />}>Elige las fechas y pulsa Consultar.</Message>
-      ) : isLoading || !stats ? (
-        <Message icon={<Loader2 className="w-8 h-8 animate-spin" />}>Cargando estadísticas...</Message>
-      ) : all.length === 0 ? (
-        <Message icon={<BarChart3 className="w-8 h-8 opacity-40" />}>
-          No hay interfaces configuradas. Se configuran con el botón Balancear.
-        </Message>
-      ) : (
-        <div className={`space-y-5 transition-opacity ${isPlaceholderData ? 'opacity-50' : ''}`}>
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-            <Tile label="Tráfico actual" value={current ? `↓ ${formatSpeed(current.download)}` : '—'} detail={current ? `↑ ${formatSpeed(current.upload)}` : 'Sin lectura'} />
-            <Tile label={`Consumo ${periodLabel}`} value={formatBytes(total('download_bytes') + total('upload_bytes'))} detail={`↓ ${formatBytes(total('download_bytes'))} · ↑ ${formatBytes(total('upload_bytes'))}`} />
-            <Tile
-              label="Pico de descarga"
-              value={peak?.download_peak_bps != null ? formatSpeed(peak.download_peak_bps) : '—'}
-              detail={peak?.download_peak_at ? `${peak.label || peak.name} · ${formatMoment(peak.download_peak_at)}` : 'Sin datos'}
-            />
-            <Tile label="Disponibilidad" value={availability === null ? '—' : `${availability.toFixed(2)}%`} detail={measured.length > 1 ? 'Promedio de las interfaces' : 'Tiempo activo con datos'} />
-            <Tile
-              label="Caídas"
-              value={String(summed.reduce((acc, i) => acc + i.outages, 0))}
-              detail={`Tiempo caído: ${formatDuration(summed.reduce((acc, i) => acc + i.down_seconds, 0))}`}
-            />
-          </div>
-
+        <div className="glass-card p-6 flex items-center gap-2 text-xs text-destructive">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>
+            {(error as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail?.toString()
+              || 'No se pudo cargar la disponibilidad por interfaz.'}
+          </span>
+        </div>
+      ) : configured.length > 0 ? (
+        <>
           <section className="glass-card p-5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-semibold text-foreground">Tráfico</h3>
-                <p className="text-[11px] text-muted-foreground">{summedNote}</p>
-              </div>
-              <div className="flex gap-3 text-[11px] text-muted-foreground">
-                <span><span className="inline-block w-2 h-2 rounded-full bg-cyan-400 mr-1" />Descarga</span>
-                <span><span className="inline-block w-2 h-2 rounded-full bg-violet-400 mr-1" />Subida</span>
-              </div>
-            </div>
-            {chart.some((d) => d.rx_rate !== null) ? (
-              <TrafficChart data={chart} range={chartRange} height={280} animate={false} />
-            ) : (
-              <p className="py-16 text-center text-xs text-muted-foreground">
-                {period === 'live' ? 'Esperando lecturas del equipo...' : 'Sin datos en este periodo.'}
+            <div>
+              <h3 className="text-sm font-semibold text-foreground">Disponibilidad por interfaz · {periodLabel}</h3>
+              <p className="text-[11px] text-muted-foreground">
+                Tiempo con enlace activo, caídas registradas y cobertura de monitoreo de cada puerto configurado.
               </p>
-            )}
+            </div>
+            <div className="overflow-x-auto">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Interfaz</th>
+                    <th>Rol</th>
+                    <th>Estado actual</th>
+                    <th>Disponibilidad</th>
+                    <th>Caídas</th>
+                    <th>Tiempo caído</th>
+                    <th className="hidden sm:table-cell">Cobertura</th>
+                  </tr>
+                </thead>
+                <tbody className="text-xs">
+                  {configured.map((item) => {
+                    const live = interfaces.find((i) => i.name === item.name)
+                    return (
+                      <tr key={item.name}>
+                        <td>
+                          <div className="font-semibold text-foreground">{item.label || item.name}</div>
+                          <div className="font-mono text-[11px] text-muted-foreground">
+                            {item.name}{live?.address ? ` · ${live.address}` : ''}
+                          </div>
+                        </td>
+                        <td className="text-muted-foreground">{ROLE_LABEL[item.role]}</td>
+                        <td>
+                          {live ? (
+                            <PortStatusBadge running={live.running} disabled={live.disabled} />
+                          ) : (
+                            <span className="text-muted-foreground">Sin dato</span>
+                          )}
+                        </td>
+                        <td className={`font-mono font-semibold ${availabilityTone(item.availability_pct)}`}>
+                          {item.availability_pct === null ? '—' : `${item.availability_pct}%`}
+                        </td>
+                        <td className="font-mono text-foreground">{item.outages}</td>
+                        <td className="font-mono text-muted-foreground">
+                          {item.down_seconds ? formatDuration(item.down_seconds) : '0'}
+                        </td>
+                        <td className="hidden sm:table-cell font-mono text-muted-foreground">{item.coverage_pct}%</td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
           </section>
-
-          {(activeFilter === 'all' || activeFilter === 'wan') && stats.wan_share.length > 0 && (
-            <WanShareCard shares={stats.wan_share} periodLabel={periodLabel} />
-          )}
-
-          <ConsumptionCard
-            consumption={stats.consumption}
-            items={summed}
-            allNames={all.map((i) => i.name)}
-            periodLabel={periodLabel}
-            hour12={hour12}
-          />
-
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {visible.map((item) => (
-              <InterfaceStatsCard
-                key={item.name}
-                item={item}
-                live={interfaces.find((i) => i.name === item.name)}
-                series={seriesFor([item])}
-                formatMoment={formatMoment}
-              />
-            ))}
-          </div>
-
           <OutagesCard
-            outages={stats.outages.filter((o) => visible.some((i) => i.name === o.interface))}
-            items={all}
+            outages={stats?.outages ?? []}
+            items={configured}
             periodLabel={periodLabel}
             formatMoment={formatMoment}
           />
+        </>
+      ) : interfaces.length > 0 ? (
+        <section className="glass-card p-5 space-y-3">
+          <div>
+            <h3 className="text-sm font-semibold text-foreground">Estado de puertos detectados</h3>
+            <p className="text-[11px] text-muted-foreground">
+              Estado actual de las interfaces del equipo. Si configuras los enlaces WAN y LAN en Ajustes, se medirá la disponibilidad histórica por rol.
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Interfaz</th>
+                  <th>Dirección IP</th>
+                  <th>Gateway</th>
+                  <th>Estado</th>
+                </tr>
+              </thead>
+              <tbody className="text-xs font-mono">
+                {interfaces.map((iface) => (
+                  <tr key={iface.name}>
+                    <td className="font-semibold text-foreground">{iface.name}</td>
+                    <td className="text-muted-foreground">{iface.address || '—'}</td>
+                    <td className="text-muted-foreground">{iface.gateway || '—'}</td>
+                    <td className="font-sans">
+                      <PortStatusBadge running={iface.running} disabled={iface.disabled} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
+
+      {/* Caídas generales de conectividad del balanceador */}
+      <section className="glass-card p-5 space-y-3">
+        <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+          <PlugZap className="h-4 w-4 text-brand-400" /> Caídas del equipo · {periodLabel}
+        </h3>
+        {deviceAvailability?.availability_pct === null ? (
+          <p className="py-6 text-center text-xs text-muted-foreground">
+            Aún no hay historial de conexión suficiente para medir la disponibilidad del equipo.
+          </p>
+        ) : deviceOutages.length === 0 ? (
+          <p className="py-6 text-center text-xs text-emerald-400">Sin caídas del equipo en este periodo.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Inicio</th>
+                  <th>Fin</th>
+                  <th>Duración</th>
+                </tr>
+              </thead>
+              <tbody className="font-mono text-xs">
+                {deviceOutages.map((outage) => (
+                  <tr key={outage.started_at}>
+                    <td>{formatMoment(outage.started_at)}</td>
+                    <td>{outage.ongoing ? <span className="text-red-400 font-sans">En curso</span> : formatMoment(outage.ended_at)}</td>
+                    <td className="text-foreground">{formatDuration(outage.duration_seconds)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+      {/* Routers aguas abajo y clientes que dependen del balanceador */}
+      <section className="glass-card p-5 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+              <Waypoints className="h-4 w-4 text-brand-400" /> Routers conectados ({routers.length})
+            </h3>
+            <p className="text-[11px] text-muted-foreground">
+              Equipos aguas abajo y distribución de clientes que dependen de este balanceador.
+            </p>
+          </div>
         </div>
-      )}
+        {routers.length === 0 ? (
+          <p className="py-4 text-center text-xs text-muted-foreground">
+            Ningún router declara colgar de este balanceador todavía.
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Router</th>
+                  <th>IP / Red LAN</th>
+                  <th>Clientes</th>
+                  <th className="hidden sm:table-cell">Estáticos · PPPoE</th>
+                  <th>Estado</th>
+                </tr>
+              </thead>
+              <tbody className="text-xs">
+                {routers.map((router) => {
+                  const networkIp = router.link_info?.child_ip || router.lan_ip || router.ip
+                  return (
+                    <tr key={router.id}>
+                      <td>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Link to={`/routers/${router.id}`} className="font-semibold text-foreground hover:underline">
+                            {router.name}
+                          </Link>
+                          <AccessTypeBadge type={router.access_type} />
+                        </div>
+                      </td>
+                      <td className="font-mono text-muted-foreground">
+                        <span>{networkIp}</span>
+                        {router.link_info?.lan_name && (
+                          <span className="ml-1.5 rounded border border-violet-400/30 bg-violet-500/10 px-1.5 py-0.5 font-sans text-[10px] text-violet-300">
+                            {router.link_info.lan_name}
+                          </span>
+                        )}
+                      </td>
+                      <td className="font-mono font-semibold text-foreground">{router.clients}</td>
+                      <td className="hidden sm:table-cell font-mono text-muted-foreground">
+                        {router.static} · {router.pppoe}
+                      </td>
+                      <td>
+                        {router.status ? <RouterStatusBadge status={router.status as BadgeStatus} size="sm" /> : '—'}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </div>
   )
 }
 
-function Tile({ label, value, detail }: { label: string; value: string; detail: string }) {
+function SummaryCard({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) {
   return (
-    <div className="glass-card p-4">
-      <p className="text-[11px] uppercase tracking-wider text-muted-foreground">{label}</p>
-      <p className="text-lg font-semibold text-foreground mt-1">{value}</p>
-      <p className="text-[11px] text-muted-foreground mt-0.5">{detail}</p>
-    </div>
-  )
-}
-
-function Message({ icon, children }: { icon: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <div className="glass-card p-10 flex flex-col items-center gap-2 text-center text-sm text-muted-foreground">
-      {icon}
-      <p>{children}</p>
+    <div className="glass-card p-4 space-y-1">
+      <p className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</p>
+      <div className="text-lg font-semibold text-foreground font-mono leading-tight">{children}</div>
+      {hint && <p className="text-[11px] text-muted-foreground">{hint}</p>}
     </div>
   )
 }

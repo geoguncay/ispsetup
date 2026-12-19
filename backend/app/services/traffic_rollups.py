@@ -613,6 +613,34 @@ def bucket_totals(db: Session, a: datetime, b: datetime,
     return out
 
 
+def router_split_buckets(db: Session, a: datetime, b: datetime,
+                         router_id: uuid.UUID) -> list[tuple[datetime, int, int]] | None:
+    """
+    (inicio del bucket, bytes de bajada, bytes de subida) de un router en [a, b], exactos, con la
+    misma segmentación que `bucket_totals` (suma de clientes). None si todavía no hay rollup.
+    """
+    wm_1h, wm_5m = get_watermark(db, KEY_1H), get_watermark(db, KEY_5M)
+    if wm_5m is None:
+        return None
+    out: list[tuple[datetime, int, int]] = []
+    parts = segments(a, b, wm_1h, wm_5m)
+    for index, (res, x, y) in enumerate(parts):
+        last_raw = res == 0 and index == len(parts) - 1
+        if res == 0:
+            bucket = bucket_expr(db, TS.timestamp, RES_5M)
+            upper = TS.timestamp <= y if last_raw else TS.timestamp < y
+            stmt = (select(bucket, func.sum(TS.rx_delta_bytes), func.sum(TS.tx_delta_bytes))
+                    .where(TS.client_id.is_not(None), TS.timestamp >= x, upper, TS.router_id == router_id)
+                    .group_by(bucket))
+        else:
+            stmt = (select(RR.bucket, func.sum(RR.rx_bytes), func.sum(RR.tx_bytes))
+                    .where(RR.resolution == res, RR.bucket >= x, RR.bucket < y, RR.router_id == router_id)
+                    .group_by(RR.bucket))
+        for bucket_value, rx, tx in db.execute(stmt).all():
+            out.append((aware(_to_dt(bucket_value)), int(rx or 0), int(tx or 0)))
+    return out
+
+
 def totals_by_hour_of_day(db: Session, a: datetime, b: datetime) -> dict[int, int] | None:
     """Bytes (rx + tx) por hora del día (UTC) en [a, b], exactos. None si todavía no hay rollup."""
     buckets = bucket_totals(db, a, b)

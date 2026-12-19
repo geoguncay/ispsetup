@@ -3,7 +3,7 @@ import { formatBytes } from '@/pages/devices/shared/formatBytes'
 import { PortStatusBadge } from '../PortStatusBadge'
 import type { LbInterface } from '../types'
 import { Sparkline } from './Sparkline'
-import { formatDuration, liveRates, ROLE_LABEL, type InterfaceStats } from './statsData'
+import { liveRates, ROLE_LABEL, type InterfaceStats } from './statsData'
 
 interface InterfaceStatsCardProps {
   item: InterfaceStats
@@ -12,6 +12,7 @@ interface InterfaceStatsCardProps {
   formatMoment: (iso: string | null) => string
 }
 
+/** Tarjeta de tráfico por interfaz: tasa actual, minigráfica, consumo, promedio y picos del periodo. */
 export function InterfaceStatsCard({ item, live, series, formatMoment }: InterfaceStatsCardProps) {
   const rates = liveRates(item, live)
   const hasData = item.download_avg_bps !== null
@@ -70,14 +71,6 @@ export function InterfaceStatsCard({ item, live, series, formatMoment }: Interfa
               />
             </tbody>
           </table>
-          <dl className="grid grid-cols-3 gap-2 border-t border-border/40 pt-2 text-center">
-            <Figure label="Activo" value={item.availability_pct === null ? '—' : `${item.availability_pct}%`} />
-            <Figure label="Caídas" value={String(item.outages)} />
-            <Figure label="Tiempo caído" value={item.down_seconds ? formatDuration(item.down_seconds) : '0'} />
-          </dl>
-          {item.coverage_pct < 95 && (
-            <p className="text-[11px] text-muted-foreground">Hay datos del {item.coverage_pct}% del periodo.</p>
-          )}
         </>
       ) : (
         <p className="py-6 text-center text-xs text-muted-foreground">Sin datos en este periodo.</p>
@@ -99,14 +92,5 @@ function Row({ label, down, up, downTitle, upTitle }: {
       <td className="text-right" title={downTitle}>{down}</td>
       <td className="text-right" title={upTitle}>{up}</td>
     </tr>
-  )
-}
-
-function Figure({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <dt className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</dt>
-      <dd className="text-sm font-semibold text-foreground">{value}</dd>
-    </div>
   )
 }

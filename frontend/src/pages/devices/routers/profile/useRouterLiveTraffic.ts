@@ -7,12 +7,10 @@ const HISTORY_POINTS = 60
 
 /**
  * Ranking en vivo de clientes por consumo y bytes del bridge, vía WebSocket
- * del canal de tráfico del router. Solo se conecta si el router ya tiene
- * sus ajustes operativos configurados.
+ * del canal de tráfico del router.
  */
 export function useRouterLiveTraffic(
   routerId: string | undefined,
-  settingsConfigured: boolean | undefined,
   trafficAccounting: string | undefined,
 ) {
   const [liveClients, setLiveClients] = useState<any[]>([])
@@ -21,7 +19,7 @@ export function useRouterLiveTraffic(
   const [bridgeBytes, setBridgeBytes] = useState<{ rx: number; tx: number } | null>(null)
 
   useEffect(() => {
-    if (settingsConfigured !== true) return
+    if (!routerId) return
 
     const wsUrl = (() => {
       const token = localStorage.getItem('access_token') || ''
@@ -82,7 +80,7 @@ export function useRouterLiveTraffic(
     return () => {
       ws.close()
     }
-  }, [routerId, settingsConfigured, trafficAccounting])
+  }, [routerId, trafficAccounting])
 
   return { liveClients, bridgeBytes, interfaceRates, interfaceHistory }
 }
