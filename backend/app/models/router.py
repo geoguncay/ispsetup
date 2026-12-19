@@ -45,7 +45,7 @@ class Router(Base):
         String(30), nullable=False, default="none_api", server_default="none_api"
     )
     traffic_accounting: Mapped[str] = mapped_column(
-        String(30), nullable=False, default="traffic_flow", server_default="traffic_flow"
+        String(30), nullable=False, default="api", server_default="api"
     )
     speed_control_type: Mapped[str] = mapped_column(
         String(30), nullable=False, default="simple_queues", server_default="simple_queues"

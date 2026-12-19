@@ -5,6 +5,7 @@ export const SECURITY_MODE_LABELS: Record<string, string> = {
 }
 
 export const TRAFFIC_ACCOUNTING_LABELS: Record<string, string> = {
+  api: 'API RouterOS',
   traffic_flow: 'Traffic Flow',
   queue_accounting: 'Colas / Queue accounting',
   none: 'Ninguno',

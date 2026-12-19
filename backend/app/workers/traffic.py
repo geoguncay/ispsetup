@@ -19,6 +19,7 @@ from app.models.static_ip import StaticIP
 from app.models.client import Client
 from app.models.router_poll_tick import RouterPollTick
 from app.models.traffic_sample import TrafficSample
+from app.models.app_usage_sample import AppUsageSample
 from app.core.redis import new_cache_client
 from app.workers.celery_app import celery_app
 from app.workers.locks import single_instance
@@ -28,8 +29,10 @@ from app.services.router.operation_profiles import PPP_MODES
 from app.services import traffic_metrics
 from app.services.traffic_retention import run_retention
 from app.services.traffic_rollups import run_rollup
-from app.services.partitions import ensure_partition_exists, ensure_partitions_ahead  # noqa: F401  (re-export)
+from app.services.partitions import APP_TABLE, ensure_partition_exists, ensure_partitions_ahead  # noqa: F401  (re-export)
 from app.services.router.router_pool import router_pool
+from app.services.apps.catalog import classify
+from app.services.apps.dns_cache import read_dns_cache
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +53,10 @@ class PollResult:
     duration_ms: int | None = None
     # {ip: client_id} de las sesiones PPPoE activas; None si no se pudo leer o el router no usa PPP.
     ppp_sessions: dict[str, uuid.UUID] | None = None
+    # Modo 'api': contadores acumulados por conexión del router (ver read_connection_counters).
+    connection_counters: list[dict] = field(default_factory=list)
+    # Modo 'api': {ip: dominio} de la caché DNS del router en este tick.
+    dns_map: dict[str, str] = field(default_factory=dict)
 
 
 # Nombre de la cola dinámica que RouterOS crea por sesión PPPoE: "<pppoe-usuario>".
@@ -65,6 +72,167 @@ def read_ppp_sessions(api, router: Router, pppoe_users_map: dict) -> dict[str, u
         if client_id and address:
             sessions[address] = client_id
     return sessions
+
+
+def _split_address(value: str) -> tuple[str, int | None]:
+    """Separa 'ip:puerto' (o '[ipv6]:puerto') en (ip, puerto). Sin puerto devuelve (valor, None)."""
+    if value.startswith("[") and "]" in value:
+        host, _, rest = value[1:].partition("]")
+        port = rest.lstrip(":")
+        return host, int(port) if port.isdigit() else None
+    if value.count(":") == 1:
+        host, _, port = value.partition(":")
+        return host, int(port) if port.isdigit() else None
+    return value, None
+
+
+def read_connection_counters(
+    api, router: Router, static_ips_map: dict, ppp_sessions: dict | None,
+    dns_map: dict[str, str] | None = None,
+) -> list[dict]:
+    """
+    Modo 'api': contadores acumulados de las conexiones del firewall cuyo origen es un cliente.
+
+    RouterOS mantiene `orig-bytes` (lo que envía el cliente) y `repl-bytes` (lo que recibe)
+    por cada conexión. Solo se conservan las conexiones iniciadas desde una IP de cliente
+    conocida (IP estática o sesión PPPoE activa). Cada conexión se clasifica en una app
+    (catálogo por dominio de `dns_map`, o por puerto de destino).
+    """
+    counters: list[dict] = []
+    ppp_sessions = ppp_sessions or {}
+    dns_map = dns_map or {}
+    for conn in api.path('/ip/firewall/connection'):
+        conn_id = conn.get('.id')
+        src = str(conn.get('src-address', ''))
+        # src-address llega como "ip:puerto" (IPv4), a veces solo "ip". IPv6 se omite.
+        if not conn_id or src.count(':') > 1:
+            continue
+        ip = src.split(':', 1)[0]
+        client_id = static_ips_map.get((router.id, ip)) or ppp_sessions.get(ip)
+        if not client_id:
+            continue
+        try:
+            orig = int(conn.get('orig-bytes', 0) or 0)
+            repl = int(conn.get('repl-bytes', 0) or 0)
+        except (TypeError, ValueError):
+            continue
+        dst_ip, dst_port = _split_address(str(conn.get('dst-address', '')))
+        protocol = str(conn.get('protocol', '') or '') or None
+        app, category = classify(dns_map.get(dst_ip), protocol, dst_port, dst_ip)
+        counters.append({
+            "id": conn_id, "client_id": client_id, "orig": orig, "repl": repl,
+            "app": app, "category": category,
+        })
+    return counters
+
+
+def aggregate_app_usage(counters: list[dict]) -> list[dict]:
+    """Suma los deltas de cada conexión por (cliente, app). Requiere `up_delta`/`down_delta`."""
+    totals: dict[tuple, dict] = {}
+    for c in counters:
+        if "up_delta" not in c:
+            continue
+        key = (str(c["client_id"]), c["app"])
+        row = totals.setdefault(key, {
+            "client_id": str(c["client_id"]), "app": c["app"], "category": c["category"],
+            "tx_bytes": 0, "rx_bytes": 0,
+        })
+        row["tx_bytes"] += c["up_delta"]
+        row["rx_bytes"] += c["down_delta"]
+    return list(totals.values())
+
+
+CONN_BYTES_KEY = "router:conn_bytes:{router_id}"
+CONN_BYTES_TTL_SECONDS = 86400
+
+
+APP_USAGE_KEY = "router:app_usage:{router_id}"
+APP_USAGE_TTL_SECONDS = 120
+
+
+async def store_app_usage(redis_conn, router_id: uuid.UUID, rows: list[dict], now: datetime) -> None:
+    """Guarda el uso por app del último tick (cliente, app, bytes). Es una muestra, no histórico."""
+    try:
+        await redis_conn.setex(
+            APP_USAGE_KEY.format(router_id=router_id),
+            APP_USAGE_TTL_SECONDS,
+            json.dumps({"ts": now.timestamp(), "apps": rows}),
+        )
+    except Exception as exc:
+        logger.warning(f"No se pudo guardar el uso por app del router {router_id}: {exc}")
+
+
+async def calculate_connection_deltas(
+    router_id: uuid.UUID, counters: list[dict], now: datetime, redis_conn
+) -> list[dict]:
+    """
+    Convierte los contadores por conexión en volumen transferido por cliente desde el tick anterior.
+
+    - Conexión ya vista en el tick anterior: delta = contador actual - contador anterior.
+    - Conexión nueva desde el tick anterior: todo su contador es tráfico nuevo, se suma entero.
+    - Primer tick del router (sin estado): no hay base, se registra estado y no se suma nada,
+      así no se importa el histórico de conexiones abiertas.
+    - Conexión que cierra entre dos ticks: su último tramo se pierde (limitación del modo).
+    """
+    now_ts = now.timestamp()
+    key = CONN_BYTES_KEY.format(router_id=router_id)
+
+    previous: dict = {}
+    prev_ts: float | None = None
+    raw = await redis_conn.get(key)
+    if raw:
+        try:
+            state = json.loads(raw)
+            previous = state.get("conns", {})
+            prev_ts = state.get("ts")
+        except (TypeError, ValueError, json.JSONDecodeError):
+            previous, prev_ts = {}, None
+    first_tick = not raw
+
+    totals: dict = {}
+    current: dict = {}
+    for c in counters:
+        conn_id = c["id"]
+        current[conn_id] = [c["orig"], c["repl"]]
+        if first_tick:
+            up, down = 0, 0
+        elif conn_id in previous:
+            p_orig, p_repl = previous[conn_id]
+            up = c["orig"] - p_orig if c["orig"] >= p_orig else c["orig"]
+            down = c["repl"] - p_repl if c["repl"] >= p_repl else c["repl"]
+        else:
+            up, down = c["orig"], c["repl"]
+
+        c["up_delta"], c["down_delta"] = up, down
+        agg = totals.setdefault(c["client_id"], [0, 0])
+        agg[0] += up
+        agg[1] += down
+
+    await redis_conn.setex(
+        key,
+        CONN_BYTES_TTL_SECONDS,
+        json.dumps({"ts": now_ts, "conns": current}),
+    )
+
+    elapsed = (now_ts - prev_ts) if prev_ts else 0
+    samples: list[dict] = []
+    for client_id, (up, down) in totals.items():
+        # up = bytes enviados por el cliente (tx); down = recibidos (rx), igual que en colas.
+        rx_rate = int(down * 8 / elapsed) if elapsed > 0.1 else 0
+        tx_rate = int(up * 8 / elapsed) if elapsed > 0.1 else 0
+        samples.append({
+            "router_id": router_id,
+            "client_id": client_id,
+            "name": None,
+            "rx_bytes": down,
+            "tx_bytes": up,
+            "rx_rate": rx_rate,
+            "tx_rate": tx_rate,
+            "timestamp": now,
+            "rx_delta_bytes": down,
+            "tx_delta_bytes": up,
+        })
+    return samples
 
 
 def sync_poll_router(
@@ -90,12 +258,9 @@ def sync_poll_router(
                 except Exception as ep:
                     logger.error(f"Error al consultar sesiones PPPoE en {router.name}: {ep}")
 
-            # 1. Obtener Simple Queues (Tráfico de Clientes)
-            # En modo 'traffic_flow' el colector NetFlow (app.services.netflow)
-            # ya reporta el tráfico por cliente a partir de lo que el propio
-            # router exporta; sondear Simple Queues aquí duplicaría/mezclaría
-            # esas muestras, así que se omite para esos MikroTik.
-            if router.traffic_accounting != 'traffic_flow':
+            # 1. Obtener Simple Queues (Tráfico de Clientes), solo en modo 'queue_accounting'.
+            # 'traffic_flow' lo reporta el colector NetFlow y 'api' lee las conexiones (paso 1b).
+            if router.traffic_accounting == 'queue_accounting':
                 try:
                     queues = list(api.path('/queue/simple'))
                     for q in queues:
@@ -146,6 +311,23 @@ def sync_poll_router(
                     result.error = "queues"
                     logger.error(f"Error al consultar colas en {router.name}: {eq}")
 
+            # 1b. Modo 'api': bytes por cliente desde las conexiones del firewall. No requiere
+            # colas, NetFlow ni la IP de ISPSETUP en el router.
+            if router.traffic_accounting == 'api':
+                # La caché DNS solo da nombres a la clasificación de apps: si falla, el tick sigue
+                # y las conexiones se clasifican por puerto.
+                try:
+                    result.dns_map = read_dns_cache(api)
+                except Exception as edns:
+                    logger.warning(f"No se pudo leer la caché DNS de {router.name}: {edns}")
+                try:
+                    result.connection_counters = read_connection_counters(
+                        api, router, static_ips_map, result.ppp_sessions, result.dns_map
+                    )
+                except Exception as ec:
+                    result.error = "connections"
+                    logger.error(f"Error al consultar conexiones en {router.name}: {ec}")
+
             # 2. Obtener Interfaces (Consumo Global)
             try:
                 iface_list = list(api("/interface/print"))
@@ -170,8 +352,8 @@ def sync_poll_router(
                 result.error = result.error or "interfaces"
                 logger.error(f"Error al consultar interfaces en {router.name}: {ei}")
 
-            # Cobertura de clientes: solo las colas importan (en modo traffic_flow no se leen).
-            result.ok = result.error != "queues"
+            # Cobertura de clientes: solo fallan si no se pudo leer lo que mide el modo del router.
+            result.ok = result.error not in ("queues", "connections")
 
     except Exception as e:
         logger.error(f"Fallo de conexión al colectar tráfico en router {router.name}: {e}")
@@ -326,6 +508,7 @@ def poll_traffic():
     try:
         # Asegurar partición de este mes
         ensure_partition_exists(db, now)
+        ensure_partition_exists(db, now, APP_TABLE)
 
         # Cargar routers activos. Los de registro "Ninguno" no se sondean: no se abre conexión
         # ni se guardan muestras ni latidos para ellos.
@@ -351,6 +534,12 @@ def poll_traffic():
         static_ips_map = {
             (router_id, ip): client_id
             for router_id, ip, client_id in static_ips
+        }
+        # Nombre visible de cada cliente activo: lo usa el mensaje en vivo cuando la muestra no trae nombre
+        # (el modo 'api' mide por conexión y no conoce el nombre).
+        client_names = {
+            str(client_id): full_name
+            for client_id, full_name in db.query(Client.id, Client.full_name).filter(Client.active == True).all()
         }
         pppoe_users_map = {
             (router_id, username): client_id
@@ -380,6 +569,7 @@ def poll_traffic():
                 results = await asyncio.gather(*tasks, return_exceptions=True)
                 
                 db_records = []
+                app_records: list[dict] = []
                 tick_records = []
                 published_clients = 0
                 published_interfaces = 0
@@ -413,13 +603,39 @@ def poll_traffic():
                         except Exception as ppp_err:
                             logger.warning(f"No se pudieron guardar las sesiones PPPoE de {r.name}: {ppp_err}")
                     client_samples, interface_samples = result.client_samples, result.interface_samples
-                    published_clients += len(client_samples)
 
-                    # Convertir los contadores acumulados de las colas en volumen
-                    # transferido durante este tick.
-                    client_samples = await calculate_client_deltas(
-                        r.id, client_samples, now, local_redis
-                    )
+                    if r.traffic_accounting == 'api':
+                        # Si no se pudieron leer las conexiones, no se toca el estado guardado:
+                        # así el siguiente tick no suma de golpe el tráfico de todo el intervalo.
+                        if result.error != "connections":
+                            client_samples = await calculate_connection_deltas(
+                                r.id, result.connection_counters, now, local_redis
+                            )
+                            app_rows = aggregate_app_usage(result.connection_counters)
+                            await store_app_usage(local_redis, r.id, app_rows, now)
+                            for row in app_rows:
+                                if row["rx_bytes"] or row["tx_bytes"]:
+                                    app_records.append({
+                                        "router_id": r.id,
+                                        "client_id": uuid.UUID(row["client_id"]),
+                                        "app": row["app"],
+                                        "category": row["category"],
+                                        "rx_bytes": row["rx_bytes"],
+                                        "tx_bytes": row["tx_bytes"],
+                                        "timestamp": now,
+                                    })
+                        else:
+                            client_samples = []
+                    else:
+                        # Convertir los contadores acumulados de las colas en volumen
+                        # transferido durante este tick.
+                        client_samples = await calculate_client_deltas(
+                            r.id, client_samples, now, local_redis
+                        )
+                    for cs in client_samples:
+                        if not cs.get("name"):
+                            cs["name"] = client_names.get(str(cs["client_id"]))
+                    published_clients += len(client_samples)
 
                     # Enriquecer interfaces con tasas bps calculadas
                     enriched_ifaces = await calculate_interface_rates(r.id, interface_samples, now, local_redis)
@@ -492,10 +708,11 @@ def poll_traffic():
                         logger.error(f"Error publicando tráfico en Redis para {r.name}: {publish_err}")
 
                 # Insertar muestras y latidos de una sola vez (misma transacción: o ambos o ninguno)
-                if db_records or tick_records:
+                if db_records or tick_records or app_records:
                     flush_started = time.monotonic()
                     bulk_insert(db, TrafficSample, db_records)
                     bulk_insert(db, RouterPollTick, tick_records)
+                    bulk_insert(db, AppUsageSample, app_records)
                     db.commit()
                     traffic_metrics.record_ingest(
                         redis_sync.get_client("cache"), traffic_metrics.SOURCE_POLL,

@@ -9,20 +9,33 @@ interface InterfacesCardProps {
   history: Record<string, TrafficDataPoint[]>
 }
 
-/** Puertos físicos del router con su tasa en vivo y la tendencia desde que se abrió la página. */
+const carriesTraffic = (rate: InterfaceRates[string] | undefined, series: TrafficDataPoint[]) =>
+  (rate ? rate.rx_rate + rate.tx_rate > 0 : false) ||
+  series.some((point) => (point.rx_rate ?? 0) + (point.tx_rate ?? 0) > 0)
+
+/**
+ * Puertos del router con enlace y tráfico: los apagados o sin movimiento no aparecen.
+ * Con tráfico se cuenta la tasa actual o cualquier muestra de la sesión abierta.
+ */
 export function InterfacesCard({ ports, rates, history }: InterfacesCardProps) {
-  const visible = (ports ?? []).filter((port) => !port.disabled)
+  const visible = (ports ?? []).filter((port) =>
+    !port.disabled && port.running && carriesTraffic(rates[port.name], history[port.name] ?? []),
+  )
   return (
     <section className="glass-card p-5 space-y-3">
       <div>
         <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
           <Cable className="h-4 w-4 text-brand-400" /> Interfaces
         </h3>
-        <p className="text-[11px] text-muted-foreground">Tasa en vivo; la tendencia cubre desde que abriste esta página.</p>
+        <p className="text-[11px] text-muted-foreground">
+          Solo interfaces con enlace y tráfico. La tendencia cubre desde que abriste esta página.
+        </p>
       </div>
 
       {visible.length === 0 ? (
-        <p className="py-8 text-center text-xs text-muted-foreground">No se pudo leer la lista de puertos del router.</p>
+        <p className="py-8 text-center text-xs text-muted-foreground">
+          Ninguna interfaz con enlace y tráfico en este momento.
+        </p>
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2">
           {visible.map((port) => {

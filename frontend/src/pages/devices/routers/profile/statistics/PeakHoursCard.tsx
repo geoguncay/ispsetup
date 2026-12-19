@@ -29,8 +29,8 @@ export function PeakHoursCard({ data, periodLabel }: { data: CommercialStats['pe
         <p className="py-8 text-center text-xs text-muted-foreground">Sin consumo registrado en este periodo.</p>
       ) : (
         <div className="overflow-x-auto">
-          <div className="min-w-[560px] space-y-1">
-            <div className="grid gap-[3px]" style={{ gridTemplateColumns: '2.25rem repeat(24, minmax(0, 1fr))' }}>
+          <div className="min-w-[600px] space-y-1">
+            <div className="grid gap-[3px] lg:h-64" style={{ gridTemplateColumns: '2.25rem repeat(24, minmax(0, 1fr))' }}>
               <span />
               {Array.from({ length: 24 }, (_, hour) => (
                 <span key={hour} className="text-center font-mono text-[9px] text-muted-foreground">{hour % 3 === 0 ? hour : ''}</span>
@@ -41,7 +41,7 @@ export function PeakHoursCard({ data, periodLabel }: { data: CommercialStats['pe
                   {row.map((value, hour) => (
                     <span
                       key={hour}
-                      className="h-5 rounded-[3px] bg-brand-500"
+                      className="h-5 rounded-[3px] bg-emerald-400 hover:bg-emerald-500 transition-opacity"
                       style={{ opacity: value > 0 ? 0.12 + 0.88 * (value / max) : 0.05 }}
                       title={`${DAYS[day]} ${hourLabel(hour)} · ${formatBytes(value)}`}
                     />

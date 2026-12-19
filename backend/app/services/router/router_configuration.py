@@ -147,9 +147,13 @@ def _missing_accounting_menu(exc: Exception) -> bool:
 
 
 def configure_traffic_accounting(api, traffic_accounting: str) -> None:
-    """Activa el modo de accounting seleccionado y desactiva los mecanismos alternativos."""
+    """Activa el modo de accounting seleccionado y desactiva los mecanismos alternativos.
+
+    `api` no crea nada en el router: ISPSETUP lee sus conexiones y contadores por la API,
+    así que no requiere la IP de ISPSETUP ni ningún target de exportación.
+    """
     routeros_major = _routeros_major_version(api)
-    if traffic_accounting in ('queue_accounting', 'none'):
+    if traffic_accounting in ('api', 'queue_accounting', 'none'):
         if routeros_major is None or routeros_major < 7:
             try:
                 list(api('/ip/accounting/set', enabled='no'))

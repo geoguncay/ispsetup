@@ -6,7 +6,7 @@ import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft, RefreshCw, Wifi, Edit2, Settings2,
-  AlertCircle, Users, Network, ClipboardList, Server, Waypoints,
+  AlertCircle, Users, Network, ClipboardList, Server, Waypoints, Activity,
 } from 'lucide-react'
 import api from '@/services/api'
 import { RouterStatusBadge } from '@/pages/devices/shared/RouterStatusBadge'
@@ -18,6 +18,7 @@ import type { Client, RouterProfileTab } from './types'
 import { useRouterLiveTraffic } from './useRouterLiveTraffic'
 import { ClientImportDialog } from '@/pages/clients/ClientImportDialog'
 import { StatsTab } from './tabs/StatsTab'
+import { TrafficTab } from './tabs/TrafficTab'
 import { ClientsTab } from './tabs/ClientsTab'
 import { PppoeTab } from './tabs/PppoeTab'
 import { HistoryTab } from './tabs/HistoryTab'
@@ -125,6 +126,7 @@ export function RouterProfilePage() {
     { id: 'info', label: 'Información', icon: Server },
     ...(hasServiceConfig ? [{ id: 'clients' as const, label: 'Clientes', icon: Users }] : []),
     ...(hasServiceConfig ? [{ id: 'stats' as const, label: 'Estadísticas', icon: Network }] : []),
+    ...(hasServiceConfig ? [{ id: 'traffic' as const, label: 'Tráfico', icon: Activity }] : []),
     ...(hasServiceConfig && usesPpp ? [{ id: 'pppoe' as const, label: 'Sesiones PPPoE', icon: Wifi }] : []),
     ...(hasServiceConfig ? [{ id: 'topologia' as const, label: 'Topología', icon: Waypoints }] : []),
     { id: 'historial', label: 'Historial', icon: ClipboardList },
@@ -175,7 +177,7 @@ export function RouterProfilePage() {
 
       <div className="space-y-6">
           {/* Navegación de Tabs */}
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 border-b border-border" role="tablist" aria-label="Secciones del router">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 border-b border-border" role="tablist" aria-label="Secciones del router">
             {routerTabs.map((tab) => {
               const Icon = tab.icon
               const isActive = effectiveActiveTab === tab.id
@@ -216,6 +218,13 @@ export function RouterProfilePage() {
               routerId={id}
               router={router}
               allClients={allClients}
+              pollingPaused={anyModalOpen}
+            />
+          )}
+
+          {effectiveActiveTab === 'traffic' && (
+            <TrafficTab
+              routerId={id}
               liveClients={liveClients}
               bridgeBytes={bridgeBytes}
               interfaceRates={interfaceRates}

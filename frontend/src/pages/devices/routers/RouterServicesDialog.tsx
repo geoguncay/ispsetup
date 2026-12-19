@@ -28,7 +28,7 @@ const resourceTemplate = namedResource.refine((value) => {
 }, 'Solo se permiten {client_name}, {plan_name} e {ip}')
 const settingsSchema = z.object({
   security_mode: z.enum(['none_api', 'ppp_api', 'ppp_static_api']),
-  traffic_accounting: z.enum(['traffic_flow', 'queue_accounting', 'none']),
+  traffic_accounting: z.enum(['api', 'traffic_flow', 'queue_accounting', 'none']),
   speed_control_type: z.enum(['pcq_addresslist', 'simple_queues', 'dhcp_lease_dynamic', 'none']),
   resource_config: z.object({
     security: z.object({ suspend_list: namedResource, suspend_firewall_rule: z.boolean() }),
@@ -185,7 +185,7 @@ export function RouterServicesDialog({
     resolver: zodResolver(settingsSchema),
     defaultValues: {
       security_mode: 'none_api',
-      traffic_accounting: 'traffic_flow',
+      traffic_accounting: 'api',
       speed_control_type: 'simple_queues',
       resource_config: DEFAULT_RESOURCES,
     },
@@ -197,7 +197,7 @@ export function RouterServicesDialog({
       setSyncStartError(null)
       reset({
         security_mode: router.security_mode ?? 'none_api',
-        traffic_accounting: router.traffic_accounting ?? 'traffic_flow',
+        traffic_accounting: router.traffic_accounting ?? 'api',
         speed_control_type: router.speed_control_type ?? 'simple_queues',
         resource_config: resourcesFor(router),
       })
@@ -473,12 +473,14 @@ export function RouterServicesDialog({
                 <div>
                   <label htmlFor="router-traffic-accounting" className="mb-1.5 block text-sm font-semibold text-foreground">Registro de tráfico</label>
                   <select id="router-traffic-accounting" {...register('traffic_accounting')} className="input-field cursor-pointer">
-                    <option value="traffic_flow">Traffic Flow (RouterOS V7.x)</option>
+                    <option value="api">API RouterOS (recomendado)</option>
+                    <option value="traffic_flow">Traffic Flow (RouterOS V7.x, avanzado)</option>
                     <option value="queue_accounting">Colas / Queue accounting</option>
                     <option value="none">Ninguno</option>
                   </select>
                   <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
-                    {trafficAccounting === 'traffic_flow' && 'Mide por cliente a partir de los flujos que exporta el router (IP estática y PPPoE). Funciona con cualquier control de velocidad, incluido PCQ.'}
+                    {trafficAccounting === 'api' && 'ISPSETUP lee por la API las conexiones y contadores del router. No requiere configurar nada en RouterOS ni la IP de ISPSETUP, y empieza al agregar el router.'}
+                    {trafficAccounting === 'traffic_flow' &&'Mide por cliente a partir de los flujos que exporta el router (IP estática y PPPoE). Funciona con cualquier control de velocidad, incluido PCQ.'}
                     {trafficAccounting === 'queue_accounting' && 'Lee los contadores de las colas del router (estáticas y dinámicas PPPoE). Requiere una cola por cliente: no sirve con PCQ ni sin control de velocidad.'}
                     {trafficAccounting === 'none' && 'No se sondea el router: no se guardan mediciones por cliente ni por interfaz, y los gráficos de tráfico quedarán sin datos.'}
                   </p>

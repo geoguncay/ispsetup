@@ -23,7 +23,8 @@ logger = logging.getLogger(__name__)
 TRAFFIC_TABLE = "traffic_samples"
 LB_TABLE = "lb_interface_samples"
 TICKS_TABLE = "router_poll_ticks"
-PARTITIONED_TABLES = (TRAFFIC_TABLE, LB_TABLE, TICKS_TABLE)
+APP_TABLE = "app_usage_samples"
+PARTITIONED_TABLES = (TRAFFIC_TABLE, LB_TABLE, TICKS_TABLE, APP_TABLE)
 
 # Meses futuros que crea la tarea diaria además del actual.
 MONTHS_AHEAD = 3

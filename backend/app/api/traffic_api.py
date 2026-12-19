@@ -22,9 +22,12 @@ from app.core.redis import redis_client
 from app.models.client import Client
 from app.models.router_poll_tick import RouterPollTick
 from app.models.traffic_sample import TrafficSample
+from app.models.app_usage_sample import AppUsageSample
+from app.services.apps.catalog import icon_for_app
 from app.models.system_settings import SystemSettings
 from app.models.user import User
 from app.schemas.traffic import (
+    AppUsageRow,
     ClientTrafficHistory,
     TrafficDataPoint,
     TrafficGap,
@@ -425,6 +428,60 @@ def get_client_traffic_history(
         samples=samples,
         gaps=gaps,
     )
+
+
+def _app_usage(db: Session, start_time: datetime, router_id: uuid.UUID, client_id: uuid.UUID | None) -> list[dict]:
+    """Bytes por app desde `start_time`, de mayor a menor consumo (máx. 30 apps)."""
+    filters = [AppUsageSample.router_id == router_id, AppUsageSample.timestamp >= start_time]
+    if client_id is not None:
+        filters.append(AppUsageSample.client_id == client_id)
+    rx = func.sum(AppUsageSample.rx_bytes).label("rx_bytes")
+    tx = func.sum(AppUsageSample.tx_bytes).label("tx_bytes")
+    rows = (
+        db.query(AppUsageSample.app, AppUsageSample.category, rx, tx)
+        .filter(*filters)
+        .group_by(AppUsageSample.app, AppUsageSample.category)
+        .order_by((rx + tx).desc())
+        .limit(30)
+        .all()
+    )
+    return [
+        {
+            "app": app, "category": category, "icon": icon_for_app(app),
+            "rx_bytes": int(rx_b or 0), "tx_bytes": int(tx_b or 0),
+            "total_bytes": int((rx_b or 0) + (tx_b or 0)),
+        }
+        for app, category, rx_b, tx_b in rows
+    ]
+
+
+def _period_start(range: str) -> datetime:
+    now = datetime.now(timezone.utc)
+    delta = {"1h": timedelta(hours=1), "24h": timedelta(hours=24), "7d": timedelta(days=7)}.get(range, timedelta(days=30))
+    return now - delta
+
+
+@router.get("/router/{router_id}/apps", response_model=list[AppUsageRow])
+def get_router_app_usage(
+    router_id: uuid.UUID,
+    db: DBSession,
+    _: AdminOrTechnician,
+    range: str = Query("24h", pattern="^(1h|24h|7d|30d)$"),
+):
+    """Uso por aplicación de todos los clientes de un router en el periodo."""
+    return _app_usage(db, _period_start(range), router_id, None)
+
+
+@router.get("/client/{client_id}/apps", response_model=list[AppUsageRow])
+def get_client_app_usage(
+    client_id: uuid.UUID,
+    db: DBSession,
+    _: AdminOrTechnician,
+    router_id: uuid.UUID = Query(...),
+    range: str = Query("24h", pattern="^(1h|24h|7d|30d)$"),
+):
+    """Uso por aplicación de un cliente en un router, en el periodo."""
+    return _app_usage(db, _period_start(range), router_id, client_id)
 
 
 @router.get("/router/{router_id}", response_model=list[TrafficDataPoint])

@@ -9,7 +9,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator
 
 SecurityMode = Literal['none_api', 'ppp_api', 'ppp_static_api']
-TrafficAccounting = Literal['traffic_flow', 'queue_accounting', 'none']
+TrafficAccounting = Literal['api', 'traffic_flow', 'queue_accounting', 'none']
 SpeedControlType = Literal['pcq_addresslist', 'simple_queues', 'dhcp_lease_dynamic', 'none']
 AccessType = Literal['direct', 'zerotier', 'wireguard', 'vpn']
 
@@ -95,7 +95,7 @@ class RouterCreate(BaseModel):
     sync_logs: bool = True
     alert_notifications: bool = True
     security_mode: SecurityMode = 'none_api'
-    traffic_accounting: TrafficAccounting = 'traffic_flow'
+    traffic_accounting: TrafficAccounting = 'api'
     speed_control_type: SpeedControlType = 'simple_queues'
 
     # Nuevos campos de configuración del router y ancho de banda

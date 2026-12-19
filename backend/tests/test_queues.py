@@ -506,7 +506,8 @@ def test_router_settings_are_rolled_back_when_mikrotik_fails(mock_apply, client:
     db = TestingSessionLocal()
     router = db.query(Router).first()
     assert router.security_mode == "none_api"
-    assert router.traffic_accounting == "traffic_flow"
+    # Valor por defecto del modelo (modo por API): el rollback debe conservarlo.
+    assert router.traffic_accounting == "api"
     assert router.speed_control_type == "simple_queues"
     assert router.settings_configured is False
     db.close()

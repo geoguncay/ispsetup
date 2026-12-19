@@ -136,7 +136,7 @@ def run_migrations(bind_engine) -> None:
             conn.execute(text("ALTER TABLE routers ADD COLUMN IF NOT EXISTS bandwidth_down INTEGER DEFAULT 0;"))
             conn.execute(text("ALTER TABLE routers ADD COLUMN IF NOT EXISTS config_mode VARCHAR(20) NOT NULL DEFAULT 'system';"))
             conn.execute(text("ALTER TABLE routers ADD COLUMN IF NOT EXISTS security_mode VARCHAR(30) NOT NULL DEFAULT 'none_api';"))
-            conn.execute(text("ALTER TABLE routers ADD COLUMN IF NOT EXISTS traffic_accounting VARCHAR(30) NOT NULL DEFAULT 'traffic_flow';"))
+            conn.execute(text("ALTER TABLE routers ADD COLUMN IF NOT EXISTS traffic_accounting VARCHAR(30) NOT NULL DEFAULT 'api';"))
             conn.execute(text("ALTER TABLE routers ADD COLUMN IF NOT EXISTS speed_control_type VARCHAR(30) NOT NULL DEFAULT 'simple_queues';"))
             conn.execute(text("ALTER TABLE routers ADD COLUMN IF NOT EXISTS resource_config JSONB;"))
             # Volumen incremental por muestra para reportar consumo real por período.

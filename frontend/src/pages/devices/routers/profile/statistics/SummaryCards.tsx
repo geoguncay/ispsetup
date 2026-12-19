@@ -5,20 +5,6 @@ import { formatDuration } from '@/pages/devices/shared/formatDuration'
 import { formatUptime } from '@/lib/utils'
 import type { RouterStats } from './statsTypes'
 
-interface SummaryCardsProps {
-  total: number
-  active: number
-  /** Tráfico en vivo sumado de los clientes (bps), o null si no hay datos. */
-  liveDownload: number | null
-  liveUpload: number | null
-  peakDownload: number | null
-  peakUpload: number | null
-  volumeBytes: number | null
-  uptime: string | null | undefined
-  availability: RouterStats['availability'] | undefined
-  periodLabel: string
-}
-
 function Card({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
   return (
     <div className="glass-card p-4 space-y-1">
@@ -32,18 +18,45 @@ function Card({ label, children, hint }: { label: string; children: ReactNode; h
 const rates = (down: number | null, up: number | null) =>
   down === null || up === null ? '—' : <>↓ {formatSpeed(down)}<br />↑ {formatSpeed(up)}</>
 
-/** Cifras clave del router: clientes, tráfico ahora, pico del periodo, consumo, tiempo activo y disponibilidad. */
-export function SummaryCards(props: SummaryCardsProps) {
-  const { availability: av } = props
-  const pct = av?.availability_pct ?? null
+interface TrafficSummaryProps {
+  /** Tráfico en vivo sumado de los clientes (bps), o null si no hay datos. */
+  liveDownload: number | null
+  liveUpload: number | null
+  peakDownload: number | null
+  peakUpload: number | null
+  volumeBytes: number | null
+  periodLabel: string
+}
+
+/** Cifras de tráfico: ahora, pico del periodo y consumo del periodo. */
+export function TrafficSummaryCards(props: TrafficSummaryProps) {
   return (
-    <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
-      <Card label="Clientes" hint={`${props.active} activos · ${props.total - props.active} suspendidos`}>{props.total}</Card>
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
       <Card label="Tráfico ahora" hint="Suma de los clientes">{rates(props.liveDownload, props.liveUpload)}</Card>
       <Card label={`Pico · ${props.periodLabel}`}>{rates(props.peakDownload, props.peakUpload)}</Card>
       <Card label={`Consumo · ${props.periodLabel}`} hint="Descarga + subida">
         {props.volumeBytes === null ? '—' : formatBytes(props.volumeBytes)}
       </Card>
+    </div>
+  )
+}
+
+interface HealthSummaryProps {
+  total: number
+  active: number
+  percentage: number
+  uptime: string | null | undefined
+  availability: RouterStats['availability'] | undefined
+  periodLabel: string
+}
+
+/** Salud del router y de la base de clientes: clientes, tiempo activo y disponibilidad. */
+export function HealthSummaryCards(props: HealthSummaryProps) {
+  const { availability: av } = props
+  const pct = av?.availability_pct ?? null
+  return (
+    <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
+      <Card label="Clientes" hint={`${props.active} activos · ${props.total - props.active} suspendidos · ${props.percentage.toFixed(1)}% activos`}>{props.total}</Card>
       <Card label="Tiempo activo" hint="Desde el último reinicio">{props.uptime ? formatUptime(props.uptime) : '—'}</Card>
       <Card
         label={`Disponibilidad · ${props.periodLabel}`}

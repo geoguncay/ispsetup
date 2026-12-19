@@ -12,4 +12,4 @@ export interface Client {
   static_ip?: { ip: string } | null
 }
 
-export type RouterProfileTab = 'info' | 'stats' | 'clients' | 'pppoe' | 'historial' | 'topologia'
+export type RouterProfileTab = 'info' | 'stats' | 'traffic' | 'clients' | 'pppoe' | 'historial' | 'topologia'

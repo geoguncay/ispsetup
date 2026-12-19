@@ -49,3 +49,14 @@ class ClientTrafficHistory(BaseModel):
     totals: TrafficVolumeTotals
     samples: list[TrafficVolumePoint]
     gaps: list[TrafficGap]
+
+
+class AppUsageRow(BaseModel):
+    """Uso de una app en el periodo: bytes de descarga y subida, y su categoría."""
+    app: str
+    category: str
+    rx_bytes: int
+    tx_bytes: int
+    total_bytes: int
+    # Clave del icono de marca (None = genérico). Ver frontend appIcons.
+    icon: str | None = None

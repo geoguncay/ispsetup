@@ -18,6 +18,7 @@ from app.models.ticket import ClientTicket
 from app.models.client_document import ClientDocument
 from app.models.suspension_log import SuspensionLog
 from app.models.traffic_sample import TrafficSample
+from app.models.app_usage_sample import AppUsageSample
 from app.models.pppoe_profile import PPPoEProfile
 from app.models.pppoe_secret import PPPoESecret
 from app.models.custom_service import CustomService
