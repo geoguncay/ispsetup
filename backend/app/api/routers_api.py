@@ -130,8 +130,10 @@ def create_router(payload: RouterCreate, db: DBSession, current_user: AdminOnly)
         address_list=None,
         suspend_list=None,
         config_mode="system",
-        bandwidth_up=0,
-        bandwidth_down=0,
+        bandwidth_up=payload.bandwidth_up or 0,
+        bandwidth_down=payload.bandwidth_down or 0,
+        default_wan_interface=(payload.default_wan_interface or "").strip() or None,
+        ping_target=(payload.ping_target or "").strip() or None,
         site_id=site_id,
         zerotier_node_id=payload.zerotier_node_id,
         access_type=payload.access_type or ("zerotier" if payload.zerotier_node_id else None),
@@ -147,6 +149,9 @@ def create_router(payload: RouterCreate, db: DBSession, current_user: AdminOnly)
         user_id=current_user.id, user_name=current_user.name,
         detail=audit_detail("Router creado", ip=r.ip, api_port=r.api_port, site=r.site_name),
     )
+
+    from app.workers.router_resources import enqueue_device_resource_sample
+    enqueue_device_resource_sample("router", r.id)
 
     return r
 
@@ -296,6 +301,15 @@ def update_router(
     elif "site_id" in update_data:
         r.site_id = update_data.pop("site_id")
 
+    if "default_wan_interface" in update_data:
+        update_data["default_wan_interface"] = (update_data["default_wan_interface"] or "").strip() or None
+    if "ping_target" in update_data:
+        cleaned_ping = (update_data["ping_target"] or "").strip() or None
+        update_data["ping_target"] = cleaned_ping
+        if cleaned_ping and isinstance(r.alert_config, dict) and isinstance(r.alert_config.get("internet_check_targets"), list):
+            others = [t for t in r.alert_config["internet_check_targets"] if t != cleaned_ping]
+            r.alert_config = {**r.alert_config, "internet_check_targets": [cleaned_ping, *others][:5]}
+
     for field, value in update_data.items():
         setattr(r, field, value)
 
@@ -351,6 +365,10 @@ def update_router(
         user_id=current_user.id, user_name=current_user.name,
         detail=audit_detail("Router actualizado", fields_changed=sorted(payload.model_fields_set)),
     )
+
+    if any(k in update_data for k in ("ping_target", "ip", "api_port", "api_username", "password_enc", "api_ssl")):
+        from app.workers.router_resources import enqueue_device_resource_sample
+        enqueue_device_resource_sample("router", r.id)
 
     return r
 
@@ -699,15 +717,15 @@ def get_router_commercial_stats(
 def get_router_resources_history(
     router_id: uuid.UUID, db: DBSession, _: AdminOrTechnician, period: str = "24h",
 ) -> dict:
-    """CPU, memoria, disco, temperatura y sesiones del router: valores actuales y serie del periodo."""
-    from app.services.router.resources import PERIOD_DELTA, read_resources
+    """CPU, memoria, disco, temperatura, sesiones y latencia del router: valores actuales y serie del periodo."""
+    from app.services.router.resources import PERIOD_DELTA, read_resources, resolve_ping_target
 
     if period not in PERIOD_DELTA:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Periodo no válido")
     target = db.get(Router, router_id)
     if not target or not target.active:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
-    return read_resources(db, router_id, period)
+    return read_resources(db, router_id, period, target=resolve_ping_target(target))
 
 
 @router.post("/{router_id}/sync-clients", status_code=status.HTTP_202_ACCEPTED)

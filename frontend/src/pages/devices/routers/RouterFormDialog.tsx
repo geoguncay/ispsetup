@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom'
 import { useForm, Resolver } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { X, Loader2, CheckCircle2, XCircle, Plug, Eye, EyeOff, Trash2, MapPin, Server, Key, Plus, Network } from 'lucide-react'
+import { X, Loader2, CheckCircle2, XCircle, Plug, Eye, EyeOff, Trash2, MapPin, Server, Key, Plus, Network, Waypoints } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { MapContainer, TileLayer, Marker, useMapEvents, useMap } from 'react-leaflet'
 import L from 'leaflet'
@@ -14,7 +14,9 @@ import 'leaflet/dist/leaflet.css'
 import api from '@/services/api'
 import { ApiOptionsFields } from '@/pages/devices/shared/ApiOptionsFields'
 import { DEFAULT_API_OPTIONS, portForSsl, type ApiOptions } from '@/pages/devices/shared/apiOptions'
-import { AccessTypeBadge, type LanCandidate } from '@/pages/devices/shared/NetworkIdentityPanel'
+import { AccessTypeBadge, DraftNetworkIdentityPanel, NetworkIdentityPanel, type LanCandidate, type NetworkFingerprint } from '@/pages/devices/shared/NetworkIdentityPanel'
+import { TopologyTab } from '@/pages/devices/routers/profile/tabs/TopologyTab'
+import type { InterfaceRates } from '@/pages/devices/routers/profile/topologyTypes'
 import { getZeroTierSettings, getZeroTierMembers } from '@/services/zerotier'
 
 // Icono personalizado SVG de Leaflet para evitar problemas de rutas de Vite (Color Violeta para Routers)
@@ -57,6 +59,8 @@ const routerSchema = z.object({
   zerotier_node_id: z.string().optional().nullable(),
   access_type: z.enum(['direct', 'zerotier', 'wireguard', 'vpn']).optional().nullable(),
   lan_ip: z.string().max(45).optional().nullable(),
+  default_wan_interface: z.string().max(64).optional().nullable(),
+  ping_target: z.string().max(64).optional().nullable(),
 }).refine(
   (data) => {
     if (!data.id && (!data.password_api || data.password_api.trim() === '')) {
@@ -107,7 +111,18 @@ interface RouterFormDialogProps {
     access_type?: string | null;
     lan_ip?: string | null;
     effective_lan_ip?: string | null;
+    effective_access_type?: string | null;
+    network_fingerprint?: NetworkFingerprint | null;
+    ros_version?: string | null;
+    uptime?: string | null;
+    default_wan_interface?: string | null;
+    ping_target?: string | null;
+    bandwidth_down?: number | null;
+    bandwidth_up?: number | null;
+    alert_config?: { internet_check_targets?: string[] } | null;
   } | null
+  initialTab?: 'device' | 'credentials' | 'topology'
+  interfaceRates?: InterfaceRates
   onSuccess: (savedRouter: { id: string }) => void
   onDelete?: (id: string) => void
 }
@@ -124,13 +139,31 @@ interface TestResult {
   lan_candidates?: LanCandidate[]
 }
 
-export function RouterFormDialog({ open, onClose, router, onSuccess, onDelete }: RouterFormDialogProps) {
+type CapacityUnit = 'Gbps' | 'Mbps'
+
+function mbpsToCapacity(mbps: number | null | undefined, fallbackValue = ''): { value: string; unit: CapacityUnit } {
+  if (!mbps || mbps <= 0) return { value: fallbackValue, unit: 'Gbps' }
+  if (mbps >= 1000 && mbps % 100 === 0) return { value: String(mbps / 1000), unit: 'Gbps' }
+  return { value: String(mbps), unit: 'Mbps' }
+}
+
+function capacityToMbps(raw: string, unit: CapacityUnit): number {
+  const parsed = parseFloat(raw)
+  if (!Number.isFinite(parsed) || parsed <= 0) return 0
+  return Math.round(unit === 'Gbps' ? parsed * 1000 : parsed)
+}
+
+export function RouterFormDialog({ open, onClose, router, initialTab = 'device', interfaceRates = {}, onSuccess, onDelete }: RouterFormDialogProps) {
   const isEdit = !!router
   const queryClient = useQueryClient()
   const [testResult, setTestResult] = useState<TestResult | null>(null)
   const [isTesting, setIsTesting] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
-  const [tab, setTab] = useState<'info' | 'credentials'>('info')
+  const [tab, setTab] = useState<'device' | 'credentials' | 'topology'>(initialTab)
+  const [downCapacity, setDownCapacity] = useState('1')
+  const [downUnit, setDownUnit] = useState<CapacityUnit>('Gbps')
+  const [upCapacity, setUpCapacity] = useState('1')
+  const [upUnit, setUpUnit] = useState<CapacityUnit>('Gbps')
 
   // Site selector state
   const [siteSelectorValue, setSiteSelectorValue] = useState<string>('')
@@ -219,7 +252,7 @@ export function RouterFormDialog({ open, onClose, router, onSuccess, onDelete }:
 
   useEffect(() => {
     if (open) {
-      setTab('info')
+      setTab(initialTab)
       setTestResult(null)
       setShowPassword(false)
       if (router) {
@@ -246,7 +279,15 @@ export function RouterFormDialog({ open, onClose, router, onSuccess, onDelete }:
           zerotier_node_id: router.zerotier_node_id ?? null,
           access_type: (router.access_type as RouterFormData['access_type']) ?? null,
           lan_ip: router.lan_ip ?? '',
+          default_wan_interface: router.default_wan_interface ?? 'ether1',
+          ping_target: router.ping_target?.trim() || '1.1.1.1',
         })
+        const downInit = mbpsToCapacity(router.bandwidth_down, '1')
+        const upInit = mbpsToCapacity(router.bandwidth_up, '1')
+        setDownCapacity(downInit.value)
+        setDownUnit(downInit.unit)
+        setUpCapacity(upInit.value)
+        setUpUnit(upInit.unit)
         resetSiteState(router.site_id ?? '')
       } else {
         const savedPort = localStorage.getItem('isp_default_api_port')
@@ -273,12 +314,18 @@ export function RouterFormDialog({ open, onClose, router, onSuccess, onDelete }:
           zerotier_node_id: null,
           access_type: null,
           lan_ip: '',
+          default_wan_interface: 'ether1',
+          ping_target: '1.1.1.1',
         })
+        setDownCapacity('1')
+        setDownUnit('Gbps')
+        setUpCapacity('1')
+        setUpUnit('Gbps')
         resetSiteState()
         handleGetLocation()
       }
     }
-  }, [open, router, reset, setValue, handleGetLocation])
+  }, [open, router, initialTab, reset, setValue, handleGetLocation])
 
   // Site mutations
   const createSiteMutation = useMutation({
@@ -349,6 +396,10 @@ export function RouterFormDialog({ open, onClose, router, onSuccess, onDelete }:
       if (!payload.site_id) payload.site_id = null
       payload.lan_ip = payload.lan_ip?.trim() || null
       if (!payload.access_type) payload.access_type = null
+      payload.default_wan_interface = payload.default_wan_interface?.trim() || null
+      payload.ping_target = payload.ping_target?.trim() || null
+      payload.bandwidth_down = capacityToMbps(downCapacity, downUnit)
+      payload.bandwidth_up = capacityToMbps(upCapacity, upUnit)
       if (isEdit) {
         const { data: savedRouter } = await api.put(`/routers/${router!.id}`, payload)
         return savedRouter as { id: string }
@@ -357,7 +408,13 @@ export function RouterFormDialog({ open, onClose, router, onSuccess, onDelete }:
         return savedRouter as { id: string }
       }
     },
-    onSuccess,
+    onSuccess: (savedRouter) => {
+      queryClient.invalidateQueries({ queryKey: ['router-stats-resources', savedRouter.id] })
+      setTimeout(() => {
+        queryClient.invalidateQueries({ queryKey: ['router-stats-resources', savedRouter.id] })
+      }, 2500)
+      onSuccess(savedRouter)
+    },
   })
 
   const handleTest = async () => {
@@ -430,7 +487,7 @@ export function RouterFormDialog({ open, onClose, router, onSuccess, onDelete }:
   const onFormError = (errors: Record<string, unknown>) => {
     const errorKeys = Object.keys(errors)
     if (errorKeys.includes('name')) {
-      setTab('info')
+      setTab('device')
       return
     }
     const credentialFields = ['ip', 'api_port', 'api_username', 'password_api', 'api_timeout', 'api_attempts']
@@ -488,25 +545,36 @@ export function RouterFormDialog({ open, onClose, router, onSuccess, onDelete }:
           <div className="flex overflow-x-auto">
             <button
               type="button"
-              onClick={() => setTab('info')}
-              className={`px-5 py-3 text-sm font-medium flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap shrink-0 ${tab === 'info'
-                  ? 'border-brand-500 text-brand-400'
-                  : 'border-transparent text-muted-foreground hover:text-foreground'
+              onClick={() => setTab('device')}
+              className={`px-5 py-3 text-sm font-medium flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap shrink-0 ${tab === 'device'
+                ? 'border-brand-500 text-brand-400'
+                : 'border-transparent text-muted-foreground hover:text-foreground'
                 }`}
             >
               <Server className="w-4 h-4" />
-              Información
+              Dispositivo
             </button>
             <button
               type="button"
               onClick={() => setTab('credentials')}
               className={`px-5 py-3 text-sm font-medium flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap shrink-0 ${tab === 'credentials'
-                  ? 'border-brand-500 text-brand-400'
-                  : 'border-transparent text-muted-foreground hover:text-foreground'
+                ? 'border-brand-500 text-brand-400'
+                : 'border-transparent text-muted-foreground hover:text-foreground'
                 }`}
             >
               <Key className="w-4 h-4" />
-              Credenciales API
+              Credenciales
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('topology')}
+              className={`px-5 py-3 text-sm font-medium flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap shrink-0 ${tab === 'topology'
+                ? 'border-brand-500 text-brand-400'
+                : 'border-transparent text-muted-foreground hover:text-foreground'
+                }`}
+            >
+              <Waypoints className="w-4 h-4" />
+              Ficha y Topología
             </button>
           </div>
         </div>
@@ -518,19 +586,19 @@ export function RouterFormDialog({ open, onClose, router, onSuccess, onDelete }:
           className="flex flex-col flex-1 min-h-0"
         >
           <div className="flex-1 overflow-y-auto p-5 space-y-4">
-            {/* TAB: INFORMACIÓN Y UBICACIÓN */}
-            {tab === 'info' && (
+            {/* TAB: DISPOSITIVO Y UBICACIÓN */}
+            {tab === 'device' && (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 animate-fade-in">
                 {/* Columna Izquierda: Formulario */}
                 <div className="space-y-4">
                   <div className="flex items-center gap-2 text-brand-400 text-xs font-semibold uppercase tracking-wider">
-                    <Server className="w-4 h-4" /> Especificaciones del Router
+                    <Server className="w-4 h-4" /> Especificaciones del Dispositivo
                   </div>
 
                   {/* Nombre */}
                   <div>
                     <label className="block text-sm font-medium text-foreground mb-1.5">
-                      Nombre del router *
+                      Nombre *
                     </label>
                     <input
                       id="router-name"
@@ -544,7 +612,7 @@ export function RouterFormDialog({ open, onClose, router, onSuccess, onDelete }:
                   {/* Modelo HW (opcional) */}
                   <div>
                     <label className="block text-sm font-medium text-foreground mb-1.5">
-                      Modelo hardware
+                      Modelo
                     </label>
                     <input
                       id="router-model"
@@ -730,215 +798,356 @@ export function RouterFormDialog({ open, onClose, router, onSuccess, onDelete }:
 
             {/* TAB: CREDENCIALES Y TEST */}
             {tab === 'credentials' && (
-              <div className="max-w-2xl mx-auto py-4 space-y-4 animate-fade-in">
-                <div className="flex items-center gap-2 text-brand-400 text-xs font-semibold uppercase tracking-wider">
-                  <Key className="w-4 h-4" /> Parámetros de Red y API MikroTik
-                </div>
-
-                <div className="glass-card p-6 border border-border/60 space-y-4 bg-secondary/10">
-
-                  {/* Vínculo con nodo ZeroTier (opcional) */}
-                  {ztConfigured && (
-                    <div>
-                      <label className="block text-sm font-medium text-foreground mb-1.5 flex items-center gap-1.5">
-                        <Network className="w-3.5 h-3.5 text-brand-400" />
-                        Vincular con ZeroTier
-                      </label>
-                      <select
-                        id="router-zerotier-node"
-                        aria-label="Nodo ZeroTier a vincular"
-                        value={watch('zerotier_node_id') ?? ''}
-                        onChange={(e) => {
-                          const nodeId = e.target.value || null
-                          setValue('zerotier_node_id', nodeId)
-                          if (nodeId) {
-                            setValue('access_type', 'zerotier')
-                          }
-                          const member = ztMembers.find((m) => m.node_id === nodeId)
-                          if (member?.ip_assignments?.[0]) {
-                            setValue('ip', member.ip_assignments[0])
-                          }
-                        }}
-                        disabled={isLoadingZtMembers}
-                        className="input-field cursor-pointer font-sans text-sm"
-                      >
-                        <option value="">Sin vincular</option>
-                        {ztMembers.map((m) => (
-                          <option key={m.node_id} value={m.node_id}>
-                            {(m.name || m.node_id)} — {m.ip_assignments[0] || 'sin IP'} {m.online ? '(en línea)' : '(fuera de línea)'}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-                  {/* IP y puerto */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <div className="sm:col-span-2">
-                      <label className="block text-sm font-medium text-foreground mb-1.5 flex items-center gap-2">
-                        <span>IP / Host de gestión (API) *</span>
-                        <AccessTypeBadge type={watch('access_type') ?? (watch('zerotier_node_id') ? 'zerotier' : null)} />
-                      </label>
-                      <input
-                        id="router-ip"
-                        type="text"
-                        placeholder="10.147.x.x o 192.168.88.1"
-                        {...register('ip')}
-                        className="input-field font-mono"
-                      />
-                      <p className="text-[11px] text-muted-foreground mt-1">
-                        Dirección alcanzable por ISPSETUP (VPN, ZeroTier, WireGuard o IP local). No necesita ser la IP LAN de los clientes.
-                      </p>
-                      {errors.ip && (
-                        <p className="text-xs text-destructive mt-1">{errors.ip.message}</p>
-                      )}
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium text-foreground mb-1.5">Puerto API *</label>
-                      <input
-                        id="router-port"
-                        type="number"
-                        {...register('api_port')}
-                        className="input-field font-mono"
-                      />
-                      {errors.api_port && (
-                        <p className="text-xs text-destructive mt-1">{errors.api_port.message}</p>
-                      )}
-                    </div>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 py-2 animate-fade-in">
+                {/* Columna Izquierda: CONEXIÓN */}
+                <div className="space-y-4">
+                  <div className="flex items-center gap-2 text-brand-400 text-xs font-semibold uppercase tracking-wider border-b border-border/60 pb-2">
+                    <Key className="w-4 h-4" /> Conexión
                   </div>
 
-                  {/* Usuario y contraseña */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-sm font-medium text-foreground mb-1.5">
-                        Usuario API *
-                      </label>
-                      <input
-                        id="router-user"
-                        type="text"
-                        placeholder="admin"
-                        {...register('api_username')}
-                        className="input-field"
-                      />
-                      {errors.api_username && (
-                        <p className="text-xs text-destructive mt-1">{errors.api_username.message}</p>
-                      )}
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium text-foreground mb-1.5">
-                        Contraseña API *{isEdit && <span className="text-muted-foreground text-xs"> (dejar vacío = no cambiar)</span>}
-                      </label>
-                      <div className="relative">
-                        <input
-                          id="router-password"
-                          type={showPassword ? 'text' : 'password'}
-                          placeholder="••••••••"
-                          {...register('password_api')}
-                          className="input-field pr-11"
-                        />
-                        <button
-                          type="button"
-                          id="toggle-router-password-visibility"
-                          onClick={() => setShowPassword(!showPassword)}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                  <div className="glass-card p-6 border border-border/60 space-y-4 bg-secondary/10">
+                    {/* Vínculo con nodo ZeroTier (opcional) */}
+                    {ztConfigured && (
+                      <div>
+                        <label className="block text-sm font-medium text-foreground mb-1.5 flex items-center gap-1.5">
+                          <Network className="w-3.5 h-3.5 text-brand-400" />
+                          Vincular con ZeroTier
+                        </label>
+                        <select
+                          id="router-zerotier-node"
+                          aria-label="Nodo ZeroTier a vincular"
+                          value={watch('zerotier_node_id') ?? ''}
+                          onChange={(e) => {
+                            const nodeId = e.target.value || null
+                            setValue('zerotier_node_id', nodeId)
+                            if (nodeId) {
+                              setValue('access_type', 'zerotier')
+                            }
+                            const member = ztMembers.find((m) => m.node_id === nodeId)
+                            if (member?.ip_assignments?.[0]) {
+                              setValue('ip', member.ip_assignments[0])
+                            }
+                          }}
+                          disabled={isLoadingZtMembers}
+                          className="input-field cursor-pointer font-sans text-sm"
                         >
-                          {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                        </button>
+                          <option value="">Sin vincular</option>
+                          {ztMembers.map((m) => (
+                            <option key={m.node_id} value={m.node_id}>
+                              {(m.name || m.node_id)} — {m.ip_assignments[0] || 'sin IP'} {m.online ? '(en línea)' : '(fuera de línea)'}
+                            </option>
+                          ))}
+                        </select>
                       </div>
-                      {errors.password_api && (
-                        <p className="text-xs text-destructive mt-1">{errors.password_api.message}</p>
-                      )}
-                    </div>
-                  </div>
+                    )}
 
-                  <ApiOptionsFields values={apiOptions} onChange={handleApiOptions} />
+                    {/* Host / IP y Puerto API */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div className="sm:col-span-2">
+                        <label className="block text-sm font-medium text-foreground mb-1.5 flex items-center gap-2">
+                          <span>Host / IP (API) *</span>
+                          <AccessTypeBadge type={watch('access_type') ?? (watch('zerotier_node_id') ? 'zerotier' : null)} />
+                        </label>
+                        <input
+                          id="router-ip"
+                          type="text"
+                          placeholder="10.147.x.x o 192.168.88.1"
+                          {...register('ip')}
+                          className="input-field font-mono"
+                        />
+                        {errors.ip && (
+                          <p className="text-xs text-destructive mt-1">{errors.ip.message}</p>
+                        )}
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-foreground mb-1.5">Puerto API *</label>
+                        <input
+                          id="router-port"
+                          type="number"
+                          {...register('api_port')}
+                          className="input-field font-mono"
+                        />
+                        {errors.api_port && (
+                          <p className="text-xs text-destructive mt-1">{errors.api_port.message}</p>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Usuario y contraseña */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-sm font-medium text-foreground mb-1.5">
+                          Usuario API *
+                        </label>
+                        <input
+                          id="router-user"
+                          type="text"
+                          placeholder="admin"
+                          {...register('api_username')}
+                          className="input-field"
+                        />
+                        {errors.api_username && (
+                          <p className="text-xs text-destructive mt-1">{errors.api_username.message}</p>
+                        )}
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-foreground mb-1.5">
+                          Contraseña API *
+                        </label>
+                        <div className="relative">
+                          <input
+                            id="router-password"
+                            type={showPassword ? 'text' : 'password'}
+                            placeholder={isEdit ? 'Dejar vacío para mantener actual' : '••••••••'}
+                            {...register('password_api')}
+                            className="input-field pr-11"
+                          />
+                          <button
+                            type="button"
+                            id="toggle-router-password-visibility"
+                            onClick={() => setShowPassword(!showPassword)}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                          >
+                            {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
+                        </div>
+                        {errors.password_api && (
+                          <p className="text-xs text-destructive mt-1">{errors.password_api.message}</p>
+                        )}
+                      </div>
+                    </div>
+
+                    <ApiOptionsFields values={apiOptions} onChange={handleApiOptions} />
+                  </div>
                 </div>
 
-                {/* Panel de prueba de conexión */}
-                <div className="border border-border rounded-xl p-5 space-y-4 bg-secondary/5">
-                  <div className="grid sm:grid-cols-3 gap-4 items-center">
-                    <div className="sm:col-span-2">
-                      <h4 className="text-sm font-medium text-foreground">Prueba de conexión API</h4>
-                      <p className="text-xs text-muted-foreground mt-0.5">
-                        Verifica que el puerto esté abierto y que las credenciales de acceso sean correctas.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      id="test-connection-btn"
-                      onClick={handleTest}
-                      disabled={isTesting}
-                      className="btn-primary text-xs py-1.5 px-4 shrink-0 justify-self-end"
-                    >
-                      {isTesting ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Plug className="w-3.5 h-3.5" />
-                      )}
-                      {isTesting ? 'Probando...' : 'Probar conexión'}
-                    </button>
+                {/* Columna Derecha: RED y Prueba de conexión */}
+                <div className="space-y-4">
+                  <div className="flex items-center gap-2 text-brand-400 text-xs font-semibold uppercase tracking-wider border-b border-border/60 pb-2">
+                    <Network className="w-4 h-4" /> Red
                   </div>
 
-                  {testResult && (
-                    <div
-                      className={`rounded-lg p-4 flex items-start gap-3.5 ${testResult.success
-                        ? 'bg-emerald-500/10 border border-emerald-500/30'
-                        : 'bg-destructive/10 border border-destructive/30'
-                        }`}
-                    >
-                      {testResult.success ? (
-                        <CheckCircle2 className="w-5 h-5 text-emerald-400 flex-shrink-0 mt-0.5" />
-                      ) : (
-                        <XCircle className="w-5 h-5 text-destructive flex-shrink-0 mt-0.5" />
-                      )}
-                      <div className="text-xs space-y-1.5 leading-relaxed">
-                        <p className={`font-semibold ${testResult.success ? 'text-emerald-400' : 'text-destructive'}`}>
-                          {testResult.message}
-                        </p>
-                        {testResult.ros_version && (
-                          <div className="text-muted-foreground space-y-0.5">
-                            <p><span className="font-semibold text-foreground">Versión RouterOS:</span> v{testResult.ros_version}</p>
-                            <p><span className="font-semibold text-foreground">Tiempo encendido:</span> {testResult.uptime}</p>
-                            {testResult.ros_identity && (
-                              <p><span className="font-semibold text-foreground">Identidad:</span> <span className="font-mono">{testResult.ros_identity}</span></p>
-                            )}
-                            {testResult.management_interface && (
-                              <p className="flex items-center gap-1.5 flex-wrap">
-                                <span className="font-semibold text-foreground">Interfaz de acceso:</span>
-                                <span className="font-mono">{testResult.management_interface}</span>
-                                <AccessTypeBadge type={testResult.detected_access_type} />
-                              </p>
-                            )}
-                          </div>
-                        )}
-                        {testResult.success && (testResult.lan_candidates?.length ?? 0) > 0 && (
-                          <div className="pt-2 border-t border-emerald-500/20 space-y-1.5">
-                            <label className="block text-[11px] font-medium text-foreground">
-                              IP LAN principal (opcional · automática por defecto)
-                            </label>
-                            <select
-                              value={watch('lan_ip') ?? ''}
-                              onChange={(e) => setValue('lan_ip', e.target.value)}
-                              className="input-field py-1 text-xs cursor-pointer"
-                            >
-                              <option value="">Automática ({testResult.lan_candidates![0].ip})</option>
-                              {testResult.lan_candidates!.map((c) => (
-                                <option key={`${c.interface}-${c.ip}`} value={c.ip}>
-                                  {c.ip} · {c.interface} ({c.kind === 'transit' ? 'Tránsito' : 'LAN'})
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                        )}
-                        {testResult.error && (
-                          <p className="text-muted-foreground font-mono bg-black/30 p-2 rounded border border-border/50 mt-1 max-w-full overflow-x-auto">
-                            {testResult.error}
-                          </p>
-                        )}
+                  <div className="glass-card p-6 border border-border/60 space-y-4 bg-secondary/10">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label htmlFor="router-default-wan" className="block text-sm font-medium text-foreground mb-1.5">
+                          Default WAN Interface
+                        </label>
+                        <input
+                          id="router-default-wan"
+                          type="text"
+                          placeholder="ether1"
+                          {...register('default_wan_interface')}
+                          className="input-field font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="router-ping-target" className="block text-sm font-medium text-foreground mb-1.5">
+                          Ping Target
+                        </label>
+                        <input
+                          id="router-ping-target"
+                          type="text"
+                          placeholder="1.1.1.1"
+                          {...register('ping_target')}
+                          className="input-field font-mono"
+                        />
                       </div>
                     </div>
-                  )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label htmlFor="router-download-capacity" className="block text-sm font-medium text-foreground mb-1.5">
+                          Download Capacity
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            id="router-download-capacity"
+                            type="number"
+                            min="0"
+                            step="any"
+                            placeholder="1"
+                            value={downCapacity}
+                            onChange={(e) => setDownCapacity(e.target.value)}
+                            className="input-field font-mono flex-1 min-w-0"
+                          />
+                          <div className="inline-flex shrink-0 rounded-lg border border-border bg-secondary/30 overflow-hidden" role="group" aria-label="Unidad de capacidad de descarga">
+                            {(['Gbps', 'Mbps'] as const).map((unit) => (
+                              <button
+                                key={unit}
+                                type="button"
+                                aria-pressed={downUnit === unit}
+                                onClick={() => setDownUnit(unit)}
+                                className={`px-3 py-2 text-xs font-semibold transition-colors ${downUnit === unit
+                                  ? 'bg-brand-500 text-white'
+                                  : 'text-muted-foreground hover:text-foreground'}`}
+                              >
+                                {unit}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label htmlFor="router-upload-capacity" className="block text-sm font-medium text-foreground mb-1.5">
+                          Upload Capacity
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            id="router-upload-capacity"
+                            type="number"
+                            min="0"
+                            step="any"
+                            placeholder="1"
+                            value={upCapacity}
+                            onChange={(e) => setUpCapacity(e.target.value)}
+                            className="input-field font-mono flex-1 min-w-0"
+                          />
+                          <div className="inline-flex shrink-0 rounded-lg border border-border bg-secondary/30 overflow-hidden" role="group" aria-label="Unidad de capacidad de subida">
+                            {(['Gbps', 'Mbps'] as const).map((unit) => (
+                              <button
+                                key={unit}
+                                type="button"
+                                aria-pressed={upUnit === unit}
+                                onClick={() => setUpUnit(unit)}
+                                className={`px-3 py-2 text-xs font-semibold transition-colors ${upUnit === unit
+                                  ? 'bg-brand-500 text-white'
+                                  : 'text-muted-foreground hover:text-foreground'}`}
+                              >
+                                {unit}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Panel de prueba de conexión */}
+                  <div className="border border-border rounded-xl p-5 space-y-4 bg-secondary/5">
+                    <div className="grid sm:grid-cols-3 gap-4 items-center">
+                      <div className="sm:col-span-2">
+                        <h4 className="text-sm font-medium text-foreground">Prueba de conexión API</h4>
+                        <p className="text-xs text-muted-foreground mt-0.5">
+                          Verifica que el puerto esté abierto y que las credenciales de acceso sean correctas.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        id="test-connection-btn"
+                        onClick={handleTest}
+                        disabled={isTesting}
+                        className="btn-primary text-xs py-1.5 px-4 shrink-0 justify-self-end"
+                      >
+                        {isTesting ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Plug className="w-3.5 h-3.5" />
+                        )}
+                        {isTesting ? 'Probando...' : 'Probar conexión'}
+                      </button>
+                    </div>
+
+                    {testResult && (
+                      <div
+                        className={`rounded-lg p-4 flex items-start gap-3.5 ${testResult.success
+                          ? 'bg-emerald-500/10 border border-emerald-500/30'
+                          : 'bg-destructive/10 border border-destructive/30'
+                          }`}
+                      >
+                        {testResult.success ? (
+                          <CheckCircle2 className="w-5 h-5 text-emerald-400 flex-shrink-0 mt-0.5" />
+                        ) : (
+                          <XCircle className="w-5 h-5 text-destructive flex-shrink-0 mt-0.5" />
+                        )}
+                        <div className="text-xs space-y-1.5 leading-relaxed">
+                          <p className={`font-semibold ${testResult.success ? 'text-emerald-400' : 'text-destructive'}`}>
+                            {testResult.message}
+                          </p>
+                          {testResult.ros_version && (
+                            <div className="text-muted-foreground space-y-0.5">
+                              <p><span className="font-semibold text-foreground">Versión RouterOS:</span> v{testResult.ros_version}</p>
+                              <p><span className="font-semibold text-foreground">Tiempo encendido:</span> {testResult.uptime}</p>
+                              {testResult.ros_identity && (
+                                <p><span className="font-semibold text-foreground">Identidad:</span> <span className="font-mono">{testResult.ros_identity}</span></p>
+                              )}
+                              {testResult.management_interface && (
+                                <p className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-semibold text-foreground">Interfaz de acceso:</span>
+                                  <span className="font-mono">{testResult.management_interface}</span>
+                                  <AccessTypeBadge type={testResult.detected_access_type} />
+                                </p>
+                              )}
+                            </div>
+                          )}
+                          {testResult.success && (testResult.lan_candidates?.length ?? 0) > 0 && (
+                            <div className="pt-2 border-t border-emerald-500/20 space-y-1.5">
+                              <label className="block text-[11px] font-medium text-foreground">
+                                IP LAN principal (opcional · automática por defecto)
+                              </label>
+                              <select
+                                value={watch('lan_ip') ?? ''}
+                                onChange={(e) => setValue('lan_ip', e.target.value)}
+                                className="input-field py-1 text-xs cursor-pointer"
+                              >
+                                <option value="">Automática ({testResult.lan_candidates![0].ip})</option>
+                                {testResult.lan_candidates!.map((c) => (
+                                  <option key={`${c.interface}-${c.ip}`} value={c.ip}>
+                                    {c.ip} · {c.interface} ({c.kind === 'transit' ? 'Tránsito' : 'LAN'})
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
+                          {testResult.error && (
+                            <p className="text-muted-foreground font-mono bg-black/30 p-2 rounded border border-border/50 mt-1 max-w-full overflow-x-auto">
+                              {testResult.error}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
+            )}
+
+            {/* TAB: FICHA Y TOPOLOGÍA */}
+            {tab === 'topology' && (
+              isEdit ? (
+                <div className="space-y-5 animate-fade-in">
+                  <NetworkIdentityPanel
+                    kind="router"
+                    device={router!}
+                    isAdmin
+                    onIdentitySaved={({ lan_ip, access_type }) => {
+                      setValue('lan_ip', lan_ip ?? '')
+                      setValue('access_type', (access_type as RouterFormData['access_type']) ?? null)
+                    }}
+                  />
+                  <TopologyTab
+                    routerId={router!.id}
+                    router={router!}
+                    interfaceRates={interfaceRates}
+                    pollingPaused={false}
+                    isAdmin
+                  />
+                </div>
+              ) : (
+                <DraftNetworkIdentityPanel
+                  kind="router"
+                  ip={watch('ip') ?? ''}
+                  apiPort={Number(watch('api_port')) || 8728}
+                  lanIp={watch('lan_ip')}
+                  accessType={watch('access_type')}
+                  onLanIpChange={(val) => setValue('lan_ip', val)}
+                  onAccessTypeChange={(val) => setValue('access_type', val)}
+                  isTesting={isTesting}
+                  onRunTest={handleTest}
+                  testResult={testResult}
+                />
+              )
             )}
 
             {/* Error de guardado */}

@@ -44,7 +44,10 @@ from app.services.traffic_rollups import (
     read_client_series,
 )
 
-RANGES = {"7d": timedelta(days=7), "30d": timedelta(days=30), "90d": timedelta(days=90), "12m": timedelta(days=365)}
+RANGES = {
+    "1h": timedelta(hours=1), "24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30),
+    "90d": timedelta(days=90), "12m": timedelta(days=365),
+}
 MAX_CUSTOM_DAYS = 366
 # Hasta este tamaño de periodo la serie va por hora; más largo, por día.
 HOURLY_SERIES_MAX = timedelta(days=8)
@@ -83,7 +86,7 @@ def resolve_period(range_: str, start: datetime | None, end: datetime | None, no
             raise ValueError(f"El rango personalizado no puede superar {MAX_CUSTOM_DAYS} días")
         return Period(start, min(end, now))
     if range_ not in RANGES:
-        raise ValueError("Rango no válido (7d, 30d, 90d, 12m o custom)")
+        raise ValueError("Rango no válido (1h, 24h, 7d, 30d o custom)")
     return Period(now - RANGES[range_], now)
 
 

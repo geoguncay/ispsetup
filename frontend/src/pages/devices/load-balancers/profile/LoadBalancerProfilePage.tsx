@@ -36,15 +36,15 @@ export function LoadBalancerProfilePage() {
   const activeTab = (searchParams.get('tab') ?? 'info') as LbProfileTab
   const setActiveTab = (tab: LbProfileTab) => setSearchParams({ tab }, { replace: true })
   const [editOpen, setEditOpen] = useState(false)
+  const [editTab, setEditTab] = useState<'info' | 'credentials' | 'topology'>('info')
+  const openEditModal = (tab: 'info' | 'credentials' | 'topology' = 'info') => {
+    setEditTab(tab)
+    setEditOpen(true)
+  }
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [selectedRun, setSelectedRun] = useState<ScriptRun | null>(null)
   const [wizardOpen, setWizardOpen] = useState(false)
-  const [wizardTab, setWizardTab] = useState<'balancing' | 'topology'>('balancing')
-  const openWizardModal = (tab: 'balancing' | 'topology' = 'balancing') => {
-    setWizardTab(tab)
-    setWizardOpen(true)
-  }
 
   const anyModalOpen = editOpen || confirmDeleteOpen || !!selectedRun || wizardOpen
 
@@ -141,11 +141,11 @@ export function LoadBalancerProfilePage() {
 
         {isAdmin && (
           <div className="flex items-center gap-2">
-            <button onClick={() => openWizardModal('balancing')} className="btn-primary">
+            <button onClick={() => setWizardOpen(true)} className="btn-primary">
               <Settings2 className="w-4 h-4" />
               Ajustes
             </button>
-            <button onClick={() => setEditOpen(true)} className="btn-primary">
+            <button onClick={() => openEditModal('info')} className="btn-primary">
               <Edit2 className="w-4 h-4" />
               Editar
             </button>
@@ -178,7 +178,17 @@ export function LoadBalancerProfilePage() {
         })}
       </div>
 
-      {visibleTab === 'info' && <InfoTab lb={lb} interfaces={interfaces} pollingPaused={anyModalOpen} isAdmin={isAdmin} onEditLocation={() => setEditOpen(true)} onSelectTab={setActiveTab} onOpenSettings={openWizardModal} />}
+      {visibleTab === 'info' && (
+        <InfoTab
+          lb={lb}
+          interfaces={interfaces}
+          pollingPaused={anyModalOpen}
+          isAdmin={isAdmin}
+          onEditLocation={() => openEditModal('info')}
+          onEditTopology={() => openEditModal('topology')}
+          onSelectTab={setActiveTab}
+        />
+      )}
 
       {visibleTab === 'balanceo' && (
         <div className="space-y-5">
@@ -216,6 +226,7 @@ export function LoadBalancerProfilePage() {
       {visibleTab === 'trafico' && (
         <TrafficTab
           loadBalancerId={id}
+          lb={lb}
           interfaces={interfaces}
           pollingPaused={anyModalOpen}
         />
@@ -230,6 +241,8 @@ export function LoadBalancerProfilePage() {
         open={editOpen}
         onClose={() => setEditOpen(false)}
         loadBalancer={lb}
+        initialTab={editTab}
+        interfaces={interfaces}
         onSuccess={() => {
           queryClient.invalidateQueries({ queryKey: ['load-balancer', id] })
           queryClient.invalidateQueries({ queryKey: ['load-balancers'] })
@@ -241,8 +254,6 @@ export function LoadBalancerProfilePage() {
       {wizardOpen && (
         <BalanceWizard
           lb={lb}
-          interfaces={interfaces}
-          initialTab={wizardTab}
           onClose={() => setWizardOpen(false)}
         />
       )}

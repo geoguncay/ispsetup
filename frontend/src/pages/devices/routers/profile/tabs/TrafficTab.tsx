@@ -12,9 +12,63 @@ import { TrafficHistoryCard } from '../statistics/TrafficHistoryCard'
 import { TopClientsCard } from '../statistics/TopClientsCard'
 import { InterfacesCard } from '../statistics/InterfacesCard'
 import { PeakHoursCard } from '../statistics/PeakHoursCard'
-import { ConsumptionCard } from '@/pages/devices/shared/ConsumptionCard'
+import { ConsumptionCard, type ConsumptionData } from '@/pages/devices/shared/ConsumptionCard'
+import { BandwidthGaugeCard } from '@/pages/devices/shared/BandwidthGaugeCard'
+import { DeviceLatencyCard } from '@/pages/devices/shared/DeviceLatencyCard'
+import type { DeviceResources } from '@/pages/devices/shared/ResourcesCard'
 import { useTimeFormat } from '@/hooks/useDateFormat'
 import { AppUsageCard } from '../statistics/AppUsageCard'
+
+const PERIOD_SPAN_MS: Record<StatsPeriod, number> = {
+  '1h': 3_600_000,
+  '24h': 24 * 3_600_000,
+  '7d': 7 * 24 * 3_600_000,
+  '30d': 30 * 24 * 3_600_000,
+}
+
+/** Completa todas las horas o días del periodo para que las horas sin tráfico se vean vacías, igual que en Balanceadores. */
+function fillConsumptionSlots(
+  consumption: ConsumptionData,
+  period: StatsPeriod,
+  startIso?: string,
+  endIso?: string,
+): ConsumptionData {
+  if (consumption.buckets.length === 0) return consumption
+
+  const endMs = endIso ? new Date(endIso).getTime() : Date.now()
+  const startMs = startIso ? new Date(startIso).getTime() : endMs - PERIOD_SPAN_MS[period]
+
+  if (consumption.unit === 'hour') {
+    const byHour = new Map<number, ConsumptionData['buckets'][number]['interfaces']>()
+    for (const b of consumption.buckets) {
+      const slot = Math.floor(new Date(b.timestamp).getTime() / 3_600_000) * 3_600_000
+      byHour.set(slot, b.interfaces)
+    }
+    const buckets: ConsumptionData['buckets'] = []
+    for (let at = Math.floor(startMs / 3_600_000) * 3_600_000; at < endMs; at += 3_600_000) {
+      buckets.push({ timestamp: new Date(at).toISOString(), interfaces: byHour.get(at) ?? {} })
+    }
+    return { unit: 'hour', buckets }
+  }
+
+  const dayKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  const byDay = new Map<string, ConsumptionData['buckets'][number]>()
+  for (const b of consumption.buckets) {
+    byDay.set(dayKey(new Date(b.timestamp)), b)
+  }
+  const buckets: ConsumptionData['buckets'] = []
+  const cursor = new Date(startMs)
+  cursor.setHours(0, 0, 0, 0)
+  while (cursor.getTime() < endMs) {
+    const existing = byDay.get(dayKey(cursor))
+    buckets.push({
+      timestamp: existing?.timestamp ?? cursor.toISOString(),
+      interfaces: existing?.interfaces ?? {},
+    })
+    cursor.setDate(cursor.getDate() + 1)
+  }
+  return { unit: 'day', buckets }
+}
 
 /** Cliente con tráfico en vivo (mensaje del WebSocket del router). */
 export interface LiveClient {
@@ -28,6 +82,13 @@ export interface LiveClient {
 
 interface TrafficTabProps {
   routerId: string | undefined
+  router?: {
+    bandwidth_down?: number | null
+    bandwidth_up?: number | null
+    default_wan_interface?: string | null
+    ping_target?: string | null
+    alert_config?: { internet_check_targets?: string[] } | null
+  }
   liveClients: LiveClient[]
   bridgeBytes: { rx: number; tx: number } | null
   interfaceRates: InterfaceRates
@@ -68,7 +129,7 @@ function emptyRankingHint(mode: string | undefined): { title: string; detail: st
 
 /** Pestaña Tráfico: cuánto consume la red y quién, ahora y en el periodo elegido. */
 export function TrafficTab({
-  routerId, liveClients, interfaceRates, interfaceHistory, pollingPaused, trafficAccounting,
+  routerId, router, liveClients, interfaceRates, interfaceHistory, pollingPaused, trafficAccounting,
 }: TrafficTabProps) {
   const navigate = useNavigate()
   const [period, setPeriod] = useState<StatsPeriod>('24h')
@@ -96,8 +157,42 @@ export function TrafficTab({
     refetchInterval: pollingPaused ? false : 30_000,
     retry: false,
   })
+  const { data: resources } = useQuery<DeviceResources>({
+    queryKey: ['router-stats-resources', routerId, period],
+    queryFn: async () => (await api.get(`/routers/${routerId}/stats/resources`, { params: { period } })).data,
+    enabled: Boolean(routerId),
+    refetchInterval: pollingPaused ? false : 60_000,
+  })
 
   const hasLive = liveClients.length > 0
+  const clientLiveDown = hasLive ? liveClients.reduce((sum, c) => sum + (c.rx_rate ?? 0), 0) : null
+  const clientLiveUp = hasLive ? liveClients.reduce((sum, c) => sum + (c.tx_rate ?? 0), 0) : null
+
+  // Tasa en vivo del router: prioriza la WAN configurada/detectada y respalda con la suma de clientes.
+  const wanRates = (() => {
+    const defWan = router?.default_wan_interface
+    if (defWan && interfaceRates[defWan]) {
+      return { down: interfaceRates[defWan].rx_rate, up: interfaceRates[defWan].tx_rate }
+    }
+    if (topology?.uplinks?.length) {
+      let found = false
+      let down = 0
+      let up = 0
+      for (const u of topology.uplinks) {
+        const portName = u.state_port ?? u.interface
+        if (interfaceRates[portName]) {
+          found = true
+          down += interfaceRates[portName].rx_rate
+          up += interfaceRates[portName].tx_rate
+        }
+      }
+      if (found) return { down, up }
+    }
+    if (clientLiveDown !== null && clientLiveUp !== null) {
+      return { down: clientLiveDown, up: clientLiveUp }
+    }
+    return null
+  })()
   const peak = (key: 'rx_rate' | 'tx_rate') => (series.length ? Math.max(...series.map((point) => point[key] ?? 0)) : null)
   const hint = emptyRankingHint(trafficAccounting)
 
@@ -124,19 +219,42 @@ export function TrafficTab({
       </div>
 
       <TrafficSummaryCards
-        liveDownload={hasLive ? liveClients.reduce((sum, c) => sum + (c.rx_rate ?? 0), 0) : null}
-        liveUpload={hasLive ? liveClients.reduce((sum, c) => sum + (c.tx_rate ?? 0), 0) : null}
+        liveDownload={wanRates?.down ?? clientLiveDown}
+        liveUpload={wanRates?.up ?? clientLiveUp}
         peakDownload={peak('rx_rate')}
         peakUpload={peak('tx_rate')}
         volumeBytes={stats?.top.ready ? stats.top.total_bytes : null}
         periodLabel={periodLabel}
       />
 
-      <TrafficHistoryCard series={series} period={period} isLoading={loadingSeries} />
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-3 items-stretch">
+        <div className="xl:col-span-2">
+          <TrafficHistoryCard
+            series={series}
+            period={period}
+            periodStart={stats?.start}
+            periodEnd={stats?.end}
+            liveDownload={wanRates?.down}
+            liveUpload={wanRates?.up}
+            isLoading={loadingSeries}
+          />
+        </div>
+        <BandwidthGaugeCard
+          downloadBps={wanRates?.down ?? null}
+          uploadBps={wanRates?.up ?? null}
+          capacityDownMbps={router?.bandwidth_down}
+          capacityUpMbps={router?.bandwidth_up}
+        />
+      </div>
+
+      <DeviceLatencyCard
+        latency={resources?.latency}
+        fallbackTarget={router?.ping_target?.trim() || '1.1.1.1'}
+      />
 
       {stats?.consumption && (
         <ConsumptionCard
-          consumption={stats.consumption}
+          consumption={fillConsumptionSlots(stats.consumption, period, stats.start, stats.end)}
           items={[{ name: 'total', label: 'Clientes del router' }]}
           allNames={['total']}
           periodLabel={periodLabel}

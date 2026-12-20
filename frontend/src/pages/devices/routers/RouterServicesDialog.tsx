@@ -3,15 +3,13 @@ import { createPortal } from 'react-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { Loader2, Settings2, X, AlertTriangle, Waypoints, Bell } from 'lucide-react'
+import { Loader2, Settings2, X, AlertTriangle, Bell } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import api from '@/services/api'
 import { getSystemSettings } from '@/services/systemSettings'
-import { NetworkIdentityPanel, type NetworkFingerprint } from '@/pages/devices/shared/NetworkIdentityPanel'
+import type { NetworkFingerprint } from '@/pages/devices/shared/NetworkIdentityPanel'
 import { DeviceAlertsPanel, type DeviceAlertConfig } from '@/pages/devices/shared/DeviceAlertsPanel'
-import { TopologyTab } from './profile/tabs/TopologyTab'
-import type { InterfaceRates } from './profile/topologyTypes'
 import { ResourceCombobox } from './ResourceCombobox'
 
 const namedResource = z.string().trim().min(1, 'El nombre es obligatorio').max(160)
@@ -101,8 +99,7 @@ const DEFAULT_RESOURCES: RouterSettingsForm['resource_config'] = {
 interface RouterServicesDialogProps {
   open: boolean
   onClose: () => void
-  initialTab?: 'services' | 'topology' | 'alerts'
-  interfaceRates?: InterfaceRates
+  initialTab?: 'services' | 'alerts'
   router: {
     id: string
     name: string
@@ -166,12 +163,11 @@ export function RouterServicesDialog({
   open,
   onClose,
   initialTab = 'services',
-  interfaceRates = {},
   router,
   onSuccess,
 }: RouterServicesDialogProps) {
   const queryClient = useQueryClient()
-  const [dialogTab, setDialogTab] = useState<'services' | 'topology' | 'alerts'>(initialTab)
+  const [dialogTab, setDialogTab] = useState<'services' | 'alerts'>(initialTab)
   useEffect(() => {
     if (open) setDialogTab(initialTab)
   }, [open, initialTab])
@@ -344,7 +340,7 @@ export function RouterServicesDialog({
           <button type="button" onClick={onClose} className="text-muted-foreground hover:text-foreground"><X className="h-5 w-5" /></button>
         </div>
 
-        {/* Pestañas internas de Ajustes: Servicios | Ficha y Topología */}
+        {/* Pestañas internas de Ajustes: Servicios | Alertas */}
         <div className="border-b border-border bg-secondary/10 shrink-0 px-5">
           <div className="flex gap-1 overflow-x-auto" role="tablist" aria-label="Secciones de ajustes del router">
             <button
@@ -364,20 +360,6 @@ export function RouterServicesDialog({
             <button
               type="button"
               role="tab"
-              aria-selected={dialogTab === 'topology'}
-              onClick={() => setDialogTab('topology')}
-              className={`px-4 py-2.5 text-xs font-semibold flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                dialogTab === 'topology'
-                  ? 'border-brand-500 text-brand-400'
-                  : 'border-transparent text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              <Waypoints className="w-3.5 h-3.5" />
-              Ficha y Topología
-            </button>
-            <button
-              type="button"
-              role="tab"
               aria-selected={dialogTab === 'alerts'}
               onClick={() => setDialogTab('alerts')}
               className={`px-4 py-2.5 text-xs font-semibold flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
@@ -392,23 +374,7 @@ export function RouterServicesDialog({
           </div>
         </div>
 
-        {dialogTab === 'topology' ? (
-          <div className="flex min-h-0 flex-1 flex-col">
-            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
-              <NetworkIdentityPanel kind="router" device={router} isAdmin />
-              <TopologyTab
-                routerId={router.id}
-                router={router}
-                interfaceRates={interfaceRates}
-                pollingPaused={false}
-                isAdmin
-              />
-            </div>
-            <div className="flex justify-end border-t border-border/50 px-5 py-4 shrink-0">
-              <button type="button" onClick={onClose} className="btn-secondary">Cerrar</button>
-            </div>
-          </div>
-        ) : dialogTab === 'alerts' ? (
+        {dialogTab === 'alerts' ? (
           <div className="flex min-h-0 flex-1 flex-col">
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
               <DeviceAlertsPanel

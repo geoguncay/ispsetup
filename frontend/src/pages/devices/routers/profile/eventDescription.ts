@@ -21,6 +21,8 @@ const SETTING_LABELS: Record<string, string> = {
   zerotier_node_id: 'Nodo ZeroTier',
   bandwidth_up: 'Ancho de banda de subida',
   bandwidth_down: 'Ancho de banda de bajada',
+  default_wan_interface: 'Interfaz WAN por defecto',
+  ping_target: 'Ping Target',
 }
 
 const REASON_LABELS: Record<string, string> = {

@@ -363,9 +363,13 @@ class LoadBalancerCreate(BaseModel):
     # Nodo ZeroTier vinculado (opcional)
     zerotier_node_id: str | None = Field(default=None, max_length=20)
 
-    # Identidad de red (opcional)
+    # Identidad de red y capacidad (opcional)
     access_type: AccessType | None = None
     lan_ip: str | None = Field(default=None, max_length=45)
+    default_wan_interface: str | None = Field(default=None, max_length=64)
+    ping_target: str | None = Field(default=None, max_length=64)
+    bandwidth_up: int | None = Field(default=0, ge=0)
+    bandwidth_down: int | None = Field(default=0, ge=0)
 
     @field_validator('lan_ip')
     @classmethod
@@ -397,9 +401,13 @@ class LoadBalancerUpdate(BaseModel):
     # Nodo ZeroTier vinculado (opcional)
     zerotier_node_id: str | None = Field(default=None, max_length=20)
 
-    # Identidad de red (opcional)
+    # Identidad de red y capacidad (opcional)
     access_type: AccessType | None = None
     lan_ip: str | None = Field(default=None, max_length=45)
+    default_wan_interface: str | None = Field(default=None, max_length=64)
+    ping_target: str | None = Field(default=None, max_length=64)
+    bandwidth_up: int | None = Field(default=None, ge=0)
+    bandwidth_down: int | None = Field(default=None, ge=0)
 
     @field_validator('lan_ip')
     @classmethod
@@ -435,6 +443,10 @@ class LoadBalancerRead(BaseModel):
     # Identidad de red (separación gestión/VPN vs LAN)
     access_type: str | None = None
     lan_ip: str | None = None
+    default_wan_interface: str | None = None
+    ping_target: str | None = None
+    bandwidth_up: int | None = None
+    bandwidth_down: int | None = None
     effective_lan_ip: str | None = None
     effective_access_type: str | None = None
     network_fingerprint: dict[str, Any] | None = None

@@ -4,7 +4,7 @@
 import { useState } from 'react'
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, RefreshCw, AlertCircle, Edit2, Trash2, User, Network, BarChart3, CreditCard, History, LifeBuoy, Package } from 'lucide-react'
+import { ArrowLeft, RefreshCw, AlertCircle, Edit2, Trash2, User, Network, BarChart3, Activity, CreditCard, History, LifeBuoy, Package } from 'lucide-react'
 import api from '@/services/api'
 import { ToastContainer } from '@/components/Toast'
 import { useToast } from '@/hooks/useToast'
@@ -27,6 +27,7 @@ import { ReconnectionDialog } from './ReconnectionDialog'
 import { InfoTab } from './tabs/InfoTab'
 import { ServiceTab } from './tabs/ServiceTab'
 import { StatsTab } from './stats/StatsTab'
+import { TrafficTab } from './tabs/TrafficTab'
 import { BillingSection } from './tabs/BillingSection'
 import { EquipmentTab } from './tabs/EquipmentTab'
 import { HistoryTab } from './tabs/HistoryTab'
@@ -36,6 +37,7 @@ const PROFILE_TABS: Array<{ id: ClientProfileTab; label: string; icon: React.Com
   { id: 'info', label: 'Información', icon: User },
   { id: 'service', label: 'Servicio y red', icon: Network },
   { id: 'stats', label: 'Estadísticas', icon: BarChart3 },
+  { id: 'traffic', label: 'Tráfico', icon: Activity },
   { id: 'billing', label: 'Facturación', icon: CreditCard },
   { id: 'equipment', label: 'Equipos', icon: Package },
   { id: 'history', label: 'Historial', icon: History },
@@ -169,7 +171,7 @@ export function ClientProfilePage() {
 
       {/* Navegación de pestañas */}
       <div
-        className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-7 border-b border-border"
+        className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-8 border-b border-border"
         role="tablist"
         aria-label="Secciones del cliente"
       >
@@ -215,8 +217,10 @@ export function ClientProfilePage() {
         />
       )}
 
-      {activeTab === 'stats' && (
-        <StatsTab
+      {activeTab === 'stats' && <StatsTab clientId={id} />}
+
+      {activeTab === 'traffic' && (
+        <TrafficTab
           clientId={id}
           routerId={client.router_id}
           planDownMbps={client.plan_activo?.speed_down_mbps ?? null}

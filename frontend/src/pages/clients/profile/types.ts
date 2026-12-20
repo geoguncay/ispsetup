@@ -12,4 +12,4 @@ export interface ClientPlan {
   plan: { name: string; speed_down_mbps: number; speed_up_mbps: number; price: number } | null
 }
 
-export type ClientProfileTab = 'info' | 'service' | 'stats' | 'billing' | 'equipment' | 'history' | 'support'
+export type ClientProfileTab = 'info' | 'service' | 'stats' | 'traffic' | 'billing' | 'equipment' | 'history' | 'support'

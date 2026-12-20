@@ -101,3 +101,83 @@ def test_purge_removes_only_samples_older_than_the_retention(db):
 
     assert resources.purge_old(db, NOW) == 1
     assert db.query(RouterResourceSample).count() == 1
+
+
+def test_read_lb_resources_groups_and_purges(db):
+    from app.models.load_balancer_resource_sample import LoadBalancerResourceSample
+
+    lb_id = uuid.UUID(int=10)
+    for minutes_ago, cpu in ((1, 15), (2, 25), ((RETENTION_DAYS + 1) * 24 * 60, 50)):
+        db.add(LoadBalancerResourceSample(
+            load_balancer_id=lb_id, timestamp=NOW - timedelta(minutes=minutes_ago),
+            cpu_load=cpu, free_memory=400, total_memory=1000, free_disk=200, total_disk=1000,
+            temperature=42.0, pppoe_sessions=0, dhcp_leases=8,
+        ))
+    db.commit()
+
+    result = resources.read_lb_resources(db, lb_id, "1h", NOW)
+    assert result["current"]["cpu_load"] == 15
+    assert result["current"]["memory_pct"] == 60.0
+    assert result["current"]["dhcp_leases"] == 8
+    assert len(result["series"]) == 2
+    assert resources.purge_old(db, NOW) == 1
+    assert db.query(LoadBalancerResourceSample).count() == 2
+
+
+def test_measure_ping_and_latency_bars(db):
+    class PingApi:
+        def __call__(self, path, **_kwargs):
+            assert path == "/ping"
+            return iter([
+                {"time": "16ms"},
+                {"time": "20ms"},
+                {"time": "18ms", "packet-loss": "0", "avg-rtt": "18ms"},
+            ])
+
+    ms, loss = resources.measure_ping(PingApi(), "1.1.1.1")
+    assert ms == 18.0 and loss == 0
+
+    for minutes_ago, lat in ((1, 18.0), (2, 16.0), (5, 52.0)):
+        db.add(RouterResourceSample(
+            router_id=ROUTER_ID, timestamp=NOW - timedelta(minutes=minutes_ago),
+            cpu_load=10, latency_ms=lat, packet_loss=0,
+        ))
+    db.commit()
+
+    rep = resources.read_resources(db, ROUTER_ID, "1h", NOW, target="1.1.1.1")["latency"]
+    assert rep["target"] == "1.1.1.1"
+    assert rep["current_ms"] == 18.0
+    assert rep["min_ms"] == 16.0
+    assert rep["max_ms"] == 52.0
+    assert rep["loss_pct"] == 0
+    assert len(rep["bars"]) >= 60
+
+
+def test_latency_isolates_samples_by_form_ping_target(db):
+    from types import SimpleNamespace
+
+    # resolve_ping_target usa exclusivamente el Ping Target del formulario (o 1.1.1.1 si está vacío)
+    dev_custom = SimpleNamespace(ping_target=" 8.8.8.8 ", alert_config={"internet_check_targets": ["9.9.9.9"]})
+    dev_default = SimpleNamespace(ping_target="", alert_config={"internet_check_targets": ["9.9.9.9"]})
+    assert resources.resolve_ping_target(dev_custom) == "8.8.8.8"
+    assert resources.resolve_ping_target(dev_default) == "1.1.1.1"
+
+    db.add(RouterResourceSample(
+        router_id=ROUTER_ID, timestamp=NOW - timedelta(minutes=3),
+        cpu_load=10, latency_ms=15.0, packet_loss=0, ping_target="1.1.1.1",
+    ))
+    db.add(RouterResourceSample(
+        router_id=ROUTER_ID, timestamp=NOW - timedelta(minutes=1),
+        cpu_load=12, latency_ms=48.5, packet_loss=0, ping_target="8.8.8.8",
+    ))
+    db.commit()
+
+    rep_8888 = resources.read_resources(db, ROUTER_ID, "1h", NOW, target="8.8.8.8")["latency"]
+    assert rep_8888["target"] == "8.8.8.8"
+    assert rep_8888["current_ms"] == 48.5
+    assert rep_8888["min_ms"] == 48.5
+
+    rep_unmeasured = resources.read_resources(db, ROUTER_ID, "1h", NOW, target="9.9.9.9")["latency"]
+    assert rep_unmeasured["target"] == "9.9.9.9"
+    assert rep_unmeasured["current_ms"] is None
+    assert all(b["ms"] is None for b in rep_unmeasured["bars"])

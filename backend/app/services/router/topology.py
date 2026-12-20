@@ -52,6 +52,7 @@ def read_router_topology(router) -> dict:
         device_ip=getattr(router, "ip", None),
         api_username=getattr(router, "api_username", None),
         zerotier_node_id=getattr(router, "zerotier_node_id", None),
+        default_wan_interface=getattr(router, "default_wan_interface", None),
     )
 
 
@@ -77,6 +78,7 @@ def build_topology(
     device_ip: str | None = None,
     api_username: str | None = None,
     zerotier_node_id: str | None = None,
+    default_wan_interface: str | None = None,
 ) -> dict:
     interfaces = raw.get("interfaces", [])
     by_name = {i.get("name"): i for i in interfaces if i.get("name")}
@@ -132,6 +134,8 @@ def build_topology(
         if name in uplinks:
             uplinks[name]["via"] = "pppoe"
             uplinks[name]["underlying"] = parent
+    if default_wan_interface and default_wan_interface in by_name:
+        uplinks.setdefault(default_wan_interface, {"interface": default_wan_interface, "gateway": None, "via": "static"})
 
     # Interfaz física que sostiene cada uplink (VLAN o cliente PPPoE → su interfaz padre).
     def physical_of(name: str | None) -> str | None:

@@ -16,6 +16,8 @@ export interface RouterOutage {
 
 export interface RouterStats {
   period: StatsPeriod
+  start?: string
+  end?: string
   /** Bajada y subida del router por hora o por día (suma de clientes). */
   consumption: {
     unit: 'hour' | 'day'

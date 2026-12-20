@@ -1,11 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { AlertCircle, FileSpreadsheet, FileText, Loader2, RefreshCw } from 'lucide-react'
 import api from '@/services/api'
-import { TrafficTab } from '../tabs/TrafficTab'
 import type { ClientCompare, ClientStats, StatsRange } from './types'
 import { CompareSection } from './CompareSection'
-import { downloadStats, recentMonths } from './exportStats'
+import { downloadStats } from './exportStats'
 import { SummarySection } from './SummarySection'
 import { AlertsSection } from './AlertsSection'
 import { AvailabilitySection } from './AvailabilitySection'
@@ -13,29 +12,23 @@ import { QualitySection } from './QualitySection'
 import { RadioSection } from './RadioSection'
 import { UsageSection } from './UsageSection'
 import { BillingSupportSection } from './BillingSupportSection'
-import { Section } from './chartKit'
 
+// Mismos periodos que los routers.
 const RANGES: Array<{ id: StatsRange; label: string }> = [
+  { id: '1h', label: '1 hora' },
+  { id: '24h', label: '24 horas' },
   { id: '7d', label: '7 días' },
   { id: '30d', label: '30 días' },
-  { id: '90d', label: '90 días' },
-  { id: '12m', label: '12 meses' },
 ]
 
 interface StatsTabProps {
   clientId: string
-  routerId: string
-  planDownMbps: number | null
-  planUpMbps: number | null
 }
 
-/** Pestaña Estadísticas: salud, disponibilidad, calidad, radio, uso, pagos y soporte del cliente. */
-export function StatsTab({ clientId, routerId, planDownMbps, planUpMbps }: StatsTabProps) {
-  const [range, setRange] = useState<StatsRange>('30d')
-  // Un mes local concreto (AAAA-MM) manda sobre el rango; útil para responder reclamos.
-  const [month, setMonth] = useState('')
-  const months = useMemo(() => recentMonths(12), [])
-  const params: Record<string, string> = month ? { month } : { range }
+/** Pestaña Estadísticas: salud, disponibilidad, calidad, radio, uso, pagos y soporte del cliente. El tráfico tiene su pestaña. */
+export function StatsTab({ clientId }: StatsTabProps) {
+  const [range, setRange] = useState<StatsRange>('24h')
+  const params: Record<string, string> = { range }
   const { data, isLoading, isError, isFetching, refetch } = useQuery<ClientStats>({
     queryKey: ['client-stats', clientId, params],
     queryFn: async () => (await api.get(`/clients/${clientId}/stats`, { params })).data,
@@ -65,31 +58,22 @@ export function StatsTab({ clientId, routerId, planDownMbps, planUpMbps }: Stats
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <div className="inline-flex rounded-lg border border-border p-0.5" role="radiogroup" aria-label="Periodo">
+        <div className="inline-flex rounded-lg border border-border bg-secondary/30 p-0.5" role="tablist" aria-label="Periodo">
           {RANGES.map((r) => (
             <button
               key={r.id}
               type="button"
-              role="radio"
-              aria-checked={!month && range === r.id}
-              onClick={() => { setRange(r.id); setMonth('') }}
-              className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors ${!month && range === r.id
-                ? 'bg-brand-500/20 text-brand-300'
+              role="tab"
+              aria-selected={range === r.id}
+              onClick={() => setRange(r.id)}
+              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${range === r.id
+                ? 'bg-brand-500/20 text-brand-400'
                 : 'text-muted-foreground hover:text-foreground'}`}
             >
               {r.label}
             </button>
           ))}
         </div>
-        <select
-          value={month}
-          onChange={(e) => setMonth(e.target.value)}
-          aria-label="Mes"
-          className={`input-field !w-auto !py-1 text-xs ${month ? 'border-brand-500/60 text-brand-300' : ''}`}
-        >
-          <option value="">Mes concreto…</option>
-          {months.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
-        </select>
         <div className="ml-auto flex items-center gap-3">
           {exportError && <span className="text-xs text-rose-400">No se pudo exportar.</span>}
           <button
@@ -133,9 +117,6 @@ export function StatsTab({ clientId, routerId, planDownMbps, planUpMbps }: Stats
           <RadioSection stats={data} />
           <UsageSection stats={data} />
           <BillingSupportSection stats={data} />
-          <Section title="Tráfico detallado" subtitle="Tráfico en vivo e historial con su propio selector de periodo.">
-            <TrafficTab clientId={clientId} routerId={routerId} planDownMbps={planDownMbps} planUpMbps={planUpMbps} />
-          </Section>
           <CompareSection compare={compare.data} />
         </div>
       )}

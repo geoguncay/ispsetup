@@ -30,12 +30,12 @@ interface InfoTabProps {
   pollingPaused: boolean
   isAdmin: boolean
   onEditLocation: () => void
+  onEditTopology?: () => void
   onSelectTab: (tab: LbProfileTab) => void
-  onOpenSettings?: (tab?: 'balancing' | 'topology') => void
 }
 
 /** Información del balanceador: resumen, conexión y ubicación, enlaces WAN y LAN, routers conectados y actividad reciente. */
-export function InfoTab({ lb, interfaces, pollingPaused, isAdmin, onEditLocation, onSelectTab, onOpenSettings }: InfoTabProps) {
+export function InfoTab({ lb, interfaces, pollingPaused, isAdmin, onEditLocation, onEditTopology, onSelectTab }: InfoTabProps) {
   return (
     <div className="space-y-6">
         <OverviewCards lb={lb} interfaces={interfaces} pollingPaused={pollingPaused} onSelectTab={onSelectTab} />
@@ -48,10 +48,10 @@ export function InfoTab({ lb, interfaces, pollingPaused, isAdmin, onEditLocation
                   <Key className="w-4.5 h-4.5" />
                   <span>Información de Conexión</span>
                 </div>
-                {isAdmin && onOpenSettings && (
+                {isAdmin && onEditTopology && (
                   <button
                     type="button"
-                    onClick={() => onOpenSettings('topology')}
+                    onClick={onEditTopology}
                     className="text-xs font-medium text-brand-400 hover:underline"
                   >
                     Ficha y topología

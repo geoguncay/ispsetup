@@ -58,6 +58,10 @@ class LoadBalancer(Base):
     # Identidad de red (separación entre IP de gestión API/VPN y red LAN real)
     access_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
     lan_ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    default_wan_interface: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    ping_target: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    bandwidth_up: Mapped[int | None] = mapped_column(Integer, nullable=True, default=0)
+    bandwidth_down: Mapped[int | None] = mapped_column(Integer, nullable=True, default=0)
     network_fingerprint: Mapped[dict | None] = mapped_column(
         JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql"), nullable=True
     )

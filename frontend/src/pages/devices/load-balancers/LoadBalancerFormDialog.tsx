@@ -7,7 +7,7 @@ import { createPortal } from 'react-dom'
 import { useForm, Resolver } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { X, Loader2, CheckCircle2, XCircle, Plug, Eye, EyeOff, Trash2, MapPin, Shuffle, Key, Plus, Network } from 'lucide-react'
+import { X, Loader2, CheckCircle2, XCircle, Plug, Eye, EyeOff, Trash2, MapPin, Shuffle, Key, Plus, Network, Waypoints } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { MapContainer, TileLayer, Marker, useMapEvents, useMap } from 'react-leaflet'
 import L from 'leaflet'
@@ -15,7 +15,9 @@ import 'leaflet/dist/leaflet.css'
 import api from '@/services/api'
 import { ApiOptionsFields } from '@/pages/devices/shared/ApiOptionsFields'
 import { DEFAULT_API_OPTIONS, portForSsl, type ApiOptions } from '@/pages/devices/shared/apiOptions'
-import { AccessTypeBadge, type LanCandidate } from '@/pages/devices/shared/NetworkIdentityPanel'
+import { AccessTypeBadge, DraftNetworkIdentityPanel, NetworkIdentityPanel, type LanCandidate, type NetworkFingerprint } from '@/pages/devices/shared/NetworkIdentityPanel'
+import { TopologyTab } from '@/pages/devices/load-balancers/profile/tabs/TopologyTab'
+import type { LbInterface, LoadBalancer } from '@/pages/devices/load-balancers/profile/types'
 import { getZeroTierSettings, getZeroTierMembers } from '@/services/zerotier'
 
 // Icono personalizado SVG de Leaflet (color ámbar para distinguir del marcador violeta de Router)
@@ -54,6 +56,8 @@ const loadBalancerSchema = z.object({
   zerotier_node_id: z.string().optional().nullable(),
   access_type: z.enum(['direct', 'zerotier', 'wireguard', 'vpn']).optional().nullable(),
   lan_ip: z.string().max(45).optional().nullable(),
+  default_wan_interface: z.string().max(64).optional().nullable(),
+  ping_target: z.string().max(64).optional().nullable(),
 }).refine(
   (data) => {
     if (!data.id && (!data.password_api || data.password_api.trim() === '')) {
@@ -79,27 +83,18 @@ interface Site {
 interface LoadBalancerFormDialogProps {
   open: boolean
   onClose: () => void
-  loadBalancer?: {
+  loadBalancer?: (Partial<LoadBalancer> & {
     id: string;
     name: string;
     ip: string;
     api_port: number;
     api_username: string;
-    api_timeout?: number;
-    api_attempts?: number;
-    api_ssl?: boolean;
-    api_debug?: boolean;
     hw_model: string | null;
     notes: string | null;
-    latitude?: number | null;
-    longitude?: number | null;
-    site_id?: string | null;
-    site_name?: string | null;
-    zerotier_node_id?: string | null;
-    access_type?: string | null;
-    lan_ip?: string | null;
-    effective_lan_ip?: string | null;
-  } | null
+    network_fingerprint?: NetworkFingerprint | null;
+  }) | null
+  initialTab?: 'info' | 'credentials' | 'topology'
+  interfaces?: LbInterface[]
   onSuccess: (saved: { id: string }) => void
   onDelete?: (id: string) => void
 }
@@ -116,13 +111,39 @@ interface TestResult {
   lan_candidates?: LanCandidate[]
 }
 
-export function LoadBalancerFormDialog({ open, onClose, loadBalancer, onSuccess, onDelete }: LoadBalancerFormDialogProps) {
+type CapacityUnit = 'Gbps' | 'Mbps'
+
+function mbpsToCapacity(mbps: number | null | undefined, fallbackValue = ''): { value: string; unit: CapacityUnit } {
+  if (!mbps || mbps <= 0) return { value: fallbackValue, unit: 'Gbps' }
+  if (mbps >= 1000 && mbps % 100 === 0) return { value: String(mbps / 1000), unit: 'Gbps' }
+  return { value: String(mbps), unit: 'Mbps' }
+}
+
+function capacityToMbps(raw: string, unit: CapacityUnit): number {
+  const parsed = parseFloat(raw)
+  if (!Number.isFinite(parsed) || parsed <= 0) return 0
+  return Math.round(unit === 'Gbps' ? parsed * 1000 : parsed)
+}
+
+export function LoadBalancerFormDialog({
+  open,
+  onClose,
+  loadBalancer,
+  initialTab = 'info',
+  interfaces = [],
+  onSuccess,
+  onDelete,
+}: LoadBalancerFormDialogProps) {
   const isEdit = !!loadBalancer
   const queryClient = useQueryClient()
   const [testResult, setTestResult] = useState<TestResult | null>(null)
   const [isTesting, setIsTesting] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
-  const [tab, setTab] = useState<'info' | 'credentials'>('info')
+  const [tab, setTab] = useState<'info' | 'credentials' | 'topology'>(initialTab)
+  const [downCapacity, setDownCapacity] = useState('1')
+  const [downUnit, setDownUnit] = useState<CapacityUnit>('Gbps')
+  const [upCapacity, setUpCapacity] = useState('1')
+  const [upUnit, setUpUnit] = useState<CapacityUnit>('Gbps')
 
   // Site selector state
   const [siteSelectorValue, setSiteSelectorValue] = useState<string>('')
@@ -205,7 +226,7 @@ export function LoadBalancerFormDialog({ open, onClose, loadBalancer, onSuccess,
 
   useEffect(() => {
     if (open) {
-      setTab('info')
+      setTab(initialTab)
       setTestResult(null)
       setShowPassword(false)
       if (loadBalancer) {
@@ -228,7 +249,15 @@ export function LoadBalancerFormDialog({ open, onClose, loadBalancer, onSuccess,
           zerotier_node_id: loadBalancer.zerotier_node_id ?? null,
           access_type: (loadBalancer.access_type as LoadBalancerFormData['access_type']) ?? null,
           lan_ip: loadBalancer.lan_ip ?? '',
+          default_wan_interface: loadBalancer.default_wan_interface ?? loadBalancer.wan_links?.[0]?.interface ?? 'ether1',
+          ping_target: loadBalancer.ping_target?.trim() || '1.1.1.1',
         })
+        const downInit = mbpsToCapacity(loadBalancer.bandwidth_down, '1')
+        const upInit = mbpsToCapacity(loadBalancer.bandwidth_up, '1')
+        setDownCapacity(downInit.value)
+        setDownUnit(downInit.unit)
+        setUpCapacity(upInit.value)
+        setUpUnit(upInit.unit)
         resetSiteState(loadBalancer.site_id ?? '')
       } else {
         reset({
@@ -245,12 +274,18 @@ export function LoadBalancerFormDialog({ open, onClose, loadBalancer, onSuccess,
           zerotier_node_id: null,
           access_type: null,
           lan_ip: '',
+          default_wan_interface: 'ether1',
+          ping_target: '1.1.1.1',
         })
+        setDownCapacity('1')
+        setDownUnit('Gbps')
+        setUpCapacity('1')
+        setUpUnit('Gbps')
         resetSiteState()
         handleGetLocation()
       }
     }
-  }, [open, loadBalancer, reset, setValue, handleGetLocation])
+  }, [open, loadBalancer, initialTab, reset, setValue, handleGetLocation])
 
   const createSiteMutation = useMutation({
     mutationFn: async (payload: { name: string; latitude?: number | null; longitude?: number | null }) => {
@@ -320,6 +355,10 @@ export function LoadBalancerFormDialog({ open, onClose, loadBalancer, onSuccess,
       if (!payload.site_id) payload.site_id = null
       payload.lan_ip = payload.lan_ip?.trim() || null
       if (!payload.access_type) payload.access_type = null
+      payload.default_wan_interface = payload.default_wan_interface?.trim() || null
+      payload.ping_target = payload.ping_target?.trim() || null
+      payload.bandwidth_down = capacityToMbps(downCapacity, downUnit)
+      payload.bandwidth_up = capacityToMbps(upCapacity, upUnit)
       if (isEdit) {
         const { data: saved } = await api.put(`/load-balancers/${loadBalancer!.id}`, payload)
         return saved as { id: string }
@@ -328,7 +367,13 @@ export function LoadBalancerFormDialog({ open, onClose, loadBalancer, onSuccess,
         return saved as { id: string }
       }
     },
-    onSuccess,
+    onSuccess: (saved) => {
+      queryClient.invalidateQueries({ queryKey: ['load-balancer-stats-resources', saved.id] })
+      setTimeout(() => {
+        queryClient.invalidateQueries({ queryKey: ['load-balancer-stats-resources', saved.id] })
+      }, 2500)
+      onSuccess(saved)
+    },
   })
 
   const handleTest = async () => {
@@ -475,6 +520,17 @@ export function LoadBalancerFormDialog({ open, onClose, loadBalancer, onSuccess,
             >
               <Key className="w-4 h-4" />
               Credenciales API
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('topology')}
+              className={`px-5 py-3 text-sm font-medium flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap shrink-0 ${tab === 'topology'
+                  ? 'border-brand-500 text-brand-400'
+                  : 'border-transparent text-muted-foreground hover:text-foreground'
+                }`}
+            >
+              <Waypoints className="w-4 h-4" />
+              Ficha y Topología
             </button>
           </div>
         </div>
@@ -688,212 +744,368 @@ export function LoadBalancerFormDialog({ open, onClose, loadBalancer, onSuccess,
 
             {/* TAB: CREDENCIALES Y TEST */}
             {tab === 'credentials' && (
-              <div className="max-w-2xl mx-auto py-4 space-y-4 animate-fade-in">
-                <div className="flex items-center gap-2 text-brand-400 text-xs font-semibold uppercase tracking-wider">
-                  <Key className="w-4 h-4" /> Parámetros de Red y API MikroTik
-                </div>
-
-                <div className="glass-card p-6 border border-border/60 space-y-4 bg-secondary/10">
-                  {/* Vínculo con nodo ZeroTier (opcional) */}
-                  {ztConfigured && (
-                    <div>
-                      <label className="block text-sm font-medium text-foreground mb-1.5 flex items-center gap-1.5">
-                        <Network className="w-3.5 h-3.5 text-brand-400" />
-                        Vincular con ZeroTier
-                      </label>
-                      <select
-                        id="load-balancer-zerotier-node"
-                        aria-label="Nodo ZeroTier a vincular"
-                        value={watch('zerotier_node_id') ?? ''}
-                        onChange={(e) => {
-                          const nodeId = e.target.value || null
-                          setValue('zerotier_node_id', nodeId)
-                          if (nodeId) {
-                            setValue('access_type', 'zerotier')
-                          }
-                          const member = ztMembers.find((m) => m.node_id === nodeId)
-                          if (member?.ip_assignments?.[0]) {
-                            setValue('ip', member.ip_assignments[0])
-                          }
-                        }}
-                        disabled={isLoadingZtMembers}
-                        className="input-field cursor-pointer font-sans text-sm"
-                      >
-                        <option value="">Sin vincular</option>
-                        {ztMembers.map((m) => (
-                          <option key={m.node_id} value={m.node_id}>
-                            {(m.name || m.node_id)} — {m.ip_assignments[0] || 'sin IP'} {m.online ? '(en línea)' : '(fuera de línea)'}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <div className="sm:col-span-2">
-                      <label className="block text-sm font-medium text-foreground mb-1.5 flex items-center gap-2">
-                        <span>IP / Host de gestión (API) *</span>
-                        <AccessTypeBadge type={watch('access_type') ?? (watch('zerotier_node_id') ? 'zerotier' : null)} />
-                      </label>
-                      <input
-                        id="load-balancer-ip"
-                        type="text"
-                        placeholder="10.147.x.x o 192.168.88.1"
-                        {...register('ip')}
-                        className="input-field font-mono"
-                      />
-                      <p className="text-[11px] text-muted-foreground mt-1">
-                        Dirección alcanzable por ISPSETUP (VPN, ZeroTier, WireGuard o IP local). No necesita ser la IP LAN de los clientes.
-                      </p>
-                      {errors.ip && (
-                        <p className="text-xs text-destructive mt-1">{errors.ip.message}</p>
-                      )}
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium text-foreground mb-1.5">Puerto API *</label>
-                      <input
-                        id="load-balancer-port"
-                        type="number"
-                        {...register('api_port')}
-                        className="input-field font-mono"
-                      />
-                      {errors.api_port && (
-                        <p className="text-xs text-destructive mt-1">{errors.api_port.message}</p>
-                      )}
-                    </div>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 py-2 animate-fade-in">
+                {/* Columna Izquierda: CONEXIÓN */}
+                <div className="space-y-4">
+                  <div className="flex items-center gap-2 text-brand-400 text-xs font-semibold uppercase tracking-wider border-b border-border/60 pb-2">
+                    <Key className="w-4 h-4" /> Conexión
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-sm font-medium text-foreground mb-1.5">
-                        Usuario API *
-                      </label>
-                      <input
-                        id="load-balancer-user"
-                        type="text"
-                        placeholder="admin"
-                        {...register('api_username')}
-                        className="input-field"
-                      />
-                      {errors.api_username && (
-                        <p className="text-xs text-destructive mt-1">{errors.api_username.message}</p>
-                      )}
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium text-foreground mb-1.5">
-                        Contraseña API *{isEdit && <span className="text-muted-foreground text-xs"> (dejar vacío = no cambiar)</span>}
-                      </label>
-                      <div className="relative">
-                        <input
-                          id="load-balancer-password"
-                          type={showPassword ? 'text' : 'password'}
-                          placeholder="••••••••"
-                          {...register('password_api')}
-                          className="input-field pr-11"
-                        />
-                        <button
-                          type="button"
-                          id="toggle-load-balancer-password-visibility"
-                          onClick={() => setShowPassword(!showPassword)}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                  <div className="glass-card p-6 border border-border/60 space-y-4 bg-secondary/10">
+                    {/* Vínculo con nodo ZeroTier (opcional) */}
+                    {ztConfigured && (
+                      <div>
+                        <label className="block text-sm font-medium text-foreground mb-1.5 flex items-center gap-1.5">
+                          <Network className="w-3.5 h-3.5 text-brand-400" />
+                          Vincular con ZeroTier
+                        </label>
+                        <select
+                          id="load-balancer-zerotier-node"
+                          aria-label="Nodo ZeroTier a vincular"
+                          value={watch('zerotier_node_id') ?? ''}
+                          onChange={(e) => {
+                            const nodeId = e.target.value || null
+                            setValue('zerotier_node_id', nodeId)
+                            if (nodeId) {
+                              setValue('access_type', 'zerotier')
+                            }
+                            const member = ztMembers.find((m) => m.node_id === nodeId)
+                            if (member?.ip_assignments?.[0]) {
+                              setValue('ip', member.ip_assignments[0])
+                            }
+                          }}
+                          disabled={isLoadingZtMembers}
+                          className="input-field cursor-pointer font-sans text-sm"
                         >
-                          {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                        </button>
+                          <option value="">Sin vincular</option>
+                          {ztMembers.map((m) => (
+                            <option key={m.node_id} value={m.node_id}>
+                              {(m.name || m.node_id)} — {m.ip_assignments[0] || 'sin IP'} {m.online ? '(en línea)' : '(fuera de línea)'}
+                            </option>
+                          ))}
+                        </select>
                       </div>
-                      {errors.password_api && (
-                        <p className="text-xs text-destructive mt-1">{errors.password_api.message}</p>
-                      )}
-                    </div>
-                  </div>
+                    )}
 
-                  <ApiOptionsFields values={apiOptions} onChange={handleApiOptions} />
+                    {/* Host / IP y Puerto API */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div className="sm:col-span-2">
+                        <label className="block text-sm font-medium text-foreground mb-1.5 flex items-center gap-2">
+                          <span>Host / IP (API) *</span>
+                          <AccessTypeBadge type={watch('access_type') ?? (watch('zerotier_node_id') ? 'zerotier' : null)} />
+                        </label>
+                        <input
+                          id="load-balancer-ip"
+                          type="text"
+                          placeholder="10.147.x.x o 192.168.88.1"
+                          {...register('ip')}
+                          className="input-field font-mono"
+                        />
+                        {errors.ip && (
+                          <p className="text-xs text-destructive mt-1">{errors.ip.message}</p>
+                        )}
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-foreground mb-1.5">Puerto API *</label>
+                        <input
+                          id="load-balancer-port"
+                          type="number"
+                          {...register('api_port')}
+                          className="input-field font-mono"
+                        />
+                        {errors.api_port && (
+                          <p className="text-xs text-destructive mt-1">{errors.api_port.message}</p>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Usuario y contraseña */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-sm font-medium text-foreground mb-1.5">
+                          Usuario API *
+                        </label>
+                        <input
+                          id="load-balancer-user"
+                          type="text"
+                          placeholder="admin"
+                          {...register('api_username')}
+                          className="input-field"
+                        />
+                        {errors.api_username && (
+                          <p className="text-xs text-destructive mt-1">{errors.api_username.message}</p>
+                        )}
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-foreground mb-1.5">
+                          Contraseña API *
+                        </label>
+                        <div className="relative">
+                          <input
+                            id="load-balancer-password"
+                            type={showPassword ? 'text' : 'password'}
+                            placeholder={isEdit ? 'Dejar vacío para mantener actual' : '••••••••'}
+                            {...register('password_api')}
+                            className="input-field pr-11"
+                          />
+                          <button
+                            type="button"
+                            id="toggle-load-balancer-password-visibility"
+                            onClick={() => setShowPassword(!showPassword)}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                          >
+                            {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
+                        </div>
+                        {errors.password_api && (
+                          <p className="text-xs text-destructive mt-1">{errors.password_api.message}</p>
+                        )}
+                      </div>
+                    </div>
+
+                    <ApiOptionsFields values={apiOptions} onChange={handleApiOptions} />
+                  </div>
                 </div>
 
-                {/* Panel de prueba de conexión */}
-                <div className="border border-border rounded-xl p-5 space-y-4 bg-secondary/5">
-                  <div className="grid sm:grid-cols-3 gap-4 items-center">
-                    <div className="sm:col-span-2">
-                      <h4 className="text-sm font-medium text-foreground">Prueba de conexión API</h4>
-                      <p className="text-xs text-muted-foreground mt-0.5">
-                        Verifica que el puerto esté abierto y que las credenciales de acceso sean correctas.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      id="test-connection-btn"
-                      onClick={handleTest}
-                      disabled={isTesting}
-                      className="btn-primary text-xs py-1.5 px-4 shrink-0 justify-self-end"
-                    >
-                      {isTesting ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Plug className="w-3.5 h-3.5" />
-                      )}
-                      {isTesting ? 'Probando...' : 'Probar conexión'}
-                    </button>
+                {/* Columna Derecha: RED y Prueba de conexión */}
+                <div className="space-y-4">
+                  <div className="flex items-center gap-2 text-brand-400 text-xs font-semibold uppercase tracking-wider border-b border-border/60 pb-2">
+                    <Network className="w-4 h-4" /> Red
                   </div>
 
-                  {testResult && (
-                    <div
-                      className={`rounded-lg p-4 flex items-start gap-3.5 ${testResult.success
-                        ? 'bg-emerald-500/10 border border-emerald-500/30'
-                        : 'bg-destructive/10 border border-destructive/30'
-                        }`}
-                    >
-                      {testResult.success ? (
-                        <CheckCircle2 className="w-5 h-5 text-emerald-400 flex-shrink-0 mt-0.5" />
-                      ) : (
-                        <XCircle className="w-5 h-5 text-destructive flex-shrink-0 mt-0.5" />
-                      )}
-                      <div className="text-xs space-y-1.5 leading-relaxed">
-                        <p className={`font-semibold ${testResult.success ? 'text-emerald-400' : 'text-destructive'}`}>
-                          {testResult.message}
-                        </p>
-                        {testResult.ros_version && (
-                          <div className="text-muted-foreground space-y-0.5">
-                            <p><span className="font-semibold text-foreground">Versión RouterOS:</span> v{testResult.ros_version}</p>
-                            <p><span className="font-semibold text-foreground">Tiempo encendido:</span> {testResult.uptime}</p>
-                            {testResult.ros_identity && (
-                              <p><span className="font-semibold text-foreground">Identidad:</span> <span className="font-mono">{testResult.ros_identity}</span></p>
-                            )}
-                            {testResult.management_interface && (
-                              <p className="flex items-center gap-1.5 flex-wrap">
-                                <span className="font-semibold text-foreground">Interfaz de acceso:</span>
-                                <span className="font-mono">{testResult.management_interface}</span>
-                                <AccessTypeBadge type={testResult.detected_access_type} />
-                              </p>
-                            )}
-                          </div>
-                        )}
-                        {testResult.success && (testResult.lan_candidates?.length ?? 0) > 0 && (
-                          <div className="pt-2 border-t border-emerald-500/20 space-y-1.5">
-                            <label className="block text-[11px] font-medium text-foreground">
-                              IP LAN principal (opcional · automática por defecto)
-                            </label>
-                            <select
-                              value={watch('lan_ip') ?? ''}
-                              onChange={(e) => setValue('lan_ip', e.target.value)}
-                              className="input-field py-1 text-xs cursor-pointer"
-                            >
-                              <option value="">Automática ({testResult.lan_candidates![0].ip})</option>
-                              {testResult.lan_candidates!.map((c) => (
-                                <option key={`${c.interface}-${c.ip}`} value={c.ip}>
-                                  {c.ip} · {c.interface} ({c.kind === 'transit' ? 'Tránsito' : 'LAN'})
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                        )}
-                        {testResult.error && (
-                          <p className="text-muted-foreground font-mono bg-black/30 p-2 rounded border border-border/50 mt-1 max-w-full overflow-x-auto">
-                            {testResult.error}
-                          </p>
-                        )}
+                  <div className="glass-card p-6 border border-border/60 space-y-4 bg-secondary/10">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label htmlFor="lb-default-wan" className="block text-sm font-medium text-foreground mb-1.5">
+                          Default WAN Interface
+                        </label>
+                        <input
+                          id="lb-default-wan"
+                          type="text"
+                          placeholder="ether1"
+                          {...register('default_wan_interface')}
+                          className="input-field font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="lb-ping-target" className="block text-sm font-medium text-foreground mb-1.5">
+                          Ping Target
+                        </label>
+                        <input
+                          id="lb-ping-target"
+                          type="text"
+                          placeholder="1.1.1.1"
+                          {...register('ping_target')}
+                          className="input-field font-mono"
+                        />
                       </div>
                     </div>
-                  )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label htmlFor="lb-download-capacity" className="block text-sm font-medium text-foreground mb-1.5">
+                          Download Capacity
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            id="lb-download-capacity"
+                            type="number"
+                            min="0"
+                            step="any"
+                            placeholder="1"
+                            value={downCapacity}
+                            onChange={(e) => setDownCapacity(e.target.value)}
+                            className="input-field font-mono flex-1 min-w-0"
+                          />
+                          <div className="inline-flex shrink-0 rounded-lg border border-border bg-secondary/30 overflow-hidden" role="group" aria-label="Unidad de capacidad de descarga">
+                            {(['Gbps', 'Mbps'] as const).map((unit) => (
+                              <button
+                                key={unit}
+                                type="button"
+                                aria-pressed={downUnit === unit}
+                                onClick={() => setDownUnit(unit)}
+                                className={`px-3 py-2 text-xs font-semibold transition-colors ${downUnit === unit
+                                  ? 'bg-brand-500 text-white'
+                                  : 'text-muted-foreground hover:text-foreground'}`}
+                              >
+                                {unit}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label htmlFor="lb-upload-capacity" className="block text-sm font-medium text-foreground mb-1.5">
+                          Upload Capacity
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            id="lb-upload-capacity"
+                            type="number"
+                            min="0"
+                            step="any"
+                            placeholder="1"
+                            value={upCapacity}
+                            onChange={(e) => setUpCapacity(e.target.value)}
+                            className="input-field font-mono flex-1 min-w-0"
+                          />
+                          <div className="inline-flex shrink-0 rounded-lg border border-border bg-secondary/30 overflow-hidden" role="group" aria-label="Unidad de capacidad de subida">
+                            {(['Gbps', 'Mbps'] as const).map((unit) => (
+                              <button
+                                key={unit}
+                                type="button"
+                                aria-pressed={upUnit === unit}
+                                onClick={() => setUpUnit(unit)}
+                                className={`px-3 py-2 text-xs font-semibold transition-colors ${upUnit === unit
+                                  ? 'bg-brand-500 text-white'
+                                  : 'text-muted-foreground hover:text-foreground'}`}
+                              >
+                                {unit}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Panel de prueba de conexión */}
+                  <div className="border border-border rounded-xl p-5 space-y-4 bg-secondary/5">
+                    <div className="grid sm:grid-cols-3 gap-4 items-center">
+                      <div className="sm:col-span-2">
+                        <h4 className="text-sm font-medium text-foreground">Prueba de conexión API</h4>
+                        <p className="text-xs text-muted-foreground mt-0.5">
+                          Verifica que el puerto esté abierto y que las credenciales de acceso sean correctas.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        id="test-connection-btn"
+                        onClick={handleTest}
+                        disabled={isTesting}
+                        className="btn-primary text-xs py-1.5 px-4 shrink-0 justify-self-end"
+                      >
+                        {isTesting ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Plug className="w-3.5 h-3.5" />
+                        )}
+                        {isTesting ? 'Probando...' : 'Probar conexión'}
+                      </button>
+                    </div>
+
+                    {testResult && (
+                      <div
+                        className={`rounded-lg p-4 flex items-start gap-3.5 ${testResult.success
+                          ? 'bg-emerald-500/10 border border-emerald-500/30'
+                          : 'bg-destructive/10 border border-destructive/30'
+                          }`}
+                      >
+                        {testResult.success ? (
+                          <CheckCircle2 className="w-5 h-5 text-emerald-400 flex-shrink-0 mt-0.5" />
+                        ) : (
+                          <XCircle className="w-5 h-5 text-destructive flex-shrink-0 mt-0.5" />
+                        )}
+                        <div className="text-xs space-y-1.5 leading-relaxed">
+                          <p className={`font-semibold ${testResult.success ? 'text-emerald-400' : 'text-destructive'}`}>
+                            {testResult.message}
+                          </p>
+                          {testResult.ros_version && (
+                            <div className="text-muted-foreground space-y-0.5">
+                              <p><span className="font-semibold text-foreground">Versión RouterOS:</span> v{testResult.ros_version}</p>
+                              <p><span className="font-semibold text-foreground">Tiempo encendido:</span> {testResult.uptime}</p>
+                              {testResult.ros_identity && (
+                                <p><span className="font-semibold text-foreground">Identidad:</span> <span className="font-mono">{testResult.ros_identity}</span></p>
+                              )}
+                              {testResult.management_interface && (
+                                <p className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-semibold text-foreground">Interfaz de acceso:</span>
+                                  <span className="font-mono">{testResult.management_interface}</span>
+                                  <AccessTypeBadge type={testResult.detected_access_type} />
+                                </p>
+                              )}
+                            </div>
+                          )}
+                          {testResult.success && (testResult.lan_candidates?.length ?? 0) > 0 && (
+                            <div className="pt-2 border-t border-emerald-500/20 space-y-1.5">
+                              <label className="block text-[11px] font-medium text-foreground">
+                                IP LAN principal (opcional · automática por defecto)
+                              </label>
+                              <select
+                                value={watch('lan_ip') ?? ''}
+                                onChange={(e) => setValue('lan_ip', e.target.value)}
+                                className="input-field py-1 text-xs cursor-pointer"
+                              >
+                                <option value="">Automática ({testResult.lan_candidates![0].ip})</option>
+                                {testResult.lan_candidates!.map((c) => (
+                                  <option key={`${c.interface}-${c.ip}`} value={c.ip}>
+                                    {c.ip} · {c.interface} ({c.kind === 'transit' ? 'Tránsito' : 'LAN'})
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
+                          {testResult.error && (
+                            <p className="text-muted-foreground font-mono bg-black/30 p-2 rounded border border-border/50 mt-1 max-w-full overflow-x-auto">
+                              {testResult.error}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
+            )}
+
+            {/* TAB: FICHA Y TOPOLOGÍA */}
+            {tab === 'topology' && (
+              isEdit ? (
+                <div className="space-y-5 animate-fade-in">
+                  <NetworkIdentityPanel
+                    kind="load_balancer"
+                    device={loadBalancer!}
+                    isAdmin
+                    onIdentitySaved={({ lan_ip, access_type }) => {
+                      setValue('lan_ip', lan_ip ?? '')
+                      setValue('access_type', (access_type as LoadBalancerFormData['access_type']) ?? null)
+                    }}
+                  />
+                  <TopologyTab
+                    lb={{
+                      ...DEFAULT_API_OPTIONS,
+                      latitude: null,
+                      longitude: null,
+                      algorithm: 'pcc',
+                      wan_links: [],
+                      lan_links: [],
+                      network_config: null,
+                      last_applied_config: null,
+                      last_script_source: null,
+                      last_script_applied_at: null,
+                      last_script_status: null,
+                      alert_notifications: true,
+                      alert_config: null,
+                      ...loadBalancer!,
+                    }}
+                    interfaces={interfaces}
+                  />
+                </div>
+              ) : (
+                <DraftNetworkIdentityPanel
+                  kind="load_balancer"
+                  ip={watch('ip') ?? ''}
+                  apiPort={Number(watch('api_port')) || 8728}
+                  lanIp={watch('lan_ip')}
+                  accessType={watch('access_type')}
+                  onLanIpChange={(val) => setValue('lan_ip', val)}
+                  onAccessTypeChange={(val) => setValue('access_type', val)}
+                  isTesting={isTesting}
+                  onRunTest={handleTest}
+                  testResult={testResult}
+                />
+              )
             )}
 
             {/* Error de guardado */}

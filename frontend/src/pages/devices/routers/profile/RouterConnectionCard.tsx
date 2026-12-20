@@ -6,11 +6,12 @@ import { SECURITY_MODE_LABELS, TRAFFIC_ACCOUNTING_LABELS, SPEED_CONTROL_LABELS }
 interface RouterConnectionCardProps {
   router: any
   isAdmin?: boolean
-  onOpenSettings?: (tab?: 'services' | 'topology') => void
+  onOpenSettings?: () => void
+  onEditTopology?: () => void
 }
 
 /** Datos de conexión del router y, debajo, su configuración operativa (seguridad, registro de tráfico y control de velocidad). */
-export function RouterConnectionCard({ router, isAdmin = false, onOpenSettings }: RouterConnectionCardProps) {
+export function RouterConnectionCard({ router, isAdmin = false, onOpenSettings, onEditTopology }: RouterConnectionCardProps) {
   const settings = [
     { label: 'Seguridad', value: SECURITY_MODE_LABELS[router.security_mode] ?? 'Pendiente', icon: Settings2 },
     { label: 'Registro de tráfico', value: TRAFFIC_ACCOUNTING_LABELS[router.traffic_accounting] ?? 'Pendiente', icon: Network },
@@ -24,10 +25,10 @@ export function RouterConnectionCard({ router, isAdmin = false, onOpenSettings }
                 <Server className="w-4.5 h-4.5" />
                 <span>Información de Conexión</span>
               </div>
-              {isAdmin && onOpenSettings && (
+              {isAdmin && onEditTopology && (
                 <button
                   type="button"
-                  onClick={() => onOpenSettings('topology')}
+                  onClick={onEditTopology}
                   className="text-xs font-medium text-brand-400 hover:underline"
                 >
                   Ficha y topología
@@ -104,7 +105,7 @@ export function RouterConnectionCard({ router, isAdmin = false, onOpenSettings }
                 {isAdmin && onOpenSettings && (
                   <button
                     type="button"
-                    onClick={() => onOpenSettings('services')}
+                    onClick={onOpenSettings}
                     className="text-xs font-medium text-brand-400 hover:underline"
                   >
                     {router.settings_configured ? 'Editar ajustes' : 'Configurar'}

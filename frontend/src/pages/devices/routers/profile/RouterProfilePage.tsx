@@ -37,12 +37,12 @@ export function RouterProfilePage() {
   const activeTab = (searchParams.get('tab') ?? 'info') as RouterProfileTab
   const setActiveTab = (tab: RouterProfileTab) => setSearchParams({ tab }, { replace: true })
   const [editOpen, setEditOpen] = useState(false)
-  const [servicesOpen, setServicesOpen] = useState(false)
-  const [servicesTab, setServicesTab] = useState<'services' | 'topology'>('services')
-  const openSettingsModal = (tab: 'services' | 'topology' = 'services') => {
-    setServicesTab(tab)
-    setServicesOpen(true)
+  const [editTab, setEditTab] = useState<'device' | 'credentials' | 'topology'>('device')
+  const openEditModal = (tab: 'device' | 'credentials' | 'topology' = 'device') => {
+    setEditTab(tab)
+    setEditOpen(true)
   }
+  const [servicesOpen, setServicesOpen] = useState(false)
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
   const [importingOpen, setImportingOpen] = useState(false)
 
@@ -156,14 +156,14 @@ export function RouterProfilePage() {
           {isAdmin && (
             <>
               <button
-                onClick={() => openSettingsModal('services')}
+                onClick={() => setServicesOpen(true)}
                 className="btn-secondary"
               >
                 <Settings2 className="w-4 h-4" />
                 Ajustes
               </button>
               <button
-                onClick={() => setEditOpen(true)}
+                onClick={() => openEditModal('device')}
                 className="btn-primary"
               >
                 <Edit2 className="w-4 h-4" />
@@ -212,8 +212,9 @@ export function RouterProfilePage() {
             onSelectTab={setActiveTab}
             allClients={allClients}
             isAdmin={isAdmin}
-            onEditLocation={() => setEditOpen(true)}
-            onOpenSettings={openSettingsModal}
+            onEditLocation={() => openEditModal('device')}
+            onEditTopology={() => openEditModal('topology')}
+            onOpenSettings={() => setServicesOpen(true)}
           />
         )}
 
@@ -229,6 +230,7 @@ export function RouterProfilePage() {
         {effectiveActiveTab === 'traffic' && (
           <TrafficTab
             routerId={id}
+            router={router}
             liveClients={liveClients}
             bridgeBytes={bridgeBytes}
             interfaceRates={interfaceRates}
@@ -268,13 +270,11 @@ export function RouterProfilePage() {
         )}
       </div>
 
-      {/* ── Dialog Seguridad, Tráfico, Velocidad, Ficha y Topología ── */}
+      {/* ── Dialog Seguridad, Tráfico, Velocidad y Alertas ── */}
       {servicesOpen && (
         <RouterServicesDialog
           open={servicesOpen}
           onClose={() => setServicesOpen(false)}
-          initialTab={servicesTab}
-          interfaceRates={interfaceRates}
           router={router}
           onSuccess={() => {
             queryClient.invalidateQueries({ queryKey: ['router', id] })
@@ -289,6 +289,8 @@ export function RouterProfilePage() {
           open={editOpen}
           onClose={() => setEditOpen(false)}
           router={router}
+          initialTab={editTab}
+          interfaceRates={interfaceRates}
           onSuccess={() => {
             queryClient.invalidateQueries({ queryKey: ['router', id] })
             queryClient.invalidateQueries({ queryKey: ['routers'] })

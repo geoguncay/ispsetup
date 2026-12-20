@@ -105,6 +105,8 @@ class RouterCreate(BaseModel):
     config_mode: Literal['system', 'router'] = 'system'
     bandwidth_up: int | None = Field(default=0, ge=0)
     bandwidth_down: int | None = Field(default=0, ge=0)
+    default_wan_interface: str | None = Field(default=None, max_length=64)
+    ping_target: str | None = Field(default=None, max_length=64)
 
     # Campos de Sitios
     site_id: uuid.UUID | None = None
@@ -189,6 +191,8 @@ class RouterUpdate(BaseModel):
     config_mode: Literal['system', 'router'] | None = None
     bandwidth_up: int | None = None
     bandwidth_down: int | None = None
+    default_wan_interface: str | None = Field(default=None, max_length=64)
+    ping_target: str | None = Field(default=None, max_length=64)
 
     # Campos de Sitios
     site_id: uuid.UUID | None = None
@@ -250,6 +254,8 @@ class RouterRead(BaseModel):
     config_mode: str
     bandwidth_up: int | None
     bandwidth_down: int | None
+    default_wan_interface: str | None = None
+    ping_target: str | None = None
 
     # Campos de Sitios
     site_id: uuid.UUID | None = None

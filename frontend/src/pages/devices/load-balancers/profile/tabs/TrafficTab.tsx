@@ -4,10 +4,13 @@ import { Activity, AlertCircle, Loader2 } from 'lucide-react'
 import api from '@/services/api'
 import TrafficChart, { formatSpeed } from '@/components/charts/TrafficChart'
 import { useTimeFormat } from '@/hooks/useDateFormat'
-import { formatBytes } from '@/pages/devices/shared/formatBytes'
-import { PortStatusBadge } from '../PortStatusBadge'
-import type { LbInterface } from '../types'
+import { BandwidthGaugeCard } from '@/pages/devices/shared/BandwidthGaugeCard'
 import { ConsumptionCard } from '@/pages/devices/shared/ConsumptionCard'
+import { DeviceLatencyCard } from '@/pages/devices/shared/DeviceLatencyCard'
+import { formatBytes } from '@/pages/devices/shared/formatBytes'
+import type { DeviceResources } from '@/pages/devices/shared/ResourcesCard'
+import { PortStatusBadge } from '../PortStatusBadge'
+import type { LbInterface, LoadBalancer } from '../types'
 import { InterfaceStatsCard } from '../statistics/InterfaceStatsCard'
 import { WanShareCard } from '../statistics/WanShareCard'
 import {
@@ -17,12 +20,13 @@ import {
 
 interface TrafficTabProps {
   loadBalancerId: string | undefined
+  lb: LoadBalancer
   interfaces: LbInterface[]
   pollingPaused: boolean
 }
 
-/** Pestaña Tráfico del balanceador: velocidad actual, serie histórica, reparto entre WAN y consumo por interfaz. */
-export function TrafficTab({ loadBalancerId: id, interfaces, pollingPaused }: TrafficTabProps) {
+/** Pestaña Tráfico del balanceador: velocidad actual, medidor de capacidad, latencia, serie histórica, reparto WAN y consumo. */
+export function TrafficTab({ loadBalancerId: id, lb, interfaces, pollingPaused }: TrafficTabProps) {
   const hour12 = useTimeFormat() === '12H'
   const [period, setPeriod] = useState<LbStatsPeriod>('24h')
   const [filter, setFilter] = useState<InterfaceFilter>('all')
@@ -33,6 +37,14 @@ export function TrafficTab({ loadBalancerId: id, interfaces, pollingPaused }: Tr
     enabled: Boolean(id),
     placeholderData: keepPreviousData,
     refetchInterval: !pollingPaused && (period === '1h' || period === '24h') ? 60_000 : false,
+  })
+
+  const { data: resources } = useQuery<DeviceResources>({
+    queryKey: ['load-balancer-stats-resources', id, period],
+    queryFn: async () => (await api.get(`/load-balancers/${id}/stats/resources`, { params: { period } })).data,
+    enabled: Boolean(id),
+    placeholderData: keepPreviousData,
+    refetchInterval: pollingPaused ? false : 60_000,
   })
 
   const formatMoment = (iso: string | null) =>
@@ -60,6 +72,34 @@ export function TrafficTab({ loadBalancerId: id, interfaces, pollingPaused }: Tr
   const summedNote = summed.length > 1
     ? `Suma de ${summed.map((i) => i.label || i.name).join(', ')}`
     : summed[0] ? summed[0].label || summed[0].name : ''
+
+  // Capacidad configurada en Mbps: prioriza Download/Upload Capacity del formulario y respalda con la suma de enlaces WAN.
+  const wanSumMbps = (() => {
+    const wanLinks = lb.wan_links ?? []
+    if (!wanLinks.length) return null
+    const matching = activeFilter === 'all' || activeFilter === 'wan' || activeFilter === 'lan'
+      ? wanLinks
+      : wanLinks.filter((w) => w.interface === activeFilter)
+    const sum = matching.reduce((acc, w) => acc + (w.speed_mbps && w.speed_mbps > 0 ? w.speed_mbps : 0), 0)
+    return sum > 0 ? sum : null
+  })()
+  const singleWan = activeFilter !== 'all' && activeFilter !== 'wan' && activeFilter !== 'lan'
+  const capacityDownMbps = singleWan
+    ? wanSumMbps ?? (lb.bandwidth_down && lb.bandwidth_down > 0 ? lb.bandwidth_down : null)
+    : (lb.bandwidth_down && lb.bandwidth_down > 0 ? lb.bandwidth_down : wanSumMbps)
+  const capacityUpMbps = singleWan
+    ? wanSumMbps ?? (lb.bandwidth_up && lb.bandwidth_up > 0 ? lb.bandwidth_up : null)
+    : (lb.bandwidth_up && lb.bandwidth_up > 0 ? lb.bandwidth_up : wanSumMbps)
+
+  const fallbackTarget = lb.ping_target?.trim() || '1.1.1.1'
+
+  // Cuando aún no hay roles WAN/LAN configurados, tomamos la WAN por defecto o el primer puerto activo para el medidor en vivo.
+  const unconfiguredLive = (() => {
+    if (interfaces.length === 0) return null
+    const defWan = lb.default_wan_interface || 'ether1'
+    const primary = interfaces.find((i) => i.name === defWan && i.running) ?? interfaces.find((i) => i.running && !i.disabled)
+    return primary ? { download: primary.rx_rate, upload: primary.tx_rate } : { download: 0, upload: 0 }
+  })()
 
   return (
     <div className="space-y-6">
@@ -109,7 +149,20 @@ export function TrafficTab({ loadBalancerId: id, interfaces, pollingPaused }: Tr
       ) : isLoading || !stats ? (
         <Message icon={<Loader2 className="w-8 h-8 animate-spin" />}>Cargando tráfico...</Message>
       ) : all.length === 0 ? (
-        <UnconfiguredInterfacesTraffic interfaces={interfaces} />
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-3 items-stretch">
+            <div className="xl:col-span-2">
+              <UnconfiguredInterfacesTraffic interfaces={interfaces} />
+            </div>
+            <BandwidthGaugeCard
+              downloadBps={unconfiguredLive?.download ?? null}
+              uploadBps={unconfiguredLive?.upload ?? null}
+              capacityDownMbps={capacityDownMbps}
+              capacityUpMbps={capacityUpMbps}
+            />
+          </div>
+          <DeviceLatencyCard latency={resources?.latency} fallbackTarget={fallbackTarget} />
+        </div>
       ) : (
         <div className={`space-y-5 transition-opacity ${isPlaceholderData ? 'opacity-50' : ''}`}>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -138,25 +191,44 @@ export function TrafficTab({ loadBalancerId: id, interfaces, pollingPaused }: Tr
             />
           </div>
 
-          <section className="glass-card p-5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-semibold text-foreground">Historial de tráfico</h3>
-                <p className="text-[11px] text-muted-foreground">{summedNote}</p>
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-3 items-stretch">
+            <section className="glass-card p-5 space-y-3 xl:col-span-2 flex flex-col justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-foreground">Historial de tráfico</h3>
+                  <p className="text-[11px] text-muted-foreground">{summedNote}</p>
+                </div>
+                <div className="flex flex-wrap items-center gap-4 font-mono text-xs">
+                  <span>
+                    <span className="inline-block w-2 h-2 rounded-full bg-cyan-400 mr-1.5" />
+                    <span className="text-muted-foreground mr-1">RX</span>
+                    <strong className="text-cyan-400 font-semibold">{formatSpeed(current?.download ?? 0)}</strong>
+                  </span>
+                  <span>
+                    <span className="inline-block w-2 h-2 rounded-full bg-emerald-400 mr-1.5" />
+                    <span className="text-muted-foreground mr-1">TX</span>
+                    <strong className="text-emerald-400 font-semibold">{formatSpeed(current?.upload ?? 0)}</strong>
+                  </span>
+                </div>
               </div>
-              <div className="flex gap-3 text-[11px] text-muted-foreground">
-                <span><span className="inline-block w-2 h-2 rounded-full bg-cyan-400 mr-1" />Descarga</span>
-                <span><span className="inline-block w-2 h-2 rounded-full bg-violet-400 mr-1" />Subida</span>
-              </div>
-            </div>
-            {chart.some((d) => d.rx_rate !== null) ? (
-              <TrafficChart data={chart} range={period} height={280} animate={false} />
-            ) : (
-              <p className="py-16 text-center text-xs text-muted-foreground">
-                Sin datos en este periodo.
-              </p>
-            )}
-          </section>
+              {chart.some((d) => d.rx_rate !== null) ? (
+                <TrafficChart data={chart} range={period} height={280} animate={false} />
+              ) : (
+                <p className="py-16 text-center text-xs text-muted-foreground">
+                  Sin datos en este periodo.
+                </p>
+              )}
+            </section>
+
+            <BandwidthGaugeCard
+              downloadBps={current?.download ?? null}
+              uploadBps={current?.upload ?? null}
+              capacityDownMbps={capacityDownMbps}
+              capacityUpMbps={capacityUpMbps}
+            />
+          </div>
+
+          <DeviceLatencyCard latency={resources?.latency} fallbackTarget={fallbackTarget} />
 
           {(activeFilter === 'all' || activeFilter === 'wan') && stats.wan_share.length > 0 && (
             <WanShareCard shares={stats.wan_share} periodLabel={periodLabel} />
@@ -248,7 +320,7 @@ function SummaryTile({ label, value, detail }: { label: string; value: React.Rea
 
 function Message({ icon, children }: { icon: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div className="glass-card p-10 flex flex-col items-center gap-2 text-center text-sm text-muted-foreground">
+    <div className="glass-card p-10 flex flex-col items-center gap-2 text-center text-sm text-muted-foreground h-full justify-center">
       {icon}
       <p>{children}</p>
     </div>

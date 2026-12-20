@@ -52,6 +52,11 @@ def resolve_device_alert_config(device, *, kind: str = "router", global_cfg=None
         if interval:
             base["internet_check_interval_seconds"] = int(interval)
 
+    ping_target = (getattr(device, "ping_target", None) or "").strip()
+    if ping_target:
+        fallback = [t for t in base["internet_check_targets"] if t != ping_target]
+        base["internet_check_targets"] = [ping_target, *fallback][:5]
+
     stored = getattr(device, "alert_config", None)
     if isinstance(stored, dict):
         for key in ("notify_down", "notify_no_internet", "notify_wan_degraded", "notify_recovery", "internet_check_enabled"):

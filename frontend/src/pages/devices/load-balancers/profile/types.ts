@@ -58,6 +58,10 @@ export interface LoadBalancer {
   zerotier_node_id?: string | null
   access_type?: string | null
   lan_ip?: string | null
+  default_wan_interface?: string | null
+  ping_target?: string | null
+  bandwidth_up?: number | null
+  bandwidth_down?: number | null
   effective_lan_ip?: string | null
   effective_access_type?: string | null
   network_fingerprint?: NetworkFingerprint | null

@@ -141,6 +141,10 @@ def create_load_balancer(payload: LoadBalancerCreate, db: DBSession, current_use
         zerotier_node_id=payload.zerotier_node_id,
         access_type=payload.access_type or ("zerotier" if payload.zerotier_node_id else None),
         lan_ip=payload.lan_ip,
+        default_wan_interface=(payload.default_wan_interface or "").strip() or None,
+        ping_target=(payload.ping_target or "").strip() or None,
+        bandwidth_up=payload.bandwidth_up or 0,
+        bandwidth_down=payload.bandwidth_down or 0,
     )
     db.add(lb)
     db.commit()
@@ -152,6 +156,9 @@ def create_load_balancer(payload: LoadBalancerCreate, db: DBSession, current_use
         user_id=current_user.id, user_name=current_user.name,
         detail=audit_detail("Balanceador de carga creado", ip=lb.ip, api_port=lb.api_port, site=lb.site_name),
     )
+
+    from app.workers.router_resources import enqueue_device_resource_sample
+    enqueue_device_resource_sample("load_balancer", lb.id)
 
     return lb
 
@@ -392,6 +399,15 @@ def update_load_balancer(
     elif "site_id" in update_data:
         lb.site_id = update_data.pop("site_id")
 
+    if "default_wan_interface" in update_data:
+        update_data["default_wan_interface"] = (update_data["default_wan_interface"] or "").strip() or None
+    if "ping_target" in update_data:
+        cleaned_ping = (update_data["ping_target"] or "").strip() or None
+        update_data["ping_target"] = cleaned_ping
+        if cleaned_ping and isinstance(lb.alert_config, dict) and isinstance(lb.alert_config.get("internet_check_targets"), list):
+            others = [t for t in lb.alert_config["internet_check_targets"] if t != cleaned_ping]
+            lb.alert_config = {**lb.alert_config, "internet_check_targets": [cleaned_ping, *others][:5]}
+
     for field, value in update_data.items():
         setattr(lb, field, value)
 
@@ -404,6 +420,10 @@ def update_load_balancer(
         user_id=current_user.id, user_name=current_user.name,
         detail=audit_detail("Balanceador de carga actualizado", fields_changed=sorted(payload.model_fields_set)),
     )
+
+    if any(k in update_data for k in ("ping_target", "ip", "api_port", "api_username", "password_enc", "api_ssl")):
+        from app.workers.router_resources import enqueue_device_resource_sample
+        enqueue_device_resource_sample("load_balancer", lb.id)
 
     return lb
 
@@ -980,6 +1000,21 @@ def get_load_balancer_logs(
     except RouterConnectionError as e:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
     return {"logs": raw[-limit:] if len(raw) > limit else raw, "total": len(raw)}
+
+
+@router.get("/{load_balancer_id}/stats/resources")
+def get_load_balancer_resources_history(
+    load_balancer_id: uuid.UUID, db: DBSession, _: AdminOrTechnician, period: str = "24h",
+) -> dict:
+    """CPU, memoria, disco, temperatura, DHCP y latencia del balanceador: valores actuales y serie del periodo."""
+    from app.services.router.resources import PERIOD_DELTA, read_lb_resources, resolve_ping_target
+
+    if period not in PERIOD_DELTA:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Periodo no válido")
+    lb = db.get(LoadBalancer, load_balancer_id)
+    if not lb or not lb.active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Balanceador no encontrado")
+    return read_lb_resources(db, load_balancer_id, period, target=resolve_ping_target(lb))
 
 
 @router.get("/{load_balancer_id}/stats", response_model=LoadBalancerStats)

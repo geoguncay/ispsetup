@@ -10,7 +10,7 @@ export interface TrafficDataPoint {
 
 interface TrafficChartProps {
   data: TrafficDataPoint[]
-  range: 'live' | '1h' | '24h' | '7d' | '30d'
+  range: '1h' | '24h' | '7d' | '30d'
   height?: number | string
   /** false cuando los datos se refrescan seguido: la animación volvería a empezar cada vez. */
   animate?: boolean
@@ -28,6 +28,22 @@ export const formatSpeed = (bps: number) => {
     return `${(bps / 1_000).toFixed(0)} Kbps`
   }
   return `${bps.toFixed(0)} bps`
+}
+
+function formatXAxis(value: string | Date, range: '1h' | '24h' | '7d' | '30d'): string {
+  const date = new Date(value)
+  if (isNaN(date.getTime())) return String(value)
+
+  switch (range) {
+    case '1h':
+      return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    case '24h':
+      return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    case '7d':
+      return date.toLocaleDateString([], { day: 'numeric', month: 'short' })
+    case '30d':
+      return date.toLocaleDateString([], { day: 'numeric', month: 'short' })
+  }
 }
 
 const YAxisTick = ({ x, y, payload }: any) => {
@@ -112,16 +128,6 @@ export default function TrafficChart({ data, range, height = 300, animate = true
 
   return (
     <div className="relative w-full h-full min-h-[180px] font-sans">
-      {range === 'live' && (
-        <div className="absolute top-2 right-4 z-10 flex items-center gap-1.5 text-[10px] font-bold text-cyan-400 uppercase tracking-widest bg-cyan-500/10 px-2 py-0.5 rounded-full border border-cyan-500/25">
-          <Activity className="w-3 h-3 animate-pulse text-cyan-400" />
-          <span className="relative flex h-1.5 w-1.5 mr-0.5">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75"></span>
-            <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-cyan-500"></span>
-          </span>
-          En vivo
-        </div>
-      )}
 
       <div style={{ width: '100%', height: height }}>
         <ResponsiveContainer>
@@ -146,15 +152,15 @@ export default function TrafficChart({ data, range, height = 300, animate = true
               stroke="rgba(255, 255, 255, 0.05)"
             />
 
-            {/* <XAxis
+            <XAxis
               dataKey="timestamp"
-              tickFormatter={formatXAxis}
+              tickFormatter={(value) => formatXAxis(value, range)}
               stroke="rgba(255, 255, 255, 0.3)"
               tick={{ fontSize: 9, fill: 'rgba(255, 255, 255, 0.45)', fontFamily: 'monospace' }}
               tickLine={false}
               axisLine={false}
               dy={8}
-            /> */}
+            />
 
             <YAxis
               width={72}

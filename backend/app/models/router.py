@@ -69,6 +69,8 @@ class Router(Base):
     config_mode: Mapped[str] = mapped_column(String(20), nullable=False, server_default="system")
     bandwidth_up: Mapped[int | None] = mapped_column(Integer, nullable=True, default=0)
     bandwidth_down: Mapped[int | None] = mapped_column(Integer, nullable=True, default=0)
+    default_wan_interface: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    ping_target: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

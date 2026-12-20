@@ -2,7 +2,7 @@ import type { HealthLevel } from '../../healthLevel'
 
 /** Respuesta de GET /clients/{id}/stats (backend: app/services/client_stats.py). */
 
-export type StatsRange = '7d' | '30d' | '90d' | '12m'
+export type StatsRange = '1h' | '24h' | '7d' | '30d'
 
 export interface StatusRounds {
   online: number

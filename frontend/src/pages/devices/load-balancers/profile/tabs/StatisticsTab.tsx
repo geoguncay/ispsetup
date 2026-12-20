@@ -6,6 +6,7 @@ import api from '@/services/api'
 import { useTimeFormat } from '@/hooks/useDateFormat'
 import { formatUptime } from '@/lib/utils'
 import { AccessTypeBadge } from '@/pages/devices/shared/NetworkIdentityPanel'
+import { ResourcesCard, type DeviceResources } from '@/pages/devices/shared/ResourcesCard'
 import { RouterStatusBadge } from '@/pages/devices/shared/RouterStatusBadge'
 import { PortStatusBadge } from '../PortStatusBadge'
 import type { LbInterface, LoadBalancer } from '../types'
@@ -42,6 +43,14 @@ export function StatisticsTab({ loadBalancerId: id, lb, interfaces, pollingPause
     enabled: Boolean(id),
     placeholderData: keepPreviousData,
     refetchInterval: !pollingPaused && (period === '1h' || period === '24h') ? 60_000 : false,
+  })
+
+  const { data: resources } = useQuery<DeviceResources>({
+    queryKey: ['load-balancer-stats-resources', id, period],
+    queryFn: async () => (await api.get(`/load-balancers/${id}/stats/resources`, { params: { period } })).data,
+    enabled: Boolean(id),
+    placeholderData: keepPreviousData,
+    refetchInterval: pollingPaused ? false : 60_000,
   })
 
   const formatMoment = (iso: string | null) =>
@@ -139,6 +148,9 @@ export function StatisticsTab({ loadBalancerId: id, lb, interfaces, pollingPause
           {overview ? `${routers.length} router${routers.length === 1 ? '' : 's'}` : '—'}
         </SummaryCard>
       </div>
+
+      {/* Estado del equipo: CPU, memoria, disco, temperatura y concesiones DHCP */}
+      <ResourcesCard data={resources} period={period} kind="load_balancer" />
 
       {/* Salud y disponibilidad por interfaz */}
       {isError ? (

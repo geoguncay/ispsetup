@@ -1,24 +1,30 @@
-"""Historial de recursos de un router: muestreo por API y lectura agrupada para las gráficas."""
+"""Historial de recursos y latencia de un equipo RouterOS (router o balanceador): muestreo por API y lectura agrupada."""
 import logging
+import math
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.models.router import Router
+from app.models.load_balancer_resource_sample import LoadBalancerResourceSample
 from app.models.router_resource_sample import RETENTION_DAYS, RouterResourceSample
 from app.services import traffic_rollups
+from app.services.router.client_presence import parse_rtt
 from app.services.router.router_pool import router_pool
 
 logger = logging.getLogger(__name__)
 
 RS = RouterResourceSample
+LBRS = LoadBalancerResourceSample
 # Segundos por punto de la gráfica según el periodo (máx. ~300 puntos).
 BIN_SECONDS = {"1h": 60, "24h": 300, "7d": 3600, "30d": 4 * 3600}
+# Segundos por barra del gráfico compacto de latencia (~48-60 barras en todo el periodo).
+LATENCY_BAR_SECONDS = {"1h": 60, "24h": 1800, "7d": 3 * 3600, "30d": 12 * 3600}
 PERIOD_DELTA = {"1h": timedelta(hours=1), "24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30)}
 TEMPERATURE_NAMES = ("cpu-temperature", "temperature", "board-temperature")
+PING_COUNT = 3
 
 
 def _as_int(value: Any) -> int | None:
@@ -35,8 +41,43 @@ def _as_float(value: Any) -> float | None:
         return None
 
 
+def resolve_ping_target(device: Any) -> str:
+    """Destino de ping definido en el formulario de agregar/editar del equipo (ping_target -> 1.1.1.1)."""
+    direct = (getattr(device, "ping_target", None) or "").strip()
+    return direct or "1.1.1.1"
+
+
+def measure_ping(api: Any, target: str) -> tuple[float | None, int | None]:
+    """Ejecuta ping rápido desde RouterOS hacia `target` y devuelve (latency_ms, packet_loss_pct)."""
+    rows = None
+    for path, interval in (("/ping", "0.2"), ("/tool/ping", "0.2s")):
+        try:
+            rows = list(api(path, address=target, count=str(PING_COUNT), interval=interval))
+            break
+        except Exception:
+            continue
+    if rows is None:
+        return None, None
+    if not rows:
+        return None, 100
+
+    times = [t for r in rows if (t := parse_rtt(r.get("time"))) is not None]
+    summary = next((r for r in reversed(rows) if r.get("packet-loss") is not None), None)
+    if summary is not None:
+        loss = _as_int(summary.get("packet-loss"))
+        loss_pct = max(0, min(100, loss if loss is not None else 0))
+        avg_rtt = parse_rtt(summary.get("avg-rtt")) if loss_pct < 100 else None
+        if avg_rtt is None and times:
+            avg_rtt = round(sum(times) / len(times), 2)
+        return (round(avg_rtt, 2) if avg_rtt is not None else None), loss_pct
+
+    loss_pct = max(0, 100 - int(round(100 * len(times) / PING_COUNT)))
+    avg_rtt = round(sum(times) / len(times), 2) if times else None
+    return avg_rtt, loss_pct
+
+
 def read_sample(api) -> dict:
-    """Lee recursos, temperatura y carga de clientes. Lo que el equipo no tenga queda en None."""
+    """Lee recursos, temperatura y carga de sesiones/leases. Lo que el equipo no tenga queda en None."""
     resource = (list(api("/system/resource/print")) or [{}])[0]
     sample: dict[str, Any] = {
         "cpu_load": _as_int(resource.get("cpu-load")),
@@ -65,39 +106,174 @@ def read_sample(api) -> dict:
     return sample
 
 
-def collect(router: Router) -> dict | None:
-    """Una muestra del router, o None si no responde (el estado ya lo informa el health check)."""
+def collect(device: Any) -> dict | None:
+    """Una muestra del equipo (Router o LoadBalancer), incluyendo ping al target, o None si no responde."""
+    target = resolve_ping_target(device)
     try:
-        with router_pool.connect_to(router) as api:
-            return read_sample(api)
+        with router_pool.connect_to(device) as api:
+            sample = read_sample(api)
+            latency_ms, packet_loss = measure_ping(api, target)
+            sample["latency_ms"] = latency_ms
+            sample["packet_loss"] = packet_loss
+            sample["ping_target"] = target
+            return sample
     except Exception as exc:
-        logger.debug("Sin muestra de recursos de %s: %s", router.name, exc)
+        logger.debug("Sin muestra de recursos de %s: %s", device.name, exc)
         return None
 
 
 def purge_old(db: Session, now: datetime) -> int:
-    deleted = db.query(RS).filter(RS.timestamp < now - timedelta(days=RETENTION_DAYS)).delete(synchronize_session=False)
+    cutoff = now - timedelta(days=RETENTION_DAYS)
+    deleted_routers = db.query(RS).filter(RS.timestamp < cutoff).delete(synchronize_session=False)
+    deleted_lbs = db.query(LBRS).filter(LBRS.timestamp < cutoff).delete(synchronize_session=False)
     db.commit()
-    return deleted
+    return deleted_routers + deleted_lbs
 
 
 def _memory_pct(free: int | None, total: int | None) -> float | None:
     return round((total - free) * 100 / total, 1) if free is not None and total else None
 
 
-def read_resources(db: Session, router_id: uuid.UUID, period: str, now: datetime | None = None) -> dict:
-    """Valores actuales, resumen del periodo y serie agrupada para graficar."""
+def _build_latency_report(
+    db: Session,
+    sample_model: Any,
+    id_column: Any,
+    device_id: uuid.UUID,
+    period: str,
+    start: datetime,
+    now: datetime,
+    last: Any,
+    target: str,
+) -> dict:
+    bar_seconds = LATENCY_BAR_SECONDS[period]
+    bar_bucket = traffic_rollups.bucket_expr(db, sample_model.timestamp, bar_seconds)
+    target_filter = (
+        or_(sample_model.ping_target == target, sample_model.ping_target.is_(None))
+        if target == "1.1.1.1"
+        else (sample_model.ping_target == target)
+    )
+
+    bar_rows = db.execute(
+        select(
+            bar_bucket,
+            func.avg(sample_model.latency_ms),
+            func.min(sample_model.latency_ms),
+            func.max(sample_model.latency_ms),
+            func.avg(sample_model.packet_loss),
+        )
+        .where(
+            id_column == device_id,
+            sample_model.timestamp >= start,
+            sample_model.timestamp <= now,
+            target_filter,
+            (sample_model.latency_ms.is_not(None)) | (sample_model.packet_loss.is_not(None)),
+        )
+        .group_by(bar_bucket)
+        .order_by(bar_bucket)
+    ).all()
+
+    by_epoch: dict[int, dict[str, Any]] = {}
+    min_vals: list[float] = []
+    max_vals: list[float] = []
+    loss_vals: list[float] = []
+    for raw_at, avg_ms, min_ms, max_ms, avg_loss in bar_rows:
+        dt = traffic_rollups.aware(traffic_rollups._to_dt(raw_at))
+        slot = int(math.floor(dt.timestamp() / bar_seconds) * bar_seconds)
+        if min_ms is not None:
+            min_vals.append(float(min_ms))
+        if max_ms is not None:
+            max_vals.append(float(max_ms))
+        if avg_loss is not None:
+            loss_vals.append(float(avg_loss))
+        by_epoch[slot] = {
+            "ms": round(float(avg_ms), 1) if avg_ms is not None else None,
+            "max_ms": round(float(max_ms), 1) if max_ms is not None else None,
+            "loss_pct": round(float(avg_loss)) if avg_loss is not None else None,
+        }
+
+    start_slot = int(math.floor(start.timestamp() / bar_seconds) * bar_seconds)
+    end_epoch = int(now.timestamp())
+    bars = []
+    at_epoch = start_slot
+    while at_epoch <= end_epoch:
+        found = by_epoch.get(at_epoch)
+        bars.append({
+            "at": datetime.fromtimestamp(at_epoch, tz=timezone.utc),
+            "ms": found["ms"] if found else None,
+            "max_ms": found["max_ms"] if found else None,
+            "loss_pct": found["loss_pct"] if found else None,
+        })
+        at_epoch += bar_seconds
+
+    last_matches_target = (
+        last is not None
+        and (
+            getattr(last, "ping_target", None) == target
+            or (getattr(last, "ping_target", None) is None and target == "1.1.1.1")
+        )
+    )
+    last_for_target = (
+        last
+        if last_matches_target
+        else (
+            db.query(sample_model)
+            .filter(id_column == device_id, target_filter)
+            .order_by(sample_model.timestamp.desc())
+            .first()
+        )
+    )
+
+    current_ms = (
+        round(float(last_for_target.latency_ms), 1)
+        if last_for_target is not None and getattr(last_for_target, "latency_ms", None) is not None
+        else None
+    )
+    current_loss = (
+        int(last_for_target.packet_loss)
+        if last_for_target is not None and getattr(last_for_target, "packet_loss", None) is not None
+        else (round(sum(loss_vals) / len(loss_vals)) if loss_vals else None)
+    )
+    return {
+        "target": target,
+        "bar_seconds": bar_seconds,
+        "current_ms": current_ms,
+        "min_ms": round(min(min_vals), 1) if min_vals else current_ms,
+        "max_ms": round(max(max_vals), 1) if max_vals else current_ms,
+        "loss_pct": current_loss,
+        "bars": bars,
+    }
+
+
+def _read_device_resources(
+    db: Session,
+    sample_model: Any,
+    id_column: Any,
+    device_id: uuid.UUID,
+    period: str,
+    now: datetime | None = None,
+    target: str = "1.1.1.1",
+) -> dict:
+    """Valores actuales, resumen del periodo, serie agrupada de recursos y barras de latencia."""
     now = now or datetime.now(timezone.utc)
     start = now - PERIOD_DELTA[period]
     seconds = BIN_SECONDS[period]
-    bucket = traffic_rollups.bucket_expr(db, RS.timestamp, seconds)
-    mem_pct = (RS.total_memory - RS.free_memory) * 100.0 / func.nullif(RS.total_memory, 0)
+    bucket = traffic_rollups.bucket_expr(db, sample_model.timestamp, seconds)
+    mem_pct = (sample_model.total_memory - sample_model.free_memory) * 100.0 / func.nullif(sample_model.total_memory, 0)
 
     rows = db.execute(
-        select(bucket, func.avg(RS.cpu_load), func.max(RS.cpu_load), func.avg(mem_pct), func.max(RS.temperature),
-               func.max(RS.pppoe_sessions), func.max(RS.dhcp_leases), func.count())
-        .where(RS.router_id == router_id, RS.timestamp >= start, RS.timestamp <= now)
-        .group_by(bucket).order_by(bucket)
+        select(
+            bucket,
+            func.avg(sample_model.cpu_load),
+            func.max(sample_model.cpu_load),
+            func.avg(mem_pct),
+            func.max(sample_model.temperature),
+            func.max(sample_model.pppoe_sessions),
+            func.max(sample_model.dhcp_leases),
+            func.count(),
+        )
+        .where(id_column == device_id, sample_model.timestamp >= start, sample_model.timestamp <= now)
+        .group_by(bucket)
+        .order_by(bucket)
     ).all()
     series = [{
         "at": traffic_rollups.aware(traffic_rollups._to_dt(at)),
@@ -109,7 +285,7 @@ def read_resources(db: Session, router_id: uuid.UUID, period: str, now: datetime
         "dhcp_leases": dhcp,
     } for at, cpu_avg, cpu_max, mem, temp, ppp, dhcp, _ in rows]
 
-    last = db.query(RS).filter(RS.router_id == router_id).order_by(RS.timestamp.desc()).first()
+    last = db.query(sample_model).filter(id_column == device_id).order_by(sample_model.timestamp.desc()).first()
     current = None
     if last is not None:
         current = {
@@ -129,6 +305,8 @@ def read_resources(db: Session, router_id: uuid.UUID, period: str, now: datetime
         return max(values) if values else None
 
     cpu_points = [p["cpu_avg"] for p in series if p["cpu_avg"] is not None]
+    latency = _build_latency_report(db, sample_model, id_column, device_id, period, start, now, last, target)
+
     return {
         "period": period,
         "bin_seconds": seconds,
@@ -142,4 +320,17 @@ def read_resources(db: Session, router_id: uuid.UUID, period: str, now: datetime
             "dhcp_peak": peak("dhcp_leases"),
         },
         "series": series,
+        "latency": latency,
     }
+
+
+def read_resources(
+    db: Session, router_id: uuid.UUID, period: str, now: datetime | None = None, target: str = "1.1.1.1"
+) -> dict:
+    return _read_device_resources(db, RS, RS.router_id, router_id, period, now, target=target)
+
+
+def read_lb_resources(
+    db: Session, load_balancer_id: uuid.UUID, period: str, now: datetime | None = None, target: str = "1.1.1.1"
+) -> dict:
+    return _read_device_resources(db, LBRS, LBRS.load_balancer_id, load_balancer_id, period, now, target=target)
