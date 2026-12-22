@@ -50,7 +50,7 @@ export function StatisticsTab({ loadBalancerId: id, lb, interfaces, pollingPause
     queryFn: async () => (await api.get(`/load-balancers/${id}/stats/resources`, { params: { period } })).data,
     enabled: Boolean(id),
     placeholderData: keepPreviousData,
-    refetchInterval: pollingPaused ? false : 60_000,
+    refetchInterval: pollingPaused ? false : 10_000, // el backend muestrea bajo demanda
   })
 
   const formatMoment = (iso: string | null) =>

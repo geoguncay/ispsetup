@@ -1007,13 +1007,15 @@ def get_load_balancer_resources_history(
     load_balancer_id: uuid.UUID, db: DBSession, _: AdminOrTechnician, period: str = "24h",
 ) -> dict:
     """CPU, memoria, disco, temperatura, DHCP y latencia del balanceador: valores actuales y serie del periodo."""
-    from app.services.router.resources import PERIOD_DELTA, read_lb_resources, resolve_ping_target
+    from app.models.load_balancer_resource_sample import LoadBalancerResourceSample
+    from app.services.router.resources import PERIOD_DELTA, read_lb_resources, request_fresh_sample, resolve_ping_target
 
     if period not in PERIOD_DELTA:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Periodo no válido")
     lb = db.get(LoadBalancer, load_balancer_id)
     if not lb or not lb.active:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Balanceador no encontrado")
+    request_fresh_sample(db, "load_balancer", LoadBalancerResourceSample, LoadBalancerResourceSample.load_balancer_id, load_balancer_id)
     return read_lb_resources(db, load_balancer_id, period, target=resolve_ping_target(lb))
 
 

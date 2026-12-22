@@ -718,13 +718,15 @@ def get_router_resources_history(
     router_id: uuid.UUID, db: DBSession, _: AdminOrTechnician, period: str = "24h",
 ) -> dict:
     """CPU, memoria, disco, temperatura, sesiones y latencia del router: valores actuales y serie del periodo."""
-    from app.services.router.resources import PERIOD_DELTA, read_resources, resolve_ping_target
+    from app.models.router_resource_sample import RouterResourceSample
+    from app.services.router.resources import PERIOD_DELTA, read_resources, request_fresh_sample, resolve_ping_target
 
     if period not in PERIOD_DELTA:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Periodo no válido")
     target = db.get(Router, router_id)
     if not target or not target.active:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
+    request_fresh_sample(db, "router", RouterResourceSample, RouterResourceSample.router_id, router_id)
     return read_resources(db, router_id, period, target=resolve_ping_target(target))
 
 

@@ -244,6 +244,23 @@ def _build_latency_report(
     }
 
 
+# Como MikroDash: si alguien mira la ficha, la muestra se refresca bajo demanda en vez de
+# esperar al minuto. Se encola como mucho una muestra cada LIVE_SAMPLE_MAX_AGE segundos.
+LIVE_SAMPLE_MAX_AGE = timedelta(seconds=10)
+
+
+def request_fresh_sample(db: Session, kind: str, sample_model: Any, id_column: Any, device_id: uuid.UUID) -> None:
+    """Encola un muestreo inmediato si la última muestra del equipo tiene más de LIVE_SAMPLE_MAX_AGE."""
+    from app.workers.router_resources import enqueue_device_resource_sample
+
+    last = db.query(sample_model.timestamp).filter(id_column == device_id).order_by(sample_model.timestamp.desc()).limit(1).scalar()
+    now = datetime.now(timezone.utc)
+    if last is not None and last.tzinfo is None:
+        last = last.replace(tzinfo=timezone.utc)
+    if last is None or now - last > LIVE_SAMPLE_MAX_AGE:
+        enqueue_device_resource_sample(kind, device_id)
+
+
 def _read_device_resources(
     db: Session,
     sample_model: Any,

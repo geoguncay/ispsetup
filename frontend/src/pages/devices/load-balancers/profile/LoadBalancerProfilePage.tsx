@@ -23,6 +23,7 @@ import { TrafficTab } from './tabs/TrafficTab'
 import { TopologyTab } from './tabs/TopologyTab'
 import { HistoryTab } from './tabs/HistoryTab'
 import { BalanceWizard } from './wizard/BalanceWizard'
+import { useLbLiveInterfaces } from './useLbLiveInterfaces'
 
 export function LoadBalancerProfilePage() {
   const { id } = useParams<{ id: string }>()
@@ -57,13 +58,15 @@ export function LoadBalancerProfilePage() {
     refetchInterval: anyModalOpen ? false : 15_000,
   })
 
+  // En vivo por WebSocket; si el canal no está conectado, la pantalla sondea cada 5 s por HTTP.
+  const liveConnected = useLbLiveInterfaces(id, anyModalOpen)
   const { data: interfaces = [] } = useQuery<LbInterface[]>({
     queryKey: ['load-balancer-interfaces', id],
     queryFn: async () => {
       const { data } = await api.get(`/load-balancers/${id}/interfaces`)
       return data
     },
-    refetchInterval: anyModalOpen ? false : 5_000,
+    refetchInterval: anyModalOpen || liveConnected ? false : 5_000,
   })
 
   // ── Eliminar balanceador ──

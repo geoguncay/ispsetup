@@ -80,7 +80,7 @@ def sample_router_resources():
 def sample_single_device_resources(kind: str, device_id: str) -> None:
     """Muestreo inmediato de recursos y latencia al crear o editar un router o balanceador."""
     db = database.SessionLocal()
-    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    now = datetime.now(timezone.utc).replace(microsecond=0)  # muestreo bajo demanda: marca exacta
     try:
         uid = uuid.UUID(str(device_id))
         if kind == "load_balancer":

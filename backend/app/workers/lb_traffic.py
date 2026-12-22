@@ -21,6 +21,7 @@ from app.models.load_balancer_port_event import LoadBalancerPortEvent
 from app.models.system_settings import SystemSettings
 from app.services.load_balancer.stats import purge_old_data, rollup_load_balancer
 from app.services.router.router_pool import router_pool
+from app.services.router.traffic_rates import collect_monitor_rates, is_active as _is_active
 from app.workers.celery_app import celery_app
 from app.services.partitions import LB_TABLE, ensure_partition_exists as _ensure_partition
 from app.workers.locks import single_instance
@@ -72,6 +73,7 @@ def sync_poll_load_balancer(lb: LoadBalancer) -> list[dict]:
         with router_pool.connect_to(lb) as api:
             iface_list = list(api("/interface/print"))
             addressing = _collect_addressing(api)
+            live = collect_monitor_rates(api, [i.get("name") for i in iface_list if _is_active(i)])
             for iface in iface_list:
                 running = iface.get("running") == "true" or iface.get("running") is True
                 disabled = iface.get("disabled") == "true" or iface.get("disabled") is True
@@ -86,6 +88,8 @@ def sync_poll_load_balancer(lb: LoadBalancer) -> list[dict]:
                 if addressing is not None:  # ausente = no se pudo leer, distinto de "sin IP"
                     sample["address"] = addressing[0].get(iface.get("name"))
                     sample["gateway"] = addressing[1].get(iface.get("name"))
+                if live and iface.get("name") in live:
+                    sample["rx_rate_live"], sample["tx_rate_live"] = live[iface.get("name")]
                 samples.append(sample)
     except Exception as e:
         logger.error(f"Fallo de conexión al colectar interfaces en balanceador {lb.name}: {e}")
@@ -123,6 +127,9 @@ async def calculate_rates(
             "tx_bytes": sample["tx_bytes"],
             "ts": now_ts,
         }))
+        # La tasa del router, si la hay, es la que se muestra; los contadores siguen guardándose.
+        if sample.get("rx_rate_live") is not None:
+            rx_rate, tx_rate = sample["rx_rate_live"], sample["tx_rate_live"]
         sample["rx_rate"] = rx_rate
         sample["tx_rate"] = tx_rate
 

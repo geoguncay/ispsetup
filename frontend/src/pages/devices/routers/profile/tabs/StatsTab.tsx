@@ -30,7 +30,7 @@ export function StatsTab({ routerId, router, allClients, pollingPaused }: StatsT
   const { data: resources } = useQuery<RouterResources>({
     queryKey: ['router-stats-resources', routerId, period],
     queryFn: async () => (await api.get(`/routers/${routerId}/stats/resources`, { params: { period } })).data,
-    refetchInterval: pollingPaused ? false : 60_000,
+    refetchInterval: pollingPaused ? false : 10_000, // el backend muestrea bajo demanda
   })
   const { data: commercial } = useQuery<CommercialStats>({
     queryKey: ['router-stats-commercial', routerId, period],

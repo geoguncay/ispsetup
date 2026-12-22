@@ -31,6 +31,7 @@ from app.services.traffic_retention import run_retention
 from app.services.traffic_rollups import run_rollup
 from app.services.partitions import APP_TABLE, ensure_partition_exists, ensure_partitions_ahead  # noqa: F401  (re-export)
 from app.services.router.router_pool import router_pool
+from app.services.router.traffic_rates import collect_monitor_rates
 from app.services.apps.catalog import classify
 from app.services.apps.dns_cache import read_dns_cache
 
@@ -348,6 +349,12 @@ def sync_poll_router(
                         "tx_bytes": tx_bytes,
                         "timestamp": now,
                     })
+                # Tasas que calcula el router (monitor-traffic); si falla, quedan los contadores.
+                live = collect_monitor_rates(api, [s["interface_name"] for s in interface_samples])
+                if live:
+                    for s in interface_samples:
+                        if s["interface_name"] in live:
+                            s["rx_rate_live"], s["tx_rate_live"] = live[s["interface_name"]]
             except Exception as ei:
                 result.error = result.error or "interfaces"
                 logger.error(f"Error al consultar interfaces en {router.name}: {ei}")
@@ -411,6 +418,9 @@ async def calculate_interface_rates(router_id: uuid.UUID, interface_samples: lis
         }
         await redis_conn.setex(cache_key, 60, json.dumps(current_data))
 
+        # La tasa del router, si la hay, es la que se muestra; los contadores siguen guardándose.
+        if sample.get("rx_rate_live") is not None:
+            rx_rate, tx_rate = sample["rx_rate_live"], sample["tx_rate_live"]
         sample["rx_rate"] = rx_rate
         sample["tx_rate"] = tx_rate
         enriched_samples.append(sample)
