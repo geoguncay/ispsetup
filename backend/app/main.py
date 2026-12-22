@@ -15,7 +15,7 @@ from sqlalchemy import text
 
 
 from app.api import client_billing
-from app.api import auth, routers_api, load_balancers_api, access_points_api, users, company, clients, plans, traffic_api, custom_services, installation_types, promotions, plan_changes, client_discounts, client_contract, client_termination, sites_api, invoices, payments, suppliers_api, inventory_api, system_settings_api, audit_logs_api, zerotier_api, reports_api, map_topology_api, dashboard_api, alerts_api, backups_api, diagnostics_api, speedtest
+from app.api import auth, routers_api, load_balancers_api, access_points_api, users, company, clients, plans, traffic_api, custom_services, installation_types, promotions, plan_changes, client_discounts, client_contract, client_termination, sites_api, invoices, payments, suppliers_api, inventory_api, system_settings_api, audit_logs_api, zerotier_api, reports_api, map_topology_api, connections_map_api, dashboard_api, alerts_api, backups_api, diagnostics_api, speedtest
 from app.core.config import settings
 from app.core.logging_config import configure_logging
 from app.core.database import engine
@@ -102,6 +102,7 @@ app.include_router(client_contract.router, prefix="/api")
 app.include_router(client_termination.router, prefix="/api")
 app.include_router(sites_api.router, prefix="/api")
 app.include_router(map_topology_api.router, prefix="/api")
+app.include_router(connections_map_api.router, prefix="/api")
 app.include_router(invoices.router, prefix="/api")
 app.include_router(payments.router, prefix="/api")
 app.include_router(suppliers_api.router, prefix="/api")

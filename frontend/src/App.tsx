@@ -33,6 +33,7 @@ import { ContractsReportPage } from '@/pages/reports/ContractsReportPage'
 import { ConsumptionReportPage } from '@/pages/reports/ConsumptionReportPage'
 import { OverdueReportPage } from '@/pages/reports/OverdueReportPage'
 import { NetworkHealthReportPage } from '@/pages/reports/NetworkHealthReportPage'
+import { ConnectionsMapPage } from '@/pages/maps/connections/ConnectionsMapPage'
 import { NetworkMapWorkspace } from '@/pages/maps/NetworkMapWorkspace'
 import { InventoryPage } from '@/pages/inventory/InventoryPage'
 import { ProvidersPage } from '@/pages/inventory/ProvidersPage'
@@ -129,6 +130,7 @@ function AppContent() {
           {/* Mapas */}
           <Route path="/maps/radio" element={<NetworkMapWorkspace initialMedium="radio" initialMode="map" />} />
           <Route path="/maps/fiber" element={<NetworkMapWorkspace initialMedium="fiber" initialMode="map" />} />
+          <Route path="/maps/connections" element={<ConnectionsMapPage />} />
           {/* Inventario */}
           <Route path="/inventory" element={<InventoryPage />} />
           <Route path="/providers" element={<ProvidersPage />} />

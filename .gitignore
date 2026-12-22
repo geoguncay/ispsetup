@@ -98,3 +98,6 @@ backups/
 
 # Documentos privados de clientes (runtime)
 backend/storage/
+
+# Base GeoIP (DB-IP City Lite, CC BY 4.0): archivo grande, se descarga aparte
+backend/data/

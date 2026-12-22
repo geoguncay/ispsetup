@@ -4,7 +4,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { LayoutDashboard, Router, Users, UsersRound, LogOut, Menu, X, ChevronDown, Settings, Network, Zap, PlugZap, Building, Receipt, DollarSign, Package, Boxes, Toolbox, Truck, Bell, TrendingUp, Shuffle, MapPin, Radio, Cable, BadgePercent, Wrench, Calculator, ChartNoAxesCombined, Cog } from 'lucide-react'
+import { LayoutDashboard, Router, Users, UsersRound, LogOut, Menu, X, ChevronDown, Settings, Network, Zap, PlugZap, Building, Receipt, DollarSign, Package, Boxes, Toolbox, Truck, Bell, TrendingUp, Shuffle, MapPin, Radio, Cable, Globe, BadgePercent, Wrench, Calculator, ChartNoAxesCombined, Cog } from 'lucide-react'
 import { useAuthStore } from '@/stores/authStore'
 import api from '@/services/api'
 import { getDeviceModulesSettings } from '@/services/systemSettings'
@@ -71,6 +71,7 @@ const navItems: NavItem[] = [
     items: [
       { to: '/maps/radio', icon: Radio, label: 'Radio' },
       { to: '/maps/fiber', icon: Cable, label: 'Fibra' },
+      { to: '/maps/connections', icon: Globe, label: 'Conexiones' },
     ]
   },
   {

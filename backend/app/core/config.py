@@ -116,6 +116,10 @@ class Settings(BaseSettings):
     DOCUMENTS_DIR: str = "storage/documents"
     DOCUMENT_MAX_BYTES: int = 10 * 1024 * 1024
 
+    # ── Mapa de Conexiones (geolocalización offline) ─────────
+    # Base .mmdb de ciudades (DB-IP City Lite, CC BY 4.0). Ruta relativa al cwd del backend. Vacío o inexistente = sin ubicar.
+    GEOIP_CITY_DB_PATH: str = "data/dbip-city-lite.mmdb"
+
     # ── Backups manuales (Ajustes de Sistema) ─────────────────
     BACKUP_DIR: str = "./backups"
 
