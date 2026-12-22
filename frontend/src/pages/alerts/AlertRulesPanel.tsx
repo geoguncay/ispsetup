@@ -124,7 +124,7 @@ const EMPTY: AlertRuleWrite = {
   duration_minutes: 10,
   direction: 'down',
   router_id: null,
-  channels: ['telegram'],
+  channels: ['ispsetup', 'telegram'],
   notify_recovery: true,
   enabled: true,
 }
@@ -181,6 +181,7 @@ function RuleFormModal({
     set('channels', form.channels.includes(c) ? form.channels.filter((x) => x !== c) : [...form.channels, c])
 
   const channelReady: Record<AlertChannel, boolean> = {
+    ispsetup: channelStatus?.in_app_enabled ?? true,
     telegram: !!channelStatus?.telegram_ready,
     email: !!(channelStatus?.alert_email_enabled && channelStatus?.smtp_configured && channelStatus?.alert_email_recipients),
     webhook: !!(channelStatus?.webhook_enabled && channelStatus?.webhook_url),
@@ -190,6 +191,7 @@ function RuleFormModal({
     mutationFn: () => (initial ? updateAlertRule(initial.id, form) : createAlertRule(form)),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['alert-rules'] })
+      queryClient.invalidateQueries({ queryKey: ['notification-preferences'] })
       onClose()
     },
     onError: (err) => setError(errorDetail(err, 'No se pudo guardar la regla.')),

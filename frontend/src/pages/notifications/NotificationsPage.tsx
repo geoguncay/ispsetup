@@ -1,42 +1,32 @@
 /**
- * AlertsPage — alertas activas, historial, reglas y respaldos.
+ * NotificationsPage (ruta /notificaciones) — centro de notificaciones, al que se entra desde la campana.
  *
  * - Activas / Historial: eventos de `/alerts/events` (conectividad de routers y balanceadores,
  *   APs, salud de equipos, respaldos y reglas de tráfico). Cada fila se expande para ver la
  *   línea de tiempo de estados y el seguimiento técnico (tomar, notas, cerrar revisión).
  *   Las alertas se cierran solas al normalizarse; la revisión es aparte.
- * - Reglas: umbrales configurables por tipo.
+ * - Canales, reglas y preferencias se configuran en Ajustes ▸ Notificaciones.
  */
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Bell, BellRing, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Hand, Loader2, MessageSquare, Search, Send,
-  ShieldCheck,
+  ShieldCheck, SlidersHorizontal,
 } from 'lucide-react'
 import {
   ALERT_TYPE_LABELS,
   REVIEW_LABELS,
   getAlertSummary,
   listAlertEvents,
+  markAlertFeedRead,
   type AlertEvent,
-  type AlertState,
   type ReviewStatus,
 } from '@/services/alerts'
 import { cn, formatDateTime } from '@/lib/utils'
 import { useDateFormat, useTimeFormat } from '@/hooks/useDateFormat'
 import { useAuthStore } from '@/stores/authStore'
-import { SettingsSubTabs } from '@/pages/settings/SettingsSubTabs'
-import { AlertRulesPanel } from './AlertRulesPanel'
-import { AlertEventDetailPanel } from './AlertEventDetail'
-
-type Tab = 'active' | 'history' | 'rules'
-
-const TABS: { id: Tab; label: string }[] = [
-  { id: 'active', label: 'Activas' },
-  { id: 'history', label: 'Historial' },
-  { id: 'rules', label: 'Reglas' },
-]
+import { AlertEventDetailPanel } from '@/pages/alerts/AlertEventDetail'
 
 const PAGE_SIZE = 10
 
@@ -86,9 +76,19 @@ function worstLabel(e: AlertEvent): string | null {
   return tl.length > 1 ? tl.map((t) => t.label).join(' → ') : null
 }
 
-function EventsTable({ state }: { state: AlertState }) {
+function EventsTable() {
   const dateFormat = useDateFormat()
   const timeFormat = useTimeFormat()
+  const queryClient = useQueryClient()
+  // Una sola lista: activas y resueltas juntas, de la más reciente a la más antigua.
+  const state = 'all' as const
+  // No leídos al entrar: se resaltan durante esta visita aunque ya estén marcados como leídos.
+  const [visitUnread, setVisitUnread] = useState<Set<string>>(new Set())
+  const markedRead = useRef(false)
+  const markRead = useMutation({
+    mutationFn: markAlertFeedRead,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['alert-feed'] }),
+  })
   const [search, setSearch] = useState('')
   const [debounced, setDebounced] = useState('')
   const [alertType, setAlertType] = useState('')
@@ -110,9 +110,19 @@ function EventsTable({ state }: { state: AlertState }) {
       state, search: debounced.trim() || undefined, alert_type: alertType || undefined,
       review_status: review || undefined, page, page_size: PAGE_SIZE,
     }),
-    refetchInterval: state === 'active' ? 30_000 : false,
+    refetchInterval: 30_000,
+    refetchOnWindowFocus: false,
     placeholderData: (prev) => prev,
   })
+
+  // Al abrir: guarda lo no leído de la primera carga y marca todo como leído.
+  useEffect(() => {
+    if (!data || markedRead.current) return
+    markedRead.current = true
+    setVisitUnread(new Set(data.items.filter((e) => e.unread).map((e) => e.id)))
+    markRead.mutate()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data])
 
   const items = data?.items ?? []
   const total = data?.total ?? 0
@@ -147,13 +157,9 @@ function EventsTable({ state }: { state: AlertState }) {
       ) : items.length === 0 ? (
         <div className="p-12 text-center">
           <ShieldCheck className="w-10 h-10 text-emerald-400 mx-auto mb-3" />
-          <p className="text-sm text-foreground font-medium">
-            {state === 'active' ? 'No hay alertas activas' : 'Sin alertas en el historial'}
-          </p>
+          <p className="text-sm text-foreground font-medium">No hay notificaciones</p>
           <p className="text-xs text-muted-foreground mt-1">
-            {state === 'active'
-              ? 'Todos los equipos, enlaces y respaldos están dentro de lo normal.'
-              : 'Aquí aparecerán las alertas cuando se resuelvan.'}
+            Aquí aparecerán los avisos de equipos, enlaces y respaldos cuando ocurran.
           </p>
         </div>
       ) : (
@@ -164,7 +170,7 @@ function EventsTable({ state }: { state: AlertState }) {
                 <th className="px-4 py-2.5 font-semibold">Alerta</th>
                 <th className="px-4 py-2.5 font-semibold">Tipo</th>
                 <th className="px-4 py-2.5 font-semibold">Inicio</th>
-                <th className="px-4 py-2.5 font-semibold">{state === 'active' ? 'Duración' : 'Resultado'}</th>
+                <th className="px-4 py-2.5 font-semibold">Estado</th>
                 <th className="px-4 py-2.5 font-semibold">Seguimiento</th>
                 <th className="px-2 py-2.5" />
               </tr>
@@ -178,14 +184,23 @@ function EventsTable({ state }: { state: AlertState }) {
                 return (
                   <Fragment key={e.id}>
                     <tr
-                      className={cn('border-b border-border/30 hover:bg-secondary/20 align-top cursor-pointer', open && 'bg-secondary/20')}
+                      className={cn(
+                        'border-b border-border/30 hover:bg-secondary/20 align-top cursor-pointer',
+                        open && 'bg-secondary/20',
+                        visitUnread.has(e.id) && 'bg-brand-500/5',
+                      )}
                       onClick={() => setExpanded(open ? null : e.id)}
                     >
                       <td className="px-4 py-3">
                         <div className="flex items-start gap-2.5">
                           <span className={cn('mt-1.5 w-2 h-2 rounded-full shrink-0', e.resolved_at ? 'bg-emerald-500' : (SEVERITY_DOT[e.severity] ?? 'bg-sky-500'))} />
                           <div className="min-w-0">
-                            <p className="text-foreground font-medium">{e.title}</p>
+                            <p className="text-foreground font-medium flex items-center gap-2">
+                              {e.title}
+                              {visitUnread.has(e.id) && (
+                                <span className="text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded bg-brand-500/15 text-brand-400">Nueva</span>
+                              )}
+                            </p>
                             {link ? (
                               <Link to={link} onClick={(ev) => ev.stopPropagation()} className="text-xs text-brand-400 hover:underline">{e.entity_name}</Link>
                             ) : (
@@ -279,8 +294,7 @@ function SummaryChip({ label, value, tone }: { label: string; value: number; ton
   )
 }
 
-export function AlertsPage({ embedded = false }: { embedded?: boolean }) {
-  const [tab, setTab] = useState<Tab>('active')
+export function NotificationsPage() {
   const isAdmin = useAuthStore((s) => s.user?.role === 'admin')
   const { data: summary } = useQuery({
     queryKey: ['alert-summary'],
@@ -292,31 +306,35 @@ export function AlertsPage({ embedded = false }: { embedded?: boolean }) {
     <div className="space-y-6">
       <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
         <div>
-          {!embedded && (
-            <h1 className="sm:text-2xl font-bold text-foreground flex items-center gap-2">
-              {summary?.active ? <BellRing className="w-6 h-6 text-amber-400" /> : <Bell className="w-6 h-6 text-brand-400" />}
-              Alertas
-            </h1>
-          )}
-          <p className={cn('text-xs text-muted-foreground max-w-2xl', !embedded && 'mt-1')}>
-            Routers, balanceadores (incluida la WAN de respaldo), APs, salud de equipos, respaldos y tráfico.
-            Abre una alerta para ver su línea de tiempo y hacer el seguimiento. Los canales se configuran en
-            Ajustes ▸ Notificaciones.
+          <h1 className="sm:text-2xl font-bold text-foreground flex items-center gap-2">
+            {summary?.active ? <BellRing className="w-6 h-6 text-amber-400" /> : <Bell className="w-6 h-6 text-brand-400" />}
+            Notificaciones
+          </h1>
+          <p className="mt-1 text-xs text-muted-foreground max-w-2xl">
+            Avisos operativos de routers, balanceadores, APs, salud de equipos, respaldos y tráfico.
+            Abre un aviso para ver su línea de tiempo, tomarlo o cerrar su revisión.
           </p>
         </div>
-        <div className="flex gap-3 overflow-x-auto">
-          <SummaryChip label="Activas" value={summary?.active ?? 0} tone="text-foreground" />
-          <SummaryChip label="Críticas" value={summary?.critical ?? 0} tone="text-red-400" />
-          <SummaryChip label="Advertencias" value={summary?.warning ?? 0} tone="text-amber-400" />
-          <SummaryChip label="Por revisar" value={summary?.pending_review ?? 0} tone="text-sky-400" />
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex gap-3 overflow-x-auto">
+            <SummaryChip label="Activas" value={summary?.active ?? 0} tone="text-foreground" />
+            <SummaryChip label="Críticas" value={summary?.critical ?? 0} tone="text-red-400" />
+            <SummaryChip label="Advertencias" value={summary?.warning ?? 0} tone="text-amber-400" />
+            <SummaryChip label="Por revisar" value={summary?.pending_review ?? 0} tone="text-sky-400" />
+          </div>
+          {isAdmin && (
+            <Link
+              to="/settings?tab=notifications_alerts"
+              className="btn-secondary text-xs py-2 px-3 shrink-0"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              Configurar notificaciones
+            </Link>
+          )}
         </div>
       </div>
 
-      <SettingsSubTabs<Tab> tabs={TABS} active={tab} onChange={setTab} />
-
-      {tab === 'active' && <EventsTable key="active" state="active" />}
-      {tab === 'history' && <EventsTable key="history" state="resolved" />}
-      {tab === 'rules' && <AlertRulesPanel isAdmin={isAdmin} />}
+      <EventsTable />
     </div>
   )
 }

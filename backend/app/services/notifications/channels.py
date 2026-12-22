@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.core.security import decrypt_secret
-from app.models.alert import CHANNEL_EMAIL, CHANNEL_TELEGRAM, CHANNEL_WEBHOOK, CHANNELS
+from app.models.alert import CHANNEL_EMAIL, CHANNEL_IN_APP, CHANNEL_TELEGRAM, CHANNEL_WEBHOOK, EXTERNAL_CHANNELS
 from app.models.system_settings import SystemSettings
 from app.services.notifications.email import html_to_text, parse_recipients, send_email
 from app.services.notifications.telegram import send_telegram_message
@@ -39,10 +39,10 @@ _READY = {CHANNEL_TELEGRAM: telegram_ready, CHANNEL_EMAIL: email_ready, CHANNEL_
 
 
 def enabled_channels(cfg: SystemSettings | None, wanted: list[str] | None = None) -> list[str]:
-    """Canales habilitados y configurados; si `wanted` se indica, solo los de esa lista."""
+    """Canales externos habilitados y configurados; si `wanted` se indica, solo los de esa lista."""
     if cfg is None:
         return []
-    candidates = CHANNELS if wanted is None else [c for c in CHANNELS if c in wanted]
+    candidates = EXTERNAL_CHANNELS if wanted is None else [c for c in EXTERNAL_CHANNELS if c in wanted]
     return [c for c in candidates if _READY[c](cfg)]
 
 
@@ -87,6 +87,8 @@ def send_via_channel(
             "sent_at": datetime.now(timezone.utc).isoformat(),
         }
         send_webhook(cfg.webhook_url, body, secret=_decrypt(cfg.webhook_secret_encrypted))
+    elif channel == CHANNEL_IN_APP:
+        return
     else:
         raise ValueError(f"Canal desconocido: {channel}")
 

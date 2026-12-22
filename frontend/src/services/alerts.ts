@@ -4,7 +4,10 @@
 import api from '@/services/api'
 
 export type AlertSeverity = 'critical' | 'warning' | 'info'
-export type AlertChannel = 'telegram' | 'email' | 'webhook'
+export type AlertChannel = 'ispsetup' | 'telegram' | 'email' | 'webhook'
+export type ExternalAlertChannel = 'telegram' | 'email' | 'webhook'
+export const ALL_ALERT_CHANNELS: AlertChannel[] = ['ispsetup', 'telegram', 'email', 'webhook']
+export const EXTERNAL_ALERT_CHANNELS: ExternalAlertChannel[] = ['telegram', 'email', 'webhook']
 export type AlertRuleType =
   | 'client_high_usage' | 'link_saturation'
   | 'ap_down' | 'ap_low_signal' | 'ap_low_ccq' | 'ap_stations_drop'
@@ -50,6 +53,16 @@ export interface AlertEvent {
   reviewed_by: string | null
   review_note: string | null
   notes_count: number
+  /** Hay un cambio posterior a la última vez que el usuario abrió sus notificaciones. */
+  unread?: boolean
+}
+
+export interface AlertFeedPage {
+  items: AlertEvent[]
+  total: number
+  page: number
+  page_size: number
+  unread_count: number
 }
 
 export interface AlertEventDetail extends AlertEvent {
@@ -92,6 +105,7 @@ export interface AlertRule extends AlertRuleWrite {
 }
 
 export interface AlertChannelsRead {
+  in_app_enabled: boolean
   telegram_ready: boolean
   alert_email_enabled: boolean
   alert_email_recipients: string | null
@@ -102,6 +116,7 @@ export interface AlertChannelsRead {
 }
 
 export interface AlertChannelsWrite {
+  in_app_enabled?: boolean
   alert_email_enabled?: boolean
   alert_email_recipients?: string | null
   webhook_enabled?: boolean
@@ -131,6 +146,18 @@ export interface AlertEventFilters {
 export async function listAlertEvents(filters: AlertEventFilters): Promise<AlertEventPage> {
   const params = Object.fromEntries(Object.entries(filters).filter(([, v]) => v !== '' && v != null))
   const { data } = await api.get('/alerts/events', { params })
+  return data
+}
+
+/** Feed de la campana y del centro: lo visible para el usuario y su contador de no leídos. */
+export async function getAlertFeed(pageSize = 8): Promise<AlertFeedPage> {
+  const { data } = await api.get('/alerts/feed', { params: { page_size: pageSize } })
+  return data
+}
+
+/** Marca todo como leído (al abrir la campana o el centro de notificaciones). */
+export async function markAlertFeedRead(): Promise<AlertFeedPage> {
+  const { data } = await api.post('/alerts/feed/read')
   return data
 }
 
@@ -312,6 +339,7 @@ export const REVIEW_LABELS: Record<ReviewStatus, string> = {
 }
 
 export const CHANNEL_LABELS: Record<AlertChannel, string> = {
+  ispsetup: 'ISPSETUP',
   telegram: 'Telegram',
   email: 'Correo',
   webhook: 'Webhook',
@@ -321,4 +349,107 @@ export const DIRECTION_LABELS: Record<AlertDirection, string> = {
   down: 'Bajada',
   up: 'Subida',
   both: 'Bajada o subida',
+}
+
+// ── Matriz Unificada de Eventos y Preferencias ───────────────────────────────
+export type EventCategory =
+  | 'connectivity'
+  | 'device_health'
+  | 'traffic_rf'
+  | 'system_backups'
+  | 'isp_operations'
+
+export const EVENT_CATEGORY_META: Record<EventCategory, { label: string; description: string }> = {
+  connectivity: {
+    label: 'Conectividad e Internet',
+    description: 'Caídas de routers, balanceadores, puntos de acceso, pérdida de salida a Internet y failover WAN.',
+  },
+  device_health: {
+    label: 'Salud y Recursos de Equipos',
+    description: 'Uso elevado de CPU, memoria RAM, almacenamiento y temperatura interna en routers.',
+  },
+  traffic_rf: {
+    label: 'Tráfico, Clientes y Radiofrecuencia',
+    description: 'Saturación de enlaces, consumo alto sostenido de clientes y degradación RF en puntos de acceso.',
+  },
+  system_backups: {
+    label: 'Sistema y Respaldos',
+    description: 'Avisos cuando falla o se atrasa el respaldo automático de la base de datos o de los routers.',
+  },
+  isp_operations: {
+    label: 'Operación, Facturación e Inventario',
+    description: 'Avisos administrativos mostrados en la campana interna de ISPSETUP.',
+  },
+}
+
+export interface NotificationEventPreference {
+  code: string
+  category: EventCategory
+  label: string
+  description: string
+  kind: 'connectivity' | 'rule' | 'operation'
+  severity: AlertSeverity
+  enabled: boolean
+  channels: AlertChannel[]
+  only_in_app: boolean
+  supports_recovery: boolean
+  notify_recovery: boolean
+  supports_threshold: boolean
+  threshold: number | null
+  threshold_min: number | null
+  threshold_max: number | null
+  unit: string | null
+  supports_duration: boolean
+  duration_minutes: number | null
+  supports_direction: boolean
+  direction: AlertDirection | null
+  custom_router_rules: number
+}
+
+export interface NotificationEventUpdateItem {
+  code: string
+  enabled: boolean
+  channels: AlertChannel[]
+  notify_recovery?: boolean | null
+  threshold?: number | null
+  duration_minutes?: number | null
+  direction?: AlertDirection | null
+}
+
+export interface NotificationPreferencesRead {
+  in_app_enabled: boolean
+  channels_ready: Record<AlertChannel, boolean>
+  events: NotificationEventPreference[]
+}
+
+export interface NotificationPreferencesUpdate {
+  in_app_enabled?: boolean
+  events: NotificationEventUpdateItem[]
+}
+
+export interface UserBellPreferences {
+  muted_categories: EventCategory[]
+  muted_events: string[]
+}
+
+export async function getNotificationPreferences(): Promise<NotificationPreferencesRead> {
+  const { data } = await api.get('/alerts/preferences')
+  return data
+}
+
+export async function updateNotificationPreferences(
+  payload: NotificationPreferencesUpdate,
+): Promise<NotificationPreferencesRead> {
+  const { data } = await api.put('/alerts/preferences', payload)
+  return data
+}
+
+export async function getMyBellPreferences(): Promise<UserBellPreferences> {
+  const { data } = await api.get('/alerts/my-preferences')
+  return data
+}
+
+export async function updateMyBellPreferences(payload: UserBellPreferences): Promise<UserBellPreferences> {
+  const { data } = await api.put('/alerts/my-preferences', payload)
+  return data
 }

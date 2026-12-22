@@ -52,7 +52,7 @@ async def get_summary(db: DBSession, current_user: CurrentUser) -> DashboardSumm
         clients=clients,
         network=svc.get_network_summary(db),
         finance=finance,
-        alerts=svc.build_alerts(db, infra.routers, infra.load_balancers, clients, finance, now),
+        alerts=svc.build_alerts(db, infra.routers, infra.load_balancers, clients, finance, now, user=current_user),
         map_points=svc.get_map_points(db, router_status, lb_status),
     )
 

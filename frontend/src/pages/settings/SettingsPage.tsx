@@ -1,9 +1,9 @@
 /**
- * SettingsPage — Página exclusiva para configuraciones globales (Routers, Datos de la Empresa, Facturación, Suspensión, Métodos de Pago, Usuarios y Alertas).
+ * SettingsPage — Página exclusiva para configuraciones globales (Routers, Datos de la Empresa, Facturación, Suspensión, Métodos de Pago, Usuarios y Notificaciones).
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { SlidersHorizontal, Building, Router, Receipt, Shield, Bell, Plug, Cog, ClipboardList, Menu, X, BellRing } from 'lucide-react'
+import { SlidersHorizontal, Building, Router, Receipt, Shield, Bell, Plug, Cog, ClipboardList, Menu, X } from 'lucide-react'
 import { useAuthStore } from '@/stores/authStore'
 import { Navigate } from 'react-router-dom'
 import { useToast } from '@/hooks/useToast'
@@ -16,9 +16,8 @@ import { Notifications } from '@/pages/settings/Notifications'
 import { IntegrationsTab } from '@/pages/settings/IntegrationsTab'
 import { SystemSettingsTab } from '@/pages/settings/SystemSettingsTab'
 import { LogsSettingsTab } from '@/pages/settings/LogsSettingsTab'
-import { AlertsPage } from '@/pages/alerts/AlertsPage'
 
-type TabType = 'company' | 'billing_collections' | 'router' | 'security_access' | 'notifications_alerts' | 'integrations' | 'system' | 'alerts' | 'logs'
+type TabType = 'company' | 'billing_collections' | 'router' | 'security_access' | 'notifications_alerts' | 'integrations' | 'system' | 'logs'
 type NavItem = { id: TabType; icon: React.ComponentType<{ className?: string }>; label: string }
 type StatusMessage = { type: 'success' | 'error'; text: string } | null
 
@@ -30,7 +29,6 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'notifications_alerts', icon: Bell, label: 'Notificaciones' },
   { id: 'integrations', icon: Plug, label: 'Integraciones' },
   { id: 'system', icon: Cog, label: 'Sistema' },
-  { id: 'alerts', icon: BellRing, label: 'Alertas' },
   { id: 'logs', icon: ClipboardList, label: 'Logs' },
 ]
 
@@ -63,6 +61,12 @@ export function SettingsPage() {
   const [activeTab, setActiveTab] = useState<TabType>(
     NAV_ITEMS.some((i) => i.id === tabParam) ? (tabParam as TabType) : 'company',
   )
+
+  useEffect(() => {
+    if (tabParam && NAV_ITEMS.some((i) => i.id === tabParam)) {
+      setActiveTab(tabParam as TabType)
+    }
+  }, [tabParam])
   const [navOpen, setNavOpen] = useState(false)
   const { toasts, addToast, removeToast } = useToast()
 
@@ -163,8 +167,6 @@ export function SettingsPage() {
           {activeTab === 'system' && (
             <SystemSettingsTab isAdmin={isAdmin} setStatusMessage={setStatusMessage} />
           )}
-
-          {activeTab === 'alerts' && <AlertsPage embedded />}
 
           {activeTab === 'logs' && <LogsSettingsTab />}
         </div>

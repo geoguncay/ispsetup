@@ -148,7 +148,7 @@ export default function TrafficChart({ data, range, height = 300, animate = true
 
             <CartesianGrid
               strokeDasharray="3 3"
-              vertical={false}
+              vertical={true}
               stroke="rgba(255, 255, 255, 0.05)"
             />
 
@@ -157,8 +157,8 @@ export default function TrafficChart({ data, range, height = 300, animate = true
               tickFormatter={(value) => formatXAxis(value, range)}
               stroke="rgba(255, 255, 255, 0.3)"
               tick={{ fontSize: 9, fill: 'rgba(255, 255, 255, 0.45)', fontFamily: 'monospace' }}
-              tickLine={false}
-              axisLine={false}
+              tickLine={true}
+              axisLine={true}
               dy={8}
             />
 
@@ -168,8 +168,8 @@ export default function TrafficChart({ data, range, height = 300, animate = true
               tick={<YAxisTick />}
               tickMargin={8}
               stroke="rgba(255, 255, 255, 0.3)"
-              tickLine={false}
-              axisLine={false}
+              tickLine={true}
+              axisLine={true}
               dx={-4}
             />
 

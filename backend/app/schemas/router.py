@@ -127,6 +127,8 @@ class RouterCreate(BaseModel):
 
 class DeviceAlertConfig(BaseModel):
     """Preferencias de eventos de alerta y verificación de salida a Internet propias de cada equipo."""
+    mode: Literal["inherit", "custom"] | None = None
+    channels: list[Literal["ispsetup", "telegram", "email", "webhook"]] | None = None
     notify_down: bool = True
     notify_no_internet: bool = True
     notify_wan_degraded: bool = True
@@ -134,6 +136,13 @@ class DeviceAlertConfig(BaseModel):
     internet_check_enabled: bool = True
     internet_check_targets: list[str] = Field(default_factory=lambda: ["1.1.1.1", "8.8.8.8"])
     internet_check_interval_seconds: int = Field(default=60, ge=30, le=600)
+
+    @field_validator('channels')
+    @classmethod
+    def unique_channels(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        return list(dict.fromkeys(value))
 
     @field_validator('internet_check_targets')
     @classmethod

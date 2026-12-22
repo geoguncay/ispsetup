@@ -264,7 +264,7 @@ export function TrafficTab({
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         <TopClientsCard top={stats?.top} periodLabel={periodLabel} isLoading={loadingStats} />
-        <AppUsageCard routerId={routerId} period={period} periodLabel={periodLabel} pollingPaused={pollingPaused} />        
+        <AppUsageCard routerId={routerId} period={period} periodLabel={periodLabel} pollingPaused={pollingPaused} />
       </div>
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">

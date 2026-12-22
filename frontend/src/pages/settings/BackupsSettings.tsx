@@ -1,7 +1,7 @@
 /**
  * Respaldos (Ajustes ▸ Sistema ▸ Mantenimiento): respaldo automático diario de la BD y de la
  * configuración de los routers, retención, historial con descarga y respaldo manual.
- * Las alertas por respaldos fallidos o atrasados se configuran en Alertas ▸ Reglas.
+ * Las alertas por respaldos fallidos o atrasados se configuran en Notificaciones ▸ Reglas.
  */
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -214,7 +214,7 @@ export function BackupsSection({ setStatusMessage }: { setStatusMessage: StatusS
         </h3>
         <p className="text-muted-foreground text-xs mt-1">
           Respaldos automáticos diarios en el disco del servidor. Para recibir avisos si fallan o se atrasan, crea
-          las reglas «Respaldo del sistema» y «Respaldo de routers» en Alertas ▸ Reglas.
+          las reglas «Respaldo del sistema» y «Respaldo de routers» en Notificaciones ▸ Reglas.
         </p>
       </div>
 

@@ -3,14 +3,22 @@
  */
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
-import { LayoutDashboard, Router, Users, UsersRound, LogOut, Menu, X, ChevronDown, Settings, Network, Zap, PlugZap, Building, Receipt, DollarSign, Package, Boxes, Toolbox, Truck, Bell, TrendingUp, Shuffle, MapPin, Radio, Cable, Globe, BadgePercent, Wrench, Calculator, ChartNoAxesCombined, Cog } from 'lucide-react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { LayoutDashboard, Router, Users, UsersRound, LogOut, Menu, X, ChevronDown, Settings, Network, Zap, PlugZap, Building, Receipt, DollarSign, Package, Boxes, Toolbox, Truck, Bell, SlidersHorizontal, TrendingUp, Shuffle, MapPin, Radio, Cable, Globe, BadgePercent, Wrench, Calculator, ChartNoAxesCombined, Cog } from 'lucide-react'
 import { useAuthStore } from '@/stores/authStore'
 import api from '@/services/api'
+import {
+  EVENT_CATEGORY_META,
+  getAlertFeed,
+  getMyBellPreferences,
+  markAlertFeedRead,
+  updateMyBellPreferences,
+  type EventCategory,
+} from '@/services/alerts'
 import { getDeviceModulesSettings } from '@/services/systemSettings'
-import { getLogoUrl } from '@/lib/utils'
+import { getLogoUrl, formatDateTime } from '@/lib/utils'
 import { usePageBranding } from '@/hooks/usePageBranding'
-import { useDashboardSummary } from '@/pages/dashboard/useDashboardData'
+import { useDateFormat, useTimeFormat } from '@/hooks/useDateFormat'
 import { cn } from '@/lib/utils'
 
 interface NavLinkItem {
@@ -238,20 +246,65 @@ function SidebarContent({
 
 export function AppLayout() {
   const { user, logout } = useAuthStore()
+  const queryClient = useQueryClient()
   const navigate = useNavigate()
   const location = useLocation()
   const isFullBleed = location.pathname === '/maps' || location.pathname.startsWith('/maps/')
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
+  const [bellFilterOpen, setBellFilterOpen] = useState(false)
   const profileRef = useRef<HTMLDivElement>(null)
   const notificationsRef = useRef<HTMLDivElement>(null)
 
-  // Mismas alertas que el dashboard (query compartida, no hay petición extra).
-  const { data: summary } = useDashboardSummary()
-  const alerts = summary?.alerts ?? []
-  // El contador solo cuenta lo que requiere atención; las de tipo "info" aparecen en la lista.
-  const urgentCount = alerts.filter((a) => a.severity !== 'info').length
+  const { data: bellPrefs } = useQuery({
+    queryKey: ['my-bell-preferences'],
+    queryFn: getMyBellPreferences,
+    enabled: notificationsOpen,
+  })
+
+  const updateBellPrefsMutation = useMutation({
+    mutationFn: updateMyBellPreferences,
+    onSuccess: (updated) => {
+      queryClient.setQueryData(['my-bell-preferences'], updated)
+      queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] })
+    },
+  })
+
+  const toggleBellCategory = (cat: EventCategory) => {
+    const current = bellPrefs?.muted_categories ?? []
+    const muted = current.includes(cat) ? current.filter((c) => c !== cat) : [...current, cat]
+    updateBellPrefsMutation.mutate({
+      muted_categories: muted,
+      muted_events: bellPrefs?.muted_events ?? [],
+    })
+  }
+
+  // Feed de la campana: eventos visibles para el usuario; el contador son los no leídos.
+  const { data: feed } = useQuery({
+    queryKey: ['alert-feed', 8],
+    queryFn: () => getAlertFeed(8),
+    refetchInterval: 30_000,
+  })
+  const feedItems = feed?.items ?? []
+  const unreadCount = feed?.unread_count ?? 0
+  const dateFormat = useDateFormat()
+  const timeFormat = useTimeFormat()
+  // Qué estaba no leído al abrir la campana (para resaltarlo durante esa apertura).
+  const [bellUnread, setBellUnread] = useState<Set<string>>(new Set())
+  const markReadMutation = useMutation({
+    mutationFn: markAlertFeedRead,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['alert-feed'] }),
+  })
+  const toggleBell = () => {
+    if (notificationsOpen) {
+      setNotificationsOpen(false)
+      return
+    }
+    setBellUnread(new Set(feedItems.filter((a) => a.unread).map((a) => a.id)))
+    setNotificationsOpen(true)
+    if (unreadCount > 0) markReadMutation.mutate()
+  }
 
   // Bloquea el scroll del documento mientras el shell está montado (ver body.app-shell en index.css).
   useEffect(() => {
@@ -387,66 +440,141 @@ export function AppLayout() {
             <div ref={notificationsRef} className="relative">
               <button
                 type="button"
-                onClick={() => setNotificationsOpen(prev => !prev)}
+                onClick={toggleBell}
                 className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary/40 transition-colors"
                 title="Notificaciones"
               >
                 <Bell className="w-4 h-4" />
-                {urgentCount > 0 && (
+                {unreadCount > 0 && (
                   <span className="absolute -top-0.5 -right-0.5 min-w-4 h-4 px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center">
-                    {urgentCount > 9 ? '9+' : urgentCount}
+                    {unreadCount > 9 ? '9+' : unreadCount}
                   </span>
                 )}
               </button>
               {notificationsOpen && (
                 <div className="absolute right-0 top-full mt-1 w-80 max-w-[calc(100vw-2rem)] bg-surface-50 border border-border rounded-xl shadow-lg z-50">
-                  <div className="p-3 border-b border-border">
-                    <h3 className="text-sm font-semibold text-foreground">Notificaciones</h3>
+                  <div className="p-3 border-b border-border flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-foreground">
+                      {bellFilterOpen ? 'Qué mostrar en mi campana' : 'Notificaciones'}
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setBellFilterOpen((v) => !v)}
+                      className={cn(
+                        'p-1.5 rounded-lg text-xs transition-colors',
+                        bellFilterOpen
+                          ? 'bg-brand-500/15 text-brand-400'
+                          : 'text-muted-foreground hover:text-foreground hover:bg-secondary/50',
+                      )}
+                      title="Filtrar categorías en mi campana"
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5" />
+                    </button>
                   </div>
-                  {alerts.length === 0 ? (
+
+                  {bellFilterOpen ? (
+                    <div className="p-3 space-y-2">
+                      <p className="text-[11px] text-muted-foreground">
+                        Activa o silencia las categorías visibles en tu campana personal de ISPSETUP:
+                      </p>
+                      {(Object.keys(EVENT_CATEGORY_META) as EventCategory[]).map((cat) => {
+                        const active = !(bellPrefs?.muted_categories ?? []).includes(cat)
+                        return (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => toggleBellCategory(cat)}
+                            className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border border-border/50 bg-secondary/20 hover:bg-secondary/40 text-left transition-colors"
+                          >
+                            <span className="text-xs font-medium text-foreground">
+                              {EVENT_CATEGORY_META[cat].label}
+                            </span>
+                            <span
+                              className={cn(
+                                'text-[10px] font-semibold px-2 py-0.5 rounded-full',
+                                active ? 'bg-emerald-500/15 text-emerald-400' : 'bg-secondary text-muted-foreground',
+                              )}
+                            >
+                              {active ? 'Activa' : 'Silenciada'}
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  ) : feedItems.length === 0 ? (
                     <div className="py-8 text-sm text-muted-foreground text-center">
-                      No hay notificaciones nuevas
+                      No hay notificaciones
                     </div>
                   ) : (
                     <ul className="max-h-80 overflow-y-auto py-1">
-                      {alerts.map((a) => (
-                        <li key={a.code}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setNotificationsOpen(false)
-                              if (a.link) navigate(a.link)
-                            }}
-                            className="w-full flex items-start gap-3 px-3 py-2.5 text-left hover:bg-secondary/40 transition-colors"
-                          >
-                            <span
+                      {feedItems.map((a) => {
+                        const fresh = bellUnread.has(a.id)
+                        return (
+                          <li key={a.id}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setNotificationsOpen(false)
+                                navigate('/notificaciones')
+                              }}
                               className={cn(
-                                'mt-1.5 w-2 h-2 rounded-full flex-shrink-0',
-                                a.severity === 'critical' && 'bg-red-500',
-                                a.severity === 'warning' && 'bg-amber-500',
-                                a.severity === 'info' && 'bg-sky-500',
+                                'w-full flex items-start gap-3 px-3 py-2.5 text-left hover:bg-secondary/40 transition-colors',
+                                fresh && 'bg-brand-500/5',
                               )}
-                            />
-                            <span className="min-w-0 flex-1">
-                              <span className="block text-sm text-foreground">{a.title}</span>
-                              {a.detail && <span className="block text-xs text-muted-foreground">{a.detail}</span>}
-                            </span>
-                            <span className="text-sm font-semibold text-foreground">{a.count}</span>
-                          </button>
-                        </li>
-                      ))}
+                            >
+                              <span
+                                className={cn(
+                                  'mt-1.5 w-2 h-2 rounded-full flex-shrink-0',
+                                  a.resolved_at && 'bg-emerald-500',
+                                  !a.resolved_at && a.severity === 'critical' && 'bg-red-500',
+                                  !a.resolved_at && a.severity === 'warning' && 'bg-amber-500',
+                                  !a.resolved_at && a.severity === 'info' && 'bg-sky-500',
+                                )}
+                              />
+                              <span className="min-w-0 flex-1">
+                                <span className={cn('block text-sm text-foreground', fresh && 'font-semibold')}>{a.title}</span>
+                                <span className="block text-xs text-muted-foreground truncate">
+                                  {a.entity_name} · {a.resolved_at ? 'recuperado' : 'activa'}
+                                </span>
+                              </span>
+                              <span className="text-[10px] text-muted-foreground whitespace-nowrap">
+                                {formatDateTime(a.started_at, dateFormat, timeFormat)}
+                              </span>
+                            </button>
+                          </li>
+                        )
+                      })}
                     </ul>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNotificationsOpen(false)
-                      navigate('/settings?tab=alerts')
-                    }}
-                    className="w-full border-t border-border px-3 py-2.5 text-xs font-medium text-brand-400 hover:bg-secondary/40 transition-colors rounded-b-xl"
-                  >
-                    Ver alertas activas e historial
-                  </button>
+
+                  <div className="border-t border-border flex divide-x divide-border">
+                    {(user?.role === 'admin' || user?.role === 'technician') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotificationsOpen(false)
+                          setBellFilterOpen(false)
+                          navigate('/notificaciones')
+                        }}
+                        className="flex-1 px-3 py-2.5 text-xs font-medium text-brand-400 hover:bg-secondary/40 transition-colors rounded-bl-xl last:rounded-br-xl"
+                      >
+                        Centro de notificaciones
+                      </button>
+                    )}
+                    {user?.role === 'admin' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotificationsOpen(false)
+                          setBellFilterOpen(false)
+                          navigate('/settings?tab=notifications_alerts')
+                        }}
+                        className="flex-1 px-3 py-2.5 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-secondary/40 transition-colors rounded-br-xl"
+                      >
+                        Eventos y canales
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
             </div>

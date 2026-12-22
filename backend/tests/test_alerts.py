@@ -390,3 +390,87 @@ def test_channels_settings_and_test_endpoint(client):
     with patch("app.api.alerts_api.send_via_channel", side_effect=RuntimeError("boom")):
         fail = client.post("/api/alerts/channels/test", headers=h, json={"channel": "email"})
     assert fail.json()["success"] is False and fail.json()["error"] == "boom"
+
+    in_app_test = client.post("/api/alerts/channels/test", headers=h, json={"channel": "ispsetup"})
+    assert in_app_test.status_code == 200 and in_app_test.json()["success"] is True
+
+
+@pytest.mark.asyncio
+async def test_unified_notification_matrix_and_user_bell_filter(client):
+    from app.schemas.dashboard import StatusCounts
+    from app.services.dashboard import build_alerts, get_clients_summary
+
+    h = _headers(client)
+
+    # 1. Leer matriz completa (19 eventos en 5 categorías)
+    prefs = client.get("/api/alerts/preferences", headers=h)
+    assert prefs.status_code == 200
+    body = prefs.json()
+    assert body["in_app_enabled"] is True
+    assert body["channels_ready"]["ispsetup"] is True
+    assert body["channels_ready"]["telegram"] is True
+    codes = {e["code"] for e in body["events"]}
+    assert {"router_down", "no_internet", "device_cpu", "link_saturation", "overdue_invoices"}.issubset(codes)
+
+    # 2. Activar regla `device_cpu` desde la matriz solo por `ispsetup`, y dejar `no_internet` solo en `ispsetup` (sin Telegram)
+    updated = client.put("/api/alerts/preferences", headers=h, json={
+        "in_app_enabled": True,
+        "events": [
+            {"code": "device_cpu", "enabled": True, "channels": ["ispsetup"], "threshold": 85, "duration_minutes": 10, "notify_recovery": True},
+            {"code": "no_internet", "enabled": True, "channels": ["ispsetup"], "notify_recovery": True},
+        ],
+    })
+    assert updated.status_code == 200
+    rules = client.get("/api/alerts/rules", headers=h).json()
+    cpu_rules = [r for r in rules if r["rule_type"] == "device_cpu" and r["router_id"] is None]
+    assert len(cpu_rules) == 1
+    assert cpu_rules[0]["threshold"] == 85 and cpu_rules[0]["channels"] == ["ispsetup"]
+
+    # 3. `no_internet` sin canal externo registra el AlertEvent para ISPSETUP pero no envía por Telegram,
+    #    a menos que un equipo tenga `mode="custom"` con canal `telegram`.
+    db = Session()
+    r_inherit = Router(
+        name="RB-Global", ip="10.0.0.10", api_port=8728, api_username="a",
+        password_enc=encrypt_secret("x"), alert_notifications=True,
+        alert_config={"mode": "inherit"},
+    )
+    r_custom = Router(
+        name="RB-Custom", ip="10.0.0.11", api_port=8728, api_username="a",
+        password_enc=encrypt_secret("x"), alert_notifications=True,
+        alert_config={"mode": "custom", "channels": ["telegram"], "notify_no_internet": True, "notify_recovery": True},
+    )
+    db.add_all([r_inherit, r_custom])
+    db.commit()
+
+    sent: list[dict] = []
+    res_inh = await evaluate_device_alert(
+        db=db, kind="router", device=r_inherit, old_status="online", new_status="no_internet",
+        now=NOW, cache=FakeRedis(), dispatch_fn=lambda **kw: sent.append(kw),
+    )
+    assert res_inh["sent"] is False
+    assert db.query(AlertEvent).filter_by(entity_id=str(r_inherit.id), alert_type="no_internet").count() == 1
+
+    res_cus = await evaluate_device_alert(
+        db=db, kind="router", device=r_custom, old_status="online", new_status="no_internet",
+        now=NOW, cache=FakeRedis(), dispatch_fn=lambda **kw: sent.append(kw),
+    )
+    assert res_cus["sent"] is True
+    assert sent[-1]["channels"] == ["telegram"]
+
+    # 4. Filtro personal de campana por usuario
+    my_res = client.put("/api/alerts/my-preferences", headers=h, json={
+        "muted_categories": ["connectivity"],
+        "muted_events": [],
+    })
+    assert my_res.status_code == 200 and my_res.json()["muted_categories"] == ["connectivity"]
+
+    db.expire_all()
+    admin_user = db.query(User).filter_by(email="admin@test.com").first()
+    r_counts = StatusCounts(total=1, online=0, offline=1, tunnel_down=0, degraded=0, no_internet=0, unknown=0)
+    empty_lb = StatusCounts(total=0, online=0, offline=0, tunnel_down=0, degraded=0, no_internet=0, unknown=0)
+    c_sum = get_clients_summary(db, NOW)
+
+    # Sin filtro de usuario aparece routers_down; con categoría connectivity silenciada por el usuario no aparece
+    assert any(a.code == "routers_down" for a in build_alerts(db, r_counts, empty_lb, c_sum, None, NOW))
+    assert not any(a.code == "routers_down" for a in build_alerts(db, r_counts, empty_lb, c_sum, None, NOW, user=admin_user))
+    db.close()

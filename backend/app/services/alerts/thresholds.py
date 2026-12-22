@@ -44,6 +44,7 @@ from app.models.alert import (
     RULE_TYPES,
     SEVERITY_CRITICAL,
     SEVERITY_WARNING,
+    EXTERNAL_CHANNELS,
     AlertEvent,
     AlertRule,
     BackupRun,
@@ -610,7 +611,7 @@ def evaluate_rule(db: Session, rule: AlertRule, now: datetime, notify: Notifier 
             resolved_names.append(event.entity_name)
     db.commit()
 
-    channels = [c for c in (rule.channels or []) if c]
+    channels = [c for c in (rule.channels or []) if c in EXTERNAL_CHANNELS]
     router_name = None
     if rule.router_id:
         router = db.get(Router, rule.router_id)

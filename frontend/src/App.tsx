@@ -38,6 +38,7 @@ import { NetworkMapWorkspace } from '@/pages/maps/NetworkMapWorkspace'
 import { InventoryPage } from '@/pages/inventory/InventoryPage'
 import { ProvidersPage } from '@/pages/inventory/ProvidersPage'
 import { SettingsPage } from '@/pages/settings/SettingsPage'
+import { NotificationsPage } from '@/pages/notifications/NotificationsPage'
 import { ToolsIndexPage } from '@/pages/tools/ToolsIndexPage'
 import { BurstSimulatorPage } from '@/pages/tools/burst/BurstSimulatorPage'
 import { SplitterCalculatorPage } from '@/pages/tools/splitter/SplitterCalculatorPage'
@@ -149,6 +150,8 @@ function AppContent() {
           <Route path="/tools/pcq" element={<PcqSimulatorPage />} />
           <Route path="/tools/speedtest" element={<SpeedTestPage />} />
           <Route path="/profile" element={<ProfilePage />} />
+          <Route path="/notificaciones" element={<NotificationsPage />} />
+          <Route path="/alerts" element={<Navigate to="/notificaciones" replace />} />
           <Route path="/settings" element={<SettingsPage />} />
         </Route>
       </Route>

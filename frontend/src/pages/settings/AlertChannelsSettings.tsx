@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CalendarClock, CheckCircle2, Loader2, Mail, Save, Send, Webhook, XCircle } from 'lucide-react'
 import {
   CHANNEL_LABELS,
+  EXTERNAL_ALERT_CHANNELS,
   getAlertChannels,
   getDigestSettings,
   sendDigestNow,
@@ -59,6 +60,7 @@ function useChannelMutations(setStatusMessage: StatusSetter, okText: string) {
     mutationFn: (payload: AlertChannelsWrite) => updateAlertChannels(payload),
     onSuccess: (data) => {
       queryClient.setQueryData(['alert-channels'], data)
+      queryClient.invalidateQueries({ queryKey: ['notification-preferences'] })
       setStatusMessage({ type: 'success', text: okText })
     },
     onError: (err: unknown) => {
@@ -308,7 +310,7 @@ function DigestForm({ initial, setStatusMessage }: { initial: DigestSettings; se
       <div className="space-y-1.5">
         <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block">Enviar por</label>
         <div className="flex flex-wrap gap-2">
-          {(Object.keys(CHANNEL_LABELS) as AlertChannel[]).map((c) => (
+          {EXTERNAL_ALERT_CHANNELS.map((c) => (
             <label key={c} className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs cursor-pointer select-none ${form.digest_channels.includes(c) ? 'border-brand-500/60 bg-brand-500/10 text-foreground' : 'border-border/60 text-muted-foreground'}`}>
               <input type="checkbox" className="sr-only" checked={form.digest_channels.includes(c)} onChange={() => toggle(c)} />
               {CHANNEL_LABELS[c]}

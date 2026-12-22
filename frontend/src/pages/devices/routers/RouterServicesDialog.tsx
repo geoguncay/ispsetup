@@ -340,7 +340,7 @@ export function RouterServicesDialog({
           <button type="button" onClick={onClose} className="text-muted-foreground hover:text-foreground"><X className="h-5 w-5" /></button>
         </div>
 
-        {/* Pestañas internas de Ajustes: Servicios | Alertas */}
+        {/* Pestañas internas de Ajustes: Servicios | Notificaciones */}
         <div className="border-b border-border bg-secondary/10 shrink-0 px-5">
           <div className="flex gap-1 overflow-x-auto" role="tablist" aria-label="Secciones de ajustes del router">
             <button
@@ -369,7 +369,7 @@ export function RouterServicesDialog({
               }`}
             >
               <Bell className="w-3.5 h-3.5" />
-              Alertas
+              Notificaciones
             </button>
           </div>
         </div>

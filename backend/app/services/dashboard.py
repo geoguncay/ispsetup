@@ -236,34 +236,51 @@ def build_alerts(
     clients: ClientsSummary,
     finance: FinanceSummary | None,
     now: datetime,
+    *,
+    user=None,
 ) -> list[DashboardAlert]:
-    alerts: list[DashboardAlert] = []
+    from app.models.alert import CHANNEL_IN_APP, RULE_TYPES, AlertEvent, AlertRule
+    from app.services.alerts.digest import ALERT_TYPE_LABELS
+    from app.services.notifications.preferences import is_in_app_event_visible
 
-    routers_down = infra_routers.offline + infra_routers.tunnel_down + infra_routers.no_internet
+    alerts: list[DashboardAlert] = []
+    cfg = db.query(SystemSettings).first()
+    if cfg is not None and not bool(getattr(cfg, "in_app_notifications_enabled", True)):
+        return []
+
+    show_router_down = is_in_app_event_visible(cfg, "router_down", user=user)
+    show_no_internet = is_in_app_event_visible(cfg, "no_internet", user=user)
+
+    r_off = (infra_routers.offline + infra_routers.tunnel_down) if show_router_down else 0
+    r_no_net = infra_routers.no_internet if show_no_internet else 0
+    routers_down = r_off + r_no_net
     if routers_down:
         parts = []
-        if infra_routers.offline:
+        if show_router_down and infra_routers.offline:
             parts.append(f"{infra_routers.offline} sin respuesta")
-        if infra_routers.tunnel_down:
+        if show_router_down and infra_routers.tunnel_down:
             parts.append(f"{infra_routers.tunnel_down} con túnel caído")
-        if infra_routers.no_internet:
+        if show_no_internet and infra_routers.no_internet:
             parts.append(f"{infra_routers.no_internet} sin Internet")
         alerts.append(DashboardAlert(
             code="routers_down", severity="critical", title="Routers sin conexión o sin Internet",
             count=routers_down,
-            detail=", ".join(parts) or f"{infra_routers.offline} sin respuesta, {infra_routers.tunnel_down} con túnel caído",
+            detail=", ".join(parts) or None,
             link="/routers",
         ))
-    cfg = db.query(SystemSettings).first()
+
     lbs_enabled = True if cfg is None else bool(cfg.devices_load_balancers_enabled)
-    lbs_down = infra_lbs.offline + infra_lbs.tunnel_down + infra_lbs.no_internet
+    show_lb_down = is_in_app_event_visible(cfg, "lb_down", user=user)
+    lb_off = (infra_lbs.offline + infra_lbs.tunnel_down) if show_lb_down else 0
+    lb_no_net = infra_lbs.no_internet if show_no_internet else 0
+    lbs_down = lb_off + lb_no_net
     if lbs_enabled and lbs_down:
         lb_parts = []
-        if infra_lbs.offline:
+        if show_lb_down and infra_lbs.offline:
             lb_parts.append(f"{infra_lbs.offline} sin respuesta")
-        if infra_lbs.tunnel_down:
+        if show_lb_down and infra_lbs.tunnel_down:
             lb_parts.append(f"{infra_lbs.tunnel_down} con túnel caído")
-        if infra_lbs.no_internet:
+        if show_no_internet and infra_lbs.no_internet:
             lb_parts.append(f"{infra_lbs.no_internet} sin Internet")
         alerts.append(DashboardAlert(
             code="load_balancers_down", severity="critical", title="Balanceadores sin conexión o sin Internet",
@@ -271,14 +288,14 @@ def build_alerts(
             detail=", ".join(lb_parts) or None,
             link="/load-balancers",
         ))
-    if lbs_enabled and infra_lbs.degraded:
+    if lbs_enabled and infra_lbs.degraded and is_in_app_event_visible(cfg, "wan_degraded", user=user):
         alerts.append(DashboardAlert(
             code="load_balancers_degraded", severity="warning", title="Balanceadores con WAN caída",
             count=infra_lbs.degraded,
             detail="Una o más WAN sin salida a Internet; el tráfico sigue por las demás",
             link="/load-balancers",
         ))
-    if cfg and cfg.devices_aps_enabled:
+    if cfg and cfg.devices_aps_enabled and is_in_app_event_visible(cfg, "ap_down", user=user):
         aps_down = (
             db.query(func.count(AccessPointSnmpStatus.ap_id))
             .join(MapAccessPoint, MapAccessPoint.id == AccessPointSnmpStatus.ap_id)
@@ -290,22 +307,28 @@ def build_alerts(
                 code="aps_down", severity="warning", title="APs sin conexión",
                 count=int(aps_down), link="/access-points",
             ))
-    # Alertas abiertas de reglas configurables (Alertas ▸ Reglas): una fila por tipo
-    from app.models.alert import RULE_TYPES, AlertEvent
-    from app.services.alerts.digest import ALERT_TYPE_LABELS
 
-    rule_counts = (
-        db.query(AlertEvent.alert_type, AlertEvent.severity, func.count(AlertEvent.id))
+    # Alertas abiertas de reglas configurables: solo cuentan las reglas con canal `ispsetup` (o legacy)
+    rules_by_id = {r.id: r for r in db.query(AlertRule).all()}
+    open_rule_events = (
+        db.query(AlertEvent.alert_type, AlertEvent.severity, AlertEvent.rule_id)
         .filter(AlertEvent.resolved_at.is_(None), AlertEvent.alert_type.in_(RULE_TYPES))
-        .group_by(AlertEvent.alert_type, AlertEvent.severity)
         .all()
     )
-    for alert_type, severity, count in sorted(rule_counts, key=lambda r: (r[1] != "critical", r[0])):
+    grouped_rules: dict[tuple[str, str], int] = {}
+    for alert_type, severity, rule_id in open_rule_events:
+        rule_obj = rules_by_id.get(rule_id) if rule_id else None
+        r_channels = list(rule_obj.channels or []) if rule_obj is not None else [CHANNEL_IN_APP]
+        if not is_in_app_event_visible(cfg, alert_type, user=user, rule_channels=r_channels):
+            continue
+        grouped_rules[(alert_type, severity)] = grouped_rules.get((alert_type, severity), 0) + 1
+
+    for (alert_type, severity), count in sorted(grouped_rules.items(), key=lambda item: (item[0][1] != "critical", item[0][0])):
         alerts.append(DashboardAlert(
             code=alert_type, severity=severity, title=ALERT_TYPE_LABELS.get(alert_type, alert_type),
-            count=int(count), link="/settings?tab=alerts",
+            count=int(count), link="/notificaciones",
         ))
-    if finance and finance.overdue_invoices:
+    if finance and finance.overdue_invoices and is_in_app_event_visible(cfg, "overdue_invoices", user=user):
         alerts.append(DashboardAlert(
             code="overdue_invoices", severity="warning", title="Facturas vencidas",
             count=finance.overdue_invoices,
@@ -313,26 +336,28 @@ def build_alerts(
             link="/reports/overdue",
         ))
 
-    low_stock = (
-        db.query(func.count(InventoryItem.id))
-        .filter(InventoryItem.quantity <= InventoryItem.min_alert)
-        .scalar()
-    )
-    if low_stock:
-        alerts.append(DashboardAlert(
-            code="low_stock", severity="warning", title="Stock bajo en inventario",
-            count=int(low_stock), link="/inventory",
-        ))
+    if is_in_app_event_visible(cfg, "low_stock", user=user):
+        low_stock = (
+            db.query(func.count(InventoryItem.id))
+            .filter(InventoryItem.quantity <= InventoryItem.min_alert)
+            .scalar()
+        )
+        if low_stock:
+            alerts.append(DashboardAlert(
+                code="low_stock", severity="warning", title="Stock bajo en inventario",
+                count=int(low_stock), link="/inventory",
+            ))
 
-    due_suspensions = (
-        db.query(func.count(Client.id))
-        .filter(Client.active.is_(True), Client.scheduled_suspension.isnot(None), Client.scheduled_suspension <= now)
-        .scalar()
-    )
-    if due_suspensions:
-        alerts.append(DashboardAlert(
-            code="suspensions_due", severity="info", title="Suspensiones programadas por ejecutar",
-            count=int(due_suspensions), link="/clients",
+    if is_in_app_event_visible(cfg, "suspensions_due", user=user):
+        due_suspensions = (
+            db.query(func.count(Client.id))
+            .filter(Client.active.is_(True), Client.scheduled_suspension.isnot(None), Client.scheduled_suspension <= now)
+            .scalar()
+        )
+        if due_suspensions:
+            alerts.append(DashboardAlert(
+                code="suspensions_due", severity="info", title="Suspensiones programadas por ejecutar",
+                count=int(due_suspensions), link="/clients",
         ))
     if clients.without_location:
         alerts.append(DashboardAlert(

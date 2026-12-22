@@ -28,6 +28,74 @@ const loginSchema = z.object({
 })
 type LoginForm = z.infer<typeof loginSchema>
 
+// Perfil base inspirado en ráfagas reales de captura RX/TX (alternando piso, flujos medios y picos)
+const BASE_BAR_PROFILE = [
+  12, 86, 14, 48, 13, 84, 24, 38, 22, 42, 16, 88, 46, 24, 12, 26, 20, 18, 10, 28,
+  16, 80, 36, 12, 14, 80, 76, 68, 82, 18, 24, 30, 16, 42, 88, 56, 22, 16, 44, 68,
+  66, 90, 12, 28, 14, 92, 14, 54, 94, 78, 70, 86, 15, 62, 88, 92, 82, 24, 36, 74,
+]
+const ACCENT_BAR_INDICES = new Set([4, 9, 15, 21, 27, 32, 39, 45, 51, 56])
+
+/** Gráfico decorativo de barras animadas simulando captura de tráfico en tiempo real. */
+function LiveTrafficBars({ compact = false }: { compact?: boolean }) {
+  const barCount = compact ? 36 : BASE_BAR_PROFILE.length
+  const [heights, setHeights] = useState<number[]>(() => BASE_BAR_PROFILE.slice(0, barCount))
+
+  useEffect(() => {
+    setHeights(BASE_BAR_PROFILE.slice(0, barCount))
+    if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      return
+    }
+
+    let tick = 0
+    const interval = window.setInterval(() => {
+      if (document.hidden) return
+      tick += 1
+
+      setHeights((prev) =>
+        prev.map((current, idx) => {
+          const base = BASE_BAR_PROFILE[(idx + Math.floor(tick / 3)) % BASE_BAR_PROFILE.length]
+          const wave = Math.sin(tick * 0.45 - idx * 0.55) * 16 + Math.cos(tick * 0.28 + idx * 0.9) * 10
+          const burst = Math.random() > 0.84 ? (Math.random() * 34 + 12) : (Math.random() - 0.5) * 18
+          const target = Math.max(10, Math.min(98, base * 0.62 + current * 0.22 + 14 + wave * 0.45 + burst * 0.4))
+          return Math.round(target)
+        }),
+      )
+    }, 220)
+
+    return () => window.clearInterval(interval)
+  }, [barCount])
+
+  return (
+    <div
+      aria-hidden="true"
+      className={`w-full overflow-hidden select-none pointer-events-none ${compact ? '' : 'max-w-2xl relative z-10'}`}
+    >
+      <div className={`flex items-end w-full ${compact ? 'gap-[3px] sm:gap-1 h-16 sm:h-20' : 'gap-1 h-32 xl:h-40'}`}>
+        {heights.map((h, idx) => {
+          const isAccent = ACCENT_BAR_INDICES.has(idx)
+          const isPeak = h >= 72
+          return (
+            <span
+              key={idx}
+              style={{
+                height: `${h}%`,
+                opacity: h < 18 ? 0.72 : 0.96,
+              }}
+              className={`flex-1 min-w-0 rounded-t-[3px] rounded-b-[1px] transition-[height,opacity] duration-200 ease-out ${isAccent
+                ? 'bg-gradient-to-b from-pink-300 via-rose-500/85 to-rose-600/20 shadow-[0_0_10px_rgba(244,63,94,0.22)]'
+                : isPeak
+                  ? 'bg-gradient-to-b from-sky-300 via-brand-400/90 to-brand-600/20 shadow-[0_0_10px_rgba(96,165,250,0.22)]'
+                  : 'bg-gradient-to-b from-sky-300/95 via-brand-400/80 to-brand-700/15'
+                }`}
+            />
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
 export function LoginPage() {
   const navigate = useNavigate()
   const { login, isLoading } = useAuthStore()
@@ -128,28 +196,41 @@ export function LoginPage() {
           </div>
         </div>
 
-        <p className="text-xs text-muted-foreground relative z-10">
-          © 2026 {companyName} — Ecuador
-        </p>
+        {/* Trafico de barras */}
+        <LiveTrafficBars />
+
+        <div className="relative z-10 space-y-5">
+          <p className="text-xs text-muted-foreground">
+            © 2026 {companyName} — Ecuador
+          </p>
+        </div>
       </div>
 
       {/* ── Panel derecho — formulario (40%) ── */}
-      <div className="w-full lg:w-[40%] flex-shrink-0 flex items-center justify-center p-8">
+      <div className="w-full lg:w-[40%] flex-shrink-0 flex items-center justify-center px-5 py-8 sm:p-8">
         <div className="w-full max-w-md animate-fade-in">
-          {/* Mobile logo */}
-          <div className="flex items-center gap-3 mb-10 lg:hidden">
-            <div className="w-9 h-9 bg-brand-600 rounded-xl flex items-center justify-center overflow-hidden">
-              {showLogo ? (
-                <img src={getLogoUrl(company!.logo_url)} className="w-full h-full object-cover" alt="Logo" />
-              ) : (
-                <Wifi className="w-4 h-4 text-white" />
-              )}
+          {/* Mobile header + tráfico animado */}
+          <div className="mb-7 lg:hidden rounded-2xl border border-border/60 bg-gradient-to-br from-brand-950/90 via-surface-50/90 to-surface-200 p-5 space-y-5 relative overflow-hidden">
+            <div className="absolute -top-12 -left-12 w-40 h-40 bg-brand-600/20 rounded-full blur-2xl pointer-events-none" />
+            <div className="flex items-center gap-3 relative z-10">
+              <div className="w-9 h-9 bg-brand-600 rounded-xl flex items-center justify-center shadow-md shadow-brand-600/30 overflow-hidden shrink-0">
+                {showLogo ? (
+                  <img src={getLogoUrl(company!.logo_url)} className="w-full h-full object-cover" alt="Logo" />
+                ) : (
+                  <Wifi className="w-4 h-4 text-white" />
+                )}
+              </div>
+              <div className="min-w-0">
+                <p className="font-bold text-foreground truncate">{companyName}</p>
+                <p className="text-xs text-muted-foreground">ISP<span className="font-bold text-red-500">SETUP</span></p>
+              </div>
             </div>
-            <div>
-              <p className="font-bold text-foreground">{companyName}</p>
-              <p className="text-xs text-white text-muted-foreground">ISP<span className="font-bold text-red-500">SETUP</span></p>
+
+            <div className="relative z-10">
+              <LiveTrafficBars compact />
             </div>
           </div>
+
           <h2 className="text-2xl font-bold text-foreground mb-1">Iniciar sesión</h2>
           <p className="text-muted-foreground text-sm mb-8">
             Ingresa tus credenciales para acceder al panel

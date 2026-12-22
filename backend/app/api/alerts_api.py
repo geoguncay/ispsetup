@@ -7,9 +7,10 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import func, or_
 
-from app.core.deps import AdminOnly, AdminOrTechnician, DBSession
+from app.core.deps import AdminOnly, AdminOrTechnician, CurrentUser, DBSession
 from app.core.security import encrypt_secret
 from app.models.alert import (
+    CHANNEL_IN_APP,
     REVIEW_DONE,
     REVIEW_IN_PROGRESS,
     REVIEW_PENDING,
@@ -29,6 +30,7 @@ from app.schemas.alert import (
     AlertEventDetail,
     AlertEventPage,
     AlertEventRead,
+    AlertFeedPage,
     AlertNoteCreate,
     AlertNoteRead,
     AlertReviewPayload,
@@ -38,18 +40,82 @@ from app.schemas.alert import (
     AlertSummary,
     DigestSettings,
     DigestSettingsRead,
+    NotificationPreferencesRead,
+    NotificationPreferencesUpdate,
+    UserBellPreferences,
 )
 from app.services.audit_service import AuditAction, audit_detail, changed_fields, log_event
 from app.services.notifications.channels import send_via_channel, telegram_ready
+from app.services.notifications.preferences import (
+    apply_preferences_update,
+    build_preferences_read,
+    get_user_bell_preferences,
+    update_user_bell_preferences,
+)
 
 router = APIRouter(prefix="/alerts", tags=["alerts"])
 
 
 # ── Eventos ──────────────────────────────────────────────────────────────────
+def _as_utc(ts: datetime) -> datetime:
+    return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+
+
+def _read_threshold(user) -> datetime:
+    """Todo lo ocurrido hasta la última vez que el usuario abrió las notificaciones está leído."""
+    return _as_utc(user.notifications_read_at or user.created_at)
+
+
+def _is_unread(event: AlertEvent, threshold: datetime) -> bool:
+    return any(ts is not None and _as_utc(ts) > threshold for ts in (event.started_at, event.resolved_at))
+
+
+def _visible_feed_events(db, user, limit: int = 1000) -> list[AlertEvent]:
+    """Eventos recientes que la campana del usuario debe mostrar (mismo criterio que el resumen)."""
+    from app.services.notifications.preferences import is_in_app_event_visible
+
+    cfg = db.query(SystemSettings).first()
+    rules_by_id = {r.id: r for r in db.query(AlertRule).all()}
+    events = db.query(AlertEvent).order_by(AlertEvent.started_at.desc()).limit(limit).all()
+    visible: list[AlertEvent] = []
+    for e in events:
+        rule = rules_by_id.get(e.rule_id) if e.rule_id else None
+        rule_channels = (list(rule.channels or []) if rule is not None else [CHANNEL_IN_APP]) if e.rule_id else None
+        if is_in_app_event_visible(cfg, e.alert_type, user=user, rule_channels=rule_channels):
+            visible.append(e)
+    return visible
+
+
+@router.get("/feed", response_model=AlertFeedPage)
+def get_feed(
+    db: DBSession,
+    current_user: CurrentUser,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(8, ge=1, le=50),
+) -> AlertFeedPage:
+    visible = _visible_feed_events(db, current_user)
+    threshold = _read_threshold(current_user)
+    unread = sum(1 for e in visible if _is_unread(e, threshold))
+    items = []
+    for e in visible[(page - 1) * page_size: page * page_size]:
+        r = AlertEventRead.model_validate(e)
+        r.unread = _is_unread(e, threshold)
+        items.append(r)
+    return AlertFeedPage(items=items, total=len(visible), page=page, page_size=page_size, unread_count=unread)
+
+
+@router.post("/feed/read", response_model=AlertFeedPage)
+def mark_feed_read(db: DBSession, current_user: CurrentUser) -> AlertFeedPage:
+    """Abrir las notificaciones las marca como leídas (contador de la campana incluido)."""
+    current_user.notifications_read_at = datetime.now(timezone.utc)
+    db.commit()
+    return AlertFeedPage(items=[], total=0, page=1, page_size=1, unread_count=0)
+
+
 @router.get("/events", response_model=AlertEventPage)
 def list_events(
     db: DBSession,
-    _: AdminOrTechnician,
+    current_user: AdminOrTechnician,
     state: str = Query("active", pattern="^(active|resolved|all)$"),
     alert_type: str | None = None,
     severity: str | None = None,
@@ -91,10 +157,12 @@ def list_events(
         .group_by(AlertNote.event_id)
         .all()
     ) if items else {}
+    threshold = _read_threshold(current_user)
     reads = []
     for e in items:
         r = AlertEventRead.model_validate(e)
         r.notes_count = counts.get(e.id, 0)
+        r.unread = _is_unread(e, threshold)
         reads.append(r)
     return AlertEventPage(items=reads, total=total, page=page, page_size=page_size)
 
@@ -383,6 +451,7 @@ def _settings(db) -> SystemSettings:
 
 def _channels_read(cfg: SystemSettings) -> AlertChannelsRead:
     return AlertChannelsRead(
+        in_app_enabled=bool(getattr(cfg, "in_app_notifications_enabled", True)),
         telegram_ready=telegram_ready(cfg),
         alert_email_enabled=bool(cfg.alert_email_enabled),
         alert_email_recipients=cfg.alert_email_recipients,
@@ -402,6 +471,8 @@ def get_channels(db: DBSession, _: AdminOnly) -> AlertChannelsRead:
 def update_channels(payload: AlertChannelsUpdate, db: DBSession, current_user: AdminOnly) -> AlertChannelsRead:
     cfg = _settings(db)
     data = payload.model_dump(exclude_unset=True)
+    if "in_app_enabled" in data:
+        cfg.in_app_notifications_enabled = bool(data.pop("in_app_enabled"))
     if "webhook_secret" in data:
         secret = (data.pop("webhook_secret") or "").strip()
         cfg.webhook_secret_encrypted = encrypt_secret(secret) if secret else None
@@ -425,6 +496,12 @@ def test_channel(payload: AlertChannelTest, db: DBSession, _: AdminOnly) -> Aler
     """Envía un mensaje de prueba por el canal indicado con la configuración guardada."""
     from app.models.company import Company
 
+    if payload.channel == CHANNEL_IN_APP:
+        return AlertChannelTestResult(
+            success=True,
+            message="Las notificaciones internas en ISPSETUP están activas en la campana superior.",
+        )
+
     cfg = _settings(db)
     company = db.query(Company).first()
     name = company.name if company else "ISPSETUP"
@@ -442,3 +519,46 @@ def test_channel(payload: AlertChannelTest, db: DBSession, _: AdminOnly) -> Aler
         return AlertChannelTestResult(success=True, message="Mensaje de prueba enviado correctamente.")
     except Exception as exc:
         return AlertChannelTestResult(success=False, message="No se pudo enviar el mensaje de prueba.", error=str(exc))
+
+
+# ── Matriz unificada de Eventos y Preferencias ───────────────────────────────
+@router.get("/preferences", response_model=NotificationPreferencesRead)
+def get_preferences(db: DBSession, _: AdminOnly) -> NotificationPreferencesRead:
+    return build_preferences_read(db, _settings(db))
+
+
+@router.put("/preferences", response_model=NotificationPreferencesRead)
+def put_preferences(
+    payload: NotificationPreferencesUpdate,
+    db: DBSession,
+    current_user: AdminOnly,
+) -> NotificationPreferencesRead:
+    cfg = _settings(db)
+    result = apply_preferences_update(db, cfg, payload)
+    log_event(
+        db,
+        AuditAction.UPDATE_ALERT_CHANNELS,
+        entity_type="SystemSettings",
+        user_id=current_user.id,
+        user_name=current_user.name,
+        detail=audit_detail(
+            "Matriz de notificaciones actualizada",
+            events_updated=len(payload.events),
+            in_app_enabled=result.in_app_enabled,
+        ),
+    )
+    return result
+
+
+@router.get("/my-preferences", response_model=UserBellPreferences)
+def get_my_bell_preferences(current_user: CurrentUser) -> UserBellPreferences:
+    return get_user_bell_preferences(current_user)
+
+
+@router.put("/my-preferences", response_model=UserBellPreferences)
+def put_my_bell_preferences(
+    payload: UserBellPreferences,
+    db: DBSession,
+    current_user: CurrentUser,
+) -> UserBellPreferences:
+    return update_user_bell_preferences(db, current_user, payload)

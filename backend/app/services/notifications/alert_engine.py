@@ -21,8 +21,8 @@ from app.models.alert import SEVERITY_CRITICAL, SEVERITY_WARNING
 from app.models.system_settings import SystemSettings
 from app.services.alerts import events as alert_events
 from app.services.notifications.channels import enabled_channels
+from app.services.notifications.preferences import resolve_connectivity_policy
 from app.services.notifications.telegram import escape_html
-from app.services.router.internet_check import resolve_device_alert_config
 from app.services.router.network_fingerprint import effective_access_type, effective_lan_ip
 from app.services.router.uplinks import MAX_CHAIN, client_counts, get_downstream, get_upstream
 
@@ -210,19 +210,27 @@ def _record_problem_event(db, kind: str, device, status: str, now: datetime, *,
     )
 
 
-def _event_enabled(cfg: SystemSettings, kind: str, device, new_status: str, is_recovery: bool) -> bool:
-    if not enabled_channels(cfg):
-        return False
-    dev_cfg = resolve_device_alert_config(device, kind=kind, global_cfg=cfg)
+def _resolve_dispatch_policy(
+    cfg: SystemSettings,
+    kind: str,
+    device,
+    status: str,
+    *,
+    is_recovery: bool,
+    incident_channels: list[str] | None = None,
+) -> tuple[bool, list[str]]:
+    """Devuelve (debe_enviar_externo, canales_externos_listos) según la matriz global o la personalización del equipo."""
+    policy = resolve_connectivity_policy(cfg, kind=kind, device=device, status=status)
     if is_recovery:
-        return bool(dev_cfg["notify_recovery"])
-    if new_status == "degraded":
-        return bool(dev_cfg["notify_wan_degraded"])
-    if new_status == "no_internet":
-        return bool(dev_cfg["notify_no_internet"])
-    if new_status in ("offline", "tunnel_down"):
-        return bool(dev_cfg["notify_down"])
-    return False
+        if not policy["notify_recovery"]:
+            return False, []
+        wanted = incident_channels if incident_channels is not None else policy["external_channels"]
+    else:
+        if not policy["enabled"]:
+            return False, []
+        wanted = policy["external_channels"]
+    ready = enabled_channels(cfg, wanted)
+    return bool(ready), ready
 
 
 def format_alert_message(
@@ -361,7 +369,16 @@ async def evaluate_device_alert(
         # Solo notificar recuperación si previamente enviamos alerta de caída/degradación
         if not incident.get("notified"):
             return {"sent": False, "reason": "incident_was_suppressed"}
-        if not _event_enabled(cfg, kind, device, new_status, is_recovery=True):
+        prev_problem_status = str(incident.get("notified_status") or incident.get("status") or "offline")
+        can_send_rec, rec_channels = _resolve_dispatch_policy(
+            cfg,
+            kind,
+            device,
+            prev_problem_status,
+            is_recovery=True,
+            incident_channels=incident.get("channels"),
+        )
+        if not can_send_rec:
             return {"sent": False, "reason": "recovery_disabled"}
 
         duration_seconds: int | None = None
@@ -390,6 +407,7 @@ async def evaluate_device_alert(
             event_type="recovery",
             html_text=html_text,
             subject=f"Recuperado: {device.name}",
+            channels=rec_channels,
         )
         return {"sent": True, "reason": "recovery", "message": html_text}
 
@@ -453,7 +471,10 @@ async def evaluate_device_alert(
                                   suppressed_by=parent_name)
             return {"sent": False, "reason": "suppressed_by_upstream", "upstream": parent_name}
 
-    if not _event_enabled(cfg, kind, device, new_status, is_recovery=False):
+    can_send, target_channels = _resolve_dispatch_policy(
+        cfg, kind, device, new_status, is_recovery=False
+    )
+    if not can_send:
         await cache.setex(
             incident_key,
             ALERT_INCIDENT_TTL,
@@ -491,6 +512,7 @@ async def evaluate_device_alert(
             "started_at": started_at,
             "last_notified_at": now.isoformat(),
             "notified": True,
+            "channels": target_channels,
             "wans_down": wans_down,
             "failover": failover,
         }),
@@ -506,6 +528,7 @@ async def evaluate_device_alert(
         event_type="wan_failover" if failover else new_status,
         html_text=html_text,
         subject=f"{_STATUS_TITLES.get('failover' if failover else new_status, new_status)}: {device.name}",
+        channels=target_channels,
     )
     return {"sent": True, "reason": new_status, "message": html_text}
 
@@ -519,6 +542,7 @@ def _enqueue_alert(
     event_type: str,
     html_text: str,
     subject: str | None = None,
+    channels: list[str] | None = None,
 ) -> None:
     if dispatch_fn is not None:
         dispatch_fn(
@@ -527,6 +551,7 @@ def _enqueue_alert(
             device_name=device_name,
             event_type=event_type,
             html_text=html_text,
+            channels=channels,
         )
         return
     try:
@@ -539,6 +564,7 @@ def _enqueue_alert(
             event_type=event_type,
             html_text=html_text,
             subject=subject,
+            channels=channels,
         )
     except Exception as exc:
         logger.warning("No se pudo encolar la alerta para %s: %s", device_name, exc)

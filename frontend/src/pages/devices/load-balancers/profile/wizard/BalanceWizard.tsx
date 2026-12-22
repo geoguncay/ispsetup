@@ -116,7 +116,7 @@ export function BalanceWizard({
           </button>
         </div>
 
-        {/* Pestañas internas de Ajustes: Configuración y Balanceo | Alertas */}
+        {/* Pestañas internas de Ajustes: Configuración y Balanceo | Notificaciones */}
         <div className="border-b border-border bg-secondary/10 shrink-0 px-5">
           <div className="flex gap-1 overflow-x-auto" role="tablist" aria-label="Secciones de ajustes del balanceador">
             <button
@@ -145,7 +145,7 @@ export function BalanceWizard({
               }`}
             >
               <Bell className="w-3.5 h-3.5" />
-              Alertas
+              Notificaciones
             </button>
           </div>
         </div>

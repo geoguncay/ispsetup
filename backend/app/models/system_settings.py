@@ -54,7 +54,9 @@ class SystemSettings(Base):
     internet_check_targets: Mapped[list | None] = mapped_column(JSON, nullable=True)
     internet_check_interval_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=60, server_default="60")
 
-    # Canales adicionales de alertas: correo (usa el SMTP de arriba) y webhook genérico (JSON POST)
+    # Canales adicionales de alertas: campana interna ISPSETUP, correo (usa el SMTP de arriba) y webhook genérico (JSON POST)
+    in_app_notifications_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
+    notification_preferences: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     alert_email_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     alert_email_recipients: Mapped[str | None] = mapped_column(String(500), nullable=True)
     webhook_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())

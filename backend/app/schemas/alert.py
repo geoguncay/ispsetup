@@ -14,7 +14,8 @@ RuleType = Literal[
     "backup_system", "backup_router",
 ]
 Direction = Literal["down", "up", "both"]
-Channel = Literal["telegram", "email", "webhook"]
+Channel = Literal["ispsetup", "telegram", "email", "webhook"]
+ExternalChannel = Literal["telegram", "email", "webhook"]
 
 assert set(RuleType.__args__) == set(RULE_TYPES)
 assert set(Channel.__args__) == set(CHANNELS)
@@ -142,6 +143,8 @@ class AlertEventRead(BaseModel):
     reviewed_by: str | None
     review_note: str | None
     notes_count: int = 0
+    # Para el usuario que consulta: hay un cambio posterior a su última lectura.
+    unread: bool = False
 
 
 class AlertEventDetail(AlertEventRead):
@@ -155,6 +158,15 @@ class AlertEventPage(BaseModel):
     page_size: int
 
 
+class AlertFeedPage(BaseModel):
+    """Feed unificado de notificaciones (campana y centro), ya filtrado por lo visible para el usuario."""
+    items: list[AlertEventRead]
+    total: int
+    page: int
+    page_size: int
+    unread_count: int
+
+
 class AlertSummary(BaseModel):
     active: int
     critical: int
@@ -164,6 +176,7 @@ class AlertSummary(BaseModel):
 
 
 class AlertChannelsRead(BaseModel):
+    in_app_enabled: bool = True
     telegram_ready: bool
     alert_email_enabled: bool
     alert_email_recipients: str | None
@@ -174,6 +187,7 @@ class AlertChannelsRead(BaseModel):
 
 
 class AlertChannelsUpdate(BaseModel):
+    in_app_enabled: bool | None = None
     alert_email_enabled: bool | None = None
     alert_email_recipients: str | None = Field(default=None, max_length=500)
     webhook_enabled: bool | None = None
@@ -240,3 +254,72 @@ class BackupRunPage(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+EventCategory = Literal[
+    "connectivity",
+    "device_health",
+    "traffic_rf",
+    "system_backups",
+    "isp_operations",
+]
+
+
+class NotificationEventPreference(BaseModel):
+    code: str
+    category: EventCategory
+    label: str
+    description: str
+    kind: Literal["connectivity", "rule", "operation"]
+    severity: Literal["critical", "warning", "info"]
+    enabled: bool = True
+    channels: list[Channel] = Field(default_factory=list)
+    only_in_app: bool = False
+    supports_recovery: bool = False
+    notify_recovery: bool = True
+    supports_threshold: bool = False
+    threshold: int | None = None
+    threshold_min: int | None = None
+    threshold_max: int | None = None
+    unit: str | None = None
+    supports_duration: bool = False
+    duration_minutes: int | None = None
+    supports_direction: bool = False
+    direction: Direction | None = None
+    custom_router_rules: int = 0
+
+
+class NotificationEventUpdateItem(BaseModel):
+    code: str
+    enabled: bool
+    channels: list[Channel] = Field(default_factory=list)
+    notify_recovery: bool | None = None
+    threshold: int | None = None
+    duration_minutes: int | None = Field(default=None, ge=0, le=1440)
+    direction: Direction | None = None
+
+    @field_validator("channels")
+    @classmethod
+    def _unique_channels(cls, v: list[str]) -> list[str]:
+        return list(dict.fromkeys(v))
+
+
+class NotificationPreferencesRead(BaseModel):
+    in_app_enabled: bool = True
+    channels_ready: dict[str, bool] = Field(default_factory=dict)
+    events: list[NotificationEventPreference] = Field(default_factory=list)
+
+
+class NotificationPreferencesUpdate(BaseModel):
+    in_app_enabled: bool | None = None
+    events: list[NotificationEventUpdateItem] = Field(default_factory=list)
+
+
+class UserBellPreferences(BaseModel):
+    muted_categories: list[EventCategory] = Field(default_factory=list)
+    muted_events: list[str] = Field(default_factory=list)
+
+    @field_validator("muted_categories", "muted_events")
+    @classmethod
+    def _unique_items(cls, v: list[str]) -> list[str]:
+        return list(dict.fromkeys(v))

@@ -24,16 +24,20 @@ import { saveButtonClass } from '@/lib/utils'
 import { useFormDirty } from '@/hooks/useFormDirty'
 import { SettingsSubTabs } from './SettingsSubTabs'
 import { EmailAlertsSection, DigestSection, WebhookSection } from './AlertChannelsSettings'
+import { NotificationMatrixPanel } from './NotificationMatrixPanel'
+import { AlertRulesPanel } from '@/pages/alerts/AlertRulesPanel'
 
 type StatusSetter = (msg: { type: 'success' | 'error'; text: string } | null) => void
 
-type SubTab = 'telegram' | 'smtp' | 'webhook' | 'digest'
+type SubTab = 'matrix' | 'telegram' | 'smtp' | 'webhook' | 'digest' | 'rules'
 
 const SUB_TABS: { id: SubTab; label: string }[] = [
+  { id: 'matrix', label: 'Eventos y Canales' },
   { id: 'telegram', label: 'Telegram Bot' },
   { id: 'smtp', label: 'Correo (SMTP)' },
   { id: 'webhook', label: 'Webhook' },
   { id: 'digest', label: 'Resumen' },
+  { id: 'rules', label: 'Reglas por Router' },
 ]
 
 // ── Telegram Bot (canal global) ──────────────────────────────────────────────
@@ -182,8 +186,8 @@ function TelegramSettingsForm({
         <span>
           Los <strong className="text-foreground">Eventos a notificar</strong> y la{' '}
           <strong className="text-foreground">Verificación de salida a Internet</strong> se personalizan de forma independiente dentro de{' '}
-          <strong className="text-foreground">Ajustes ▸ Alertas</strong> en cada router y balanceador. Las alertas
-          de consumo y saturación se definen en <strong className="text-foreground">Alertas ▸ Reglas</strong>.
+          <strong className="text-foreground">Ajustes ▸ Notificaciones</strong> en cada router y balanceador. Las alertas
+          de consumo y saturación se definen en <strong className="text-foreground">Notificaciones ▸ Reglas</strong>.
         </span>
       </div>
 
@@ -368,7 +372,7 @@ function NotificationSettingsForm({
 
 export function Notifications({ isAdmin, setStatusMessage }: { isAdmin: boolean; setStatusMessage: StatusSetter }) {
   const queryClient = useQueryClient()
-  const [subTab, setSubTab] = useState<SubTab>('telegram')
+  const [subTab, setSubTab] = useState<SubTab>('matrix')
 
   const { data: sysSettings, isLoading: loadingSys } = useQuery({
     queryKey: ['system-settings'],
@@ -386,6 +390,14 @@ export function Notifications({ isAdmin, setStatusMessage }: { isAdmin: boolean;
     <div className="space-y-4">
       <SettingsSubTabs<SubTab> tabs={SUB_TABS} active={subTab} onChange={setSubTab} />
 
+      {subTab === 'matrix' && (
+        <NotificationMatrixPanel
+          onJumpToChannel={(ch) => setSubTab(ch)}
+          onOpenAdvancedRules={() => setSubTab('rules')}
+          setStatusMessage={setStatusMessage}
+        />
+      )}
+
       {subTab === 'telegram' && (
         loadingTg || !tgSettings ? (
           <div className="glass-card p-10 flex items-center justify-center gap-2 text-muted-foreground text-sm">
@@ -395,7 +407,11 @@ export function Notifications({ isAdmin, setStatusMessage }: { isAdmin: boolean;
           <TelegramSettingsForm
             key={JSON.stringify(tgSettings)}
             data={tgSettings}
-            onSaved={() => queryClient.invalidateQueries({ queryKey: ['telegram-settings'] })}
+            onSaved={() => {
+              queryClient.invalidateQueries({ queryKey: ['telegram-settings'] })
+              queryClient.invalidateQueries({ queryKey: ['alert-channels'] })
+              queryClient.invalidateQueries({ queryKey: ['notification-preferences'] })
+            }}
             setStatusMessage={setStatusMessage}
           />
         )
@@ -413,6 +429,7 @@ export function Notifications({ isAdmin, setStatusMessage }: { isAdmin: boolean;
               onSaved={() => {
                 queryClient.invalidateQueries({ queryKey: ['system-settings'] })
                 queryClient.invalidateQueries({ queryKey: ['alert-channels'] })
+                queryClient.invalidateQueries({ queryKey: ['notification-preferences'] })
               }}
               setStatusMessage={setStatusMessage}
             />
@@ -423,6 +440,7 @@ export function Notifications({ isAdmin, setStatusMessage }: { isAdmin: boolean;
 
       {subTab === 'webhook' && <WebhookSection isAdmin={isAdmin} setStatusMessage={setStatusMessage} />}
       {subTab === 'digest' && <DigestSection isAdmin={isAdmin} setStatusMessage={setStatusMessage} />}
+      {subTab === 'rules' && <AlertRulesPanel isAdmin={isAdmin} />}
     </div>
   )
 }
