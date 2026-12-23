@@ -28,6 +28,7 @@ celery_app = Celery(
         "app.workers.cpe_snmp",
         "app.workers.ap_snmp",
         "app.workers.client_history",
+        "app.workers.audit",
         "app.workers.notifications",
         "app.workers.alerts",
         "app.workers.plan_changes",
@@ -114,6 +115,11 @@ celery_app.conf.update(
         "rollup-client-status": {
             "task": "app.workers.client_history.rollup_client_status",
             "schedule": 600.0,  # segundos
+        },
+        # Auditoría: borra los eventos más antiguos que la retención configurada (Ajustes → Auditoría)
+        "purge-audit-logs": {
+            "task": "app.workers.audit.purge_audit_logs",
+            "schedule": crontab(hour=3, minute=15),
         },
         "purge-client-status-history": {
             "task": "app.workers.client_history.purge_client_status_history",

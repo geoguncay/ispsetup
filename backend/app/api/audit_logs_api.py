@@ -2,18 +2,25 @@
 API de logs de auditoría del sistema ISP.
 """
 # ruff: noqa: B008 -- FastAPI usa Query como marcador declarativo de parámetros.
+import csv
+import io
+import json
 from datetime import datetime
 
 from fastapi import APIRouter, Query
+from fastapi.responses import Response
 from sqlalchemy import desc
 
 from app.core.deps import AdminOnly, DBSession
 from app.models.audit_log import AuditLog
+from app.models.system_settings import SystemSettings
 from app.schemas.audit_log import (
     AuditLogGroup,
     AuditLogGroupedResponse,
     AuditLogListResponse,
     AuditLogRead,
+    AuditSettings,
+    AuditSettingsRead,
 )
 
 router = APIRouter(prefix="/audit-logs", tags=["audit-logs"])
@@ -157,4 +164,74 @@ def list_audit_logs(
     return AuditLogListResponse(
         items=[AuditLogRead.model_validate(item) for item in items],
         total=total,
+    )
+
+
+def _settings_row(db: DBSession) -> SystemSettings:
+    cfg = db.query(SystemSettings).first()
+    if not cfg:
+        cfg = SystemSettings()
+        db.add(cfg)
+        db.commit()
+        db.refresh(cfg)
+    return cfg
+
+
+@router.get("/settings", response_model=AuditSettingsRead)
+def get_audit_settings(db: DBSession, _: AdminOnly) -> AuditSettingsRead:
+    """Ajustes de la pestaña Auditoría (retención de eventos)."""
+    return AuditSettingsRead(retention_days=_settings_row(db).maint_audit_log_retention_days)
+
+
+@router.put("/settings", response_model=AuditSettingsRead)
+def update_audit_settings(payload: AuditSettings, db: DBSession, _: AdminOnly) -> AuditSettingsRead:
+    """Cambia cuántos días se conservan los eventos. La tarea diaria borra lo que sea más antiguo."""
+    cfg = _settings_row(db)
+    cfg.maint_audit_log_retention_days = payload.retention_days
+    db.commit()
+    return AuditSettingsRead(retention_days=cfg.maint_audit_log_retention_days)
+
+
+EXPORT_MAX_ROWS = 100_000
+EXPORT_COLUMNS = ["Fecha", "Acción", "Tipo de entidad", "Entidad", "ID de entidad", "Usuario", "IP", "Detalle"]
+
+
+@router.get("/export")
+def export_audit_logs(
+    db: DBSession,
+    _: AdminOnly,
+    action: str | None = Query(None),  # noqa: B008
+    entity_type: str | None = Query(None),  # noqa: B008
+    entity_id: str | None = Query(None),
+    user_id: str | None = Query(None),
+    date_from: datetime | None = Query(None),  # noqa: B008
+    date_to: datetime | None = Query(None),  # noqa: B008
+) -> Response:
+    """Exporta los eventos que cumplen los filtros a CSV (hasta EXPORT_MAX_ROWS filas, más recientes primero)."""
+    q = _filtered_query(
+        db, action=action, entity_type=entity_type, entity_id=entity_id,
+        user_id=user_id, date_from=date_from, date_to=date_to,
+    )
+    logs = q.order_by(desc(AuditLog.created_at)).limit(EXPORT_MAX_ROWS).all()
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(EXPORT_COLUMNS)
+    for log in logs:
+        writer.writerow([
+            log.created_at.isoformat() if log.created_at else "",
+            log.action,
+            log.entity_type,
+            log.entity_name,
+            log.entity_id,
+            log.user_name or "Sistema",
+            log.ip_address or "",
+            json.dumps(log.detail, ensure_ascii=False, default=str),
+        ])
+    filename = f"auditoria-{datetime.now():%Y%m%d-%H%M}.csv"
+    # BOM UTF-8 para que Excel abra los acentos correctamente.
+    return Response(
+        content="\ufeff" + buffer.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )

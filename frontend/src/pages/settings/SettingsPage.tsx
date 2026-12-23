@@ -29,7 +29,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'notifications_alerts', icon: Bell, label: 'Notificaciones' },
   { id: 'integrations', icon: Plug, label: 'Integraciones' },
   { id: 'system', icon: Cog, label: 'Sistema' },
-  { id: 'logs', icon: ClipboardList, label: 'Logs' },
+  { id: 'logs', icon: ClipboardList, label: 'Auditoría' },
 ]
 
 function SettingsNav({ activeTab, onSelect }: { activeTab: TabType; onSelect: (id: TabType) => void }) {

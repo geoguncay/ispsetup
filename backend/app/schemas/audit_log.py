@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class AuditLogRead(BaseModel):
@@ -39,3 +39,11 @@ class AuditLogGroupedResponse(BaseModel):
     items: list[AuditLogGroup]
     total: int
     event_total: int
+
+
+class AuditSettings(BaseModel):
+    retention_days: int = Field(ge=1, le=3650)
+
+
+class AuditSettingsRead(BaseModel):
+    retention_days: int

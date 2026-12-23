@@ -174,3 +174,52 @@ def test_grouped_endpoint_only_merges_consecutive_actions(client: TestClient):
         "/api/audit-logs/grouped", headers=headers, params={"skip": 1, "limit": 1}
     ).json()
     assert second_page["items"][0]["action"] == AuditAction.UPDATE_COMPANY
+
+
+def test_purge_removes_only_events_older_than_retention():
+    from datetime import UTC, datetime
+
+    from app.services.audit_service import purge_audit_logs_older_than
+
+    now = datetime(2026, 6, 1, tzinfo=UTC)
+    db = TestingSessionLocal()
+    try:
+        for days_ago in (200, 100, 10):
+            db.add(AuditLog(
+                action="UPDATE_COMPANY", entity_type="Company", entity_id="x", entity_name="E",
+                detail={}, created_at=now - timedelta(days=days_ago),
+            ))
+        db.commit()
+        deleted = purge_audit_logs_older_than(db, now, days=90)
+        assert deleted == 2
+        assert db.query(AuditLog).count() == 1
+        assert purge_audit_logs_older_than(db, now, days=0) == 0
+    finally:
+        db.close()
+
+
+def test_audit_settings_round_trip_and_validation(client: TestClient):
+    headers = _admin_headers(client)
+    assert client.get("/api/audit-logs/settings", headers=headers).json() == {"retention_days": 90}
+    response = client.put("/api/audit-logs/settings", headers=headers, json={"retention_days": 30})
+    assert response.status_code == 200
+    assert client.get("/api/audit-logs/settings", headers=headers).json() == {"retention_days": 30}
+    assert client.put("/api/audit-logs/settings", headers=headers, json={"retention_days": 0}).status_code == 422
+
+
+def test_export_returns_csv_with_filters(client: TestClient):
+    headers = _admin_headers(client)
+    db = TestingSessionLocal()
+    try:
+        log_event(db, AuditAction.UPDATE_SMTP_SETTINGS, detail={"host": "smtp.example.com"})
+        log_event(db, AuditAction.UPDATE_COMPANY, detail={})
+    finally:
+        db.close()
+    response = client.get("/api/audit-logs/export", headers=headers, params={"action": AuditAction.UPDATE_SMTP_SETTINGS})
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/csv")
+    assert "attachment; filename=" in response.headers["content-disposition"]
+    lines = response.text.lstrip("\ufeff").strip().splitlines()
+    assert lines[0].startswith("Fecha,Acción")
+    assert len(lines) == 2
+    assert AuditAction.UPDATE_SMTP_SETTINGS in lines[1]

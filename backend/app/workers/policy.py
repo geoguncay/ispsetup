@@ -73,6 +73,7 @@ TASK_POLICY: dict[str, TaskPolicy] = {
     # Historial de presencia de clientes: resumen cada 10 min y retención diaria.
     "app.workers.client_history.rollup_client_status": TaskPolicy(QUEUE_DEFAULT, 240, 270, expires=600),
     "app.workers.client_history.purge_client_status_history": TaskPolicy(QUEUE_DEFAULT, 1500, 1800),
+    "app.workers.audit.purge_audit_logs": TaskPolicy(QUEUE_DEFAULT, 1500, 1800),
     "app.workers.client_history.record_client_health": TaskPolicy(QUEUE_DEFAULT, 1500, 1800, expires=3600),
     "app.workers.traffic.ensure_traffic_partitions": TaskPolicy(QUEUE_DEFAULT, 50, 60, expires=3600),
     "app.workers.suspension.daily_suspension_check": TaskPolicy(QUEUE_DEFAULT, 1500, 1800),

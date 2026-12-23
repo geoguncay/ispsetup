@@ -2,7 +2,7 @@
 Servicio de auditoría: registra eventos del sistema ISP en la tabla audit_logs.
 """
 import logging
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -505,3 +505,18 @@ def log_wan_transitions(
                 )
     finally:
         db.close()
+
+
+def purge_audit_logs_older_than(db: Session, now: datetime, days: int, batch_size: int = 5000) -> int:
+    """Borra los eventos más antiguos que `days` días, por lotes para no bloquear la tabla. Devuelve cuántos borró."""
+    if days <= 0:
+        return 0
+    cutoff = now - timedelta(days=days)
+    deleted = 0
+    while True:
+        ids = [row.id for row in db.query(AuditLog.id).filter(AuditLog.created_at < cutoff).limit(batch_size).all()]
+        if not ids:
+            break
+        deleted += db.query(AuditLog).filter(AuditLog.id.in_(ids)).delete(synchronize_session=False)
+        db.commit()
+    return deleted
