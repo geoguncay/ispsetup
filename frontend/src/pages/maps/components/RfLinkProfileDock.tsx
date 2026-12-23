@@ -4,123 +4,21 @@
  * Línea de Vista, 1.ª Zona de Fresnel, despeje 60%, capacidad/ruido y edición/eliminación del enlace.
  */
 import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import {
-  Activity,
-  ArrowLeft,
-  ChevronDown,
-  Crosshair,
-  ExternalLink,
-  Info,
-  Minus,
-  Move,
-  Plus,
-  Radio,
-  Save,
-  SlidersHorizontal,
-  Trash2,
-  Wifi,
-  X,
-} from 'lucide-react'
 import api from '@/services/api'
 import { bearingDeg } from '../radio/geo'
 import { earthBulgeM, estimateLinkCapacityMbps, firstFresnelRadiusM, fsplDb } from '../geo/rfPhysics'
-import {
-  formatBps,
-  formatDistance,
-  haversineMeters,
-  LINK_KIND_COLOR,
-  LINK_KIND_LABEL,
-  type LinkKind,
-  type NodeType,
-  type SnapshotLink,
-} from '../types'
+import { haversineMeters, type LinkKind } from '../types'
+import type { RfDockProps, RfEndpoint } from './rfDock/rfDockTypes'
+import { SAMPLES } from './rfDock/rfDockShared'
+import { RfDockHeaderSection } from './rfDock/sections/RfDockHeaderSection'
+import { RfDockPropertiesSection } from './rfDock/sections/RfDockPropertiesSection'
+import { RfDockSourceColumnSection } from './rfDock/sections/RfDockSourceColumnSection'
+import { RfDockChartSection } from './rfDock/sections/RfDockChartSection'
+import { RfDockTargetColumnSection } from './rfDock/sections/RfDockTargetColumnSection'
+export type { RfEndpoint } from './rfDock/rfDockTypes'
 
-export interface RfEndpoint {
-  id: string
-  nodeType: NodeType
-  nodeId: string
-  name: string
-  lat: number
-  lng: number
-  kindLabel: string
-  ip?: string | null
-  frequencyMhz?: number | null
-  channelWidthMhz?: number | null
-  antennaHeightM?: number | null
-  signalDbm?: number | null
-  noiseDbm?: number | null
-  ccq?: number | null
-  rxBps?: number | null
-  txBps?: number | null
-}
-
-interface Props {
-  source: RfEndpoint
-  targets: RfEndpoint[]
-  link?: SnapshotLink | null
-  initialTargetId?: string
-  saving?: boolean
-  onFocusNode?: (type: NodeType, id: string) => void
-  movingNodeKey?: string | null
-  onStartMoveNode?: (type: NodeType, id: string, name: string) => void
-  onUpdateLink?: (id: string, patch: { kind?: LinkKind; label?: string | null }) => void
-  onDeleteLink?: (id: string) => void
-  onMaterializeLink?: (link: SnapshotLink) => void
-  onBackToInspector?: () => void
-  onClose: () => void
-}
-
-const SAMPLES = 48
-
-function profileUrlFor(type: NodeType, id: string): string {
-  switch (type) {
-    case 'load_balancer':
-      return `/load-balancers/${id}`
-    case 'router':
-      return `/routers/${id}`
-    case 'ap':
-      return `/access-points/${id}`
-    case 'client':
-      return `/clients/${id}`
-  }
-}
-
-function cardinalAzimuth(deg: number): string {
-  const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO']
-  const idx = Math.round((deg % 360) / 45) % 8
-  return `${Math.round(deg)}°${dirs[idx]}`
-}
-
-function SignalModulationBar({ dbm }: { dbm: number }) {
-  const pct = Math.max(4, Math.min(100, ((dbm + 90) / 45) * 100))
-  return (
-    <div className="space-y-1">
-      <div className="flex items-center justify-between text-[11px]">
-        <span className="text-slate-400">Expected Signal</span>
-        <span className="font-mono font-bold text-white">{Math.round(dbm)} dBm</span>
-      </div>
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-        <div
-          className="h-full rounded-full transition-all duration-300"
-          style={{
-            width: `${pct}%`,
-            background: 'linear-gradient(90deg, #1d4ed8 0%, #3b82f6 55%, #38bdf8 100%)',
-          }}
-        />
-      </div>
-      <div className="flex justify-between text-[9px] font-mono text-slate-500">
-        <span>1X</span>
-        <span>2X</span>
-        <span>4X</span>
-        <span>6X</span>
-      </div>
-    </div>
-  )
-}
-
-export function RfLinkProfileDock(props: Props) {
+export function RfLinkProfileDock(props: RfDockProps) {
   const { targets, initialTargetId } = props
   const [selectedTargetId, setSelectedTargetId] = useState(initialTargetId ?? targets[0]?.id ?? '')
 
@@ -155,7 +53,7 @@ function RfLinkProfileDockInner({
   onMaterializeLink,
   onBackToInspector,
   onClose,
-}: Props & { target: RfEndpoint; onSelectTargetId: (id: string) => void }) {
+}: RfDockProps & { target: RfEndpoint; onSelectTargetId: (id: string) => void }) {
   const defaultHeightA = source.antennaHeightM ?? (source.nodeType === 'client' ? 6 : 12)
   const defaultHeightB = target.antennaHeightM ?? (target.nodeType === 'client' ? 6 : 10)
   const [heightA, setHeightA] = useState(defaultHeightA)
@@ -341,519 +239,94 @@ function RfLinkProfileDockInner({
 
   return (
     <div className="pointer-events-auto absolute bottom-2 sm:bottom-3 left-1/2 z-[560] flex max-h-[75dvh] sm:max-h-[82dvh] w-[min(1120px,calc(100%-1rem))] sm:w-[min(1120px,calc(100%-1.5rem))] -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-slate-700/80 bg-[#0d1119]/95 text-slate-100 shadow-2xl backdrop-blur-md animate-fade-in">
-      {/* Encabezado unificado con métricas SNMP, estado Fresnel y acciones del enlace */}
-      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 px-3 sm:px-4 py-2">
-        <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
-          {onBackToInspector && (
-            <button
-              type="button"
-              onClick={onBackToInspector}
-              className="flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-800/70 px-2 py-0.5 text-[11px] text-slate-200 hover:bg-slate-700"
-              title="Volver al inspector del AP"
-            >
-              <ArrowLeft className="h-3 w-3" /> Inspector
-            </button>
-          )}
-          <Radio className="h-3.5 w-3.5 text-sky-400 shrink-0" />
-          <span>{link?.label || (link ? LINK_KIND_LABEL[link.kind] : 'Perfil RF y Zona de Fresnel')}</span>
-          {link && (
-            <span
-              className="rounded-full px-2 py-0.5 text-[10px] font-semibold text-white"
-              style={{ backgroundColor: `${LINK_KIND_COLOR[link.kind]}cc` }}
-            >
-              {link.derived ? 'Automático' : LINK_KIND_LABEL[link.kind]}
-            </span>
-          )}
-          <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-mono text-slate-300">
-            {formatDistance(distanceM)} · {freqMhz} MHz / {channelWidth} MHz
-          </span>
-          {liveCcq != null && (
-            <span className="hidden sm:inline-flex rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-mono text-emerald-300">
-              CCQ {liveCcq.toFixed(0)}%
-            </span>
-          )}
-          {(liveRxBps != null || liveTxBps != null) && (
-            <span className="hidden sm:inline-flex rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-mono text-sky-300">
-              ↓{formatBps(liveRxBps)} {liveTxBps != null ? `· ↑${formatBps(liveTxBps)}` : ''}
-            </span>
-          )}
-          {profile.losBlocked ? (
-            <span className="rounded-full bg-red-500/20 px-2 py-0.5 text-[10px] font-semibold text-red-300">
-              Obstrucción de línea de vista
-            </span>
-          ) : profile.fresnelWarn ? (
-            <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
-              Despeje Fresnel &lt; 60%
-            </span>
-          ) : (
-            <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-              Línea de vista despejada
-            </span>
-          )}
-        </div>
+      <RfDockHeaderSection
+        channelWidth={channelWidth}
+        distanceM={distanceM}
+        freqMhz={freqMhz}
+        link={link}
+        liveCcq={liveCcq}
+        liveRxBps={liveRxBps}
+        liveTxBps={liveTxBps}
+        minimized={minimized}
+        onBackToInspector={onBackToInspector}
+        onClose={onClose}
+        onDeleteLink={onDeleteLink}
+        profile={profile}
+        saving={saving}
+        setMinimized={setMinimized}
+        setShowProperties={setShowProperties}
+        showProperties={showProperties}
+      />
 
-        <div className="flex items-center gap-1.5">
-          {link && (
-            <button
-              type="button"
-              onClick={() => {
-                setMinimized(false)
-                setShowProperties((v) => !v)
-              }}
-              className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
-                showProperties
-                  ? 'border-sky-500/60 bg-sky-500/20 text-sky-200'
-                  : 'border-slate-700 bg-slate-800/70 text-slate-300 hover:bg-slate-700 hover:text-white'
-              }`}
-              title="Editar tipo, etiqueta o eliminar enlace"
-            >
-              <SlidersHorizontal className="h-3 w-3" />
-              <span className="hidden sm:inline">Propiedades</span>
-            </button>
-          )}
-          {link && !link.derived && onDeleteLink && (
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => onDeleteLink(link.id)}
-              className="rounded-lg border border-red-500/35 bg-red-500/10 p-1 text-red-400 hover:bg-red-500/20 disabled:opacity-50"
-              title="Eliminar enlace"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setMinimized((m) => !m)}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
-            title={minimized ? 'Expandir panel' : 'Minimizar panel'}
-          >
-            <ChevronDown className={`h-4 w-4 transition-transform ${minimized ? 'rotate-180' : ''}`} />
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
-            title="Cerrar"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      </div>
-
-      {/* Barra inline de propiedades del enlace (solo cuando el usuario pulsa "Propiedades") */}
-      {!minimized && showProperties && link && (
-        <div className="flex flex-wrap items-center gap-3 border-b border-slate-800 bg-[#121723] px-4 py-2.5 text-xs">
-          {!link.derived && onUpdateLink ? (
-            <>
-              <div className="flex items-center gap-2">
-                <span className="text-slate-400">Tipo:</span>
-                <select
-                  value={linkKind}
-                  onChange={(e) => setLinkKind(e.target.value as LinkKind)}
-                  className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-white cursor-pointer"
-                >
-                  {(Object.keys(LINK_KIND_LABEL) as LinkKind[]).map((k) => (
-                    <option key={k} value={k}>
-                      {LINK_KIND_LABEL[k]}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex flex-1 min-w-[200px] items-center gap-2">
-                <span className="text-slate-400">Etiqueta:</span>
-                <input
-                  value={linkLabel}
-                  onChange={(e) => setLinkLabel(e.target.value)}
-                  placeholder="Ej. SFP1 · 10G / PtP 5.8 GHz"
-                  className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-white"
-                />
-              </div>
-              {linkDirty && (
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => onUpdateLink(link.id, { kind: linkKind, label: linkLabel.trim() || null })}
-                  className="btn-primary py-1 px-3 text-xs"
-                >
-                  <Save className="h-3.5 w-3.5" /> Guardar
-                </button>
-              )}
-            </>
-          ) : (
-            link.derived &&
-            onMaterializeLink && (
-              <div className="flex flex-wrap flex-1 items-center justify-between gap-2">
-                <span className="text-slate-400">
-                  Enlace automático generado por asignación de equipo. Guárdalo para editar su tipo o etiqueta.
-                </span>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => onMaterializeLink(link)}
-                  className="btn-secondary py-1 px-3 text-xs"
-                >
-                  <Activity className="h-3.5 w-3.5" /> Guardar como editable
-                </button>
-              </div>
-            )
-          )}
-        </div>
-      )}
+      <RfDockPropertiesSection
+        link={link}
+        linkDirty={linkDirty}
+        linkKind={linkKind}
+        linkLabel={linkLabel}
+        minimized={minimized}
+        onMaterializeLink={onMaterializeLink}
+        onUpdateLink={onUpdateLink}
+        saving={saving}
+        setLinkKind={setLinkKind}
+        setLinkLabel={setLinkLabel}
+        showProperties={showProperties}
+      />
 
       {!minimized && (
         <div className="overflow-y-auto overscroll-contain grid grid-cols-1 gap-2.5 sm:gap-3 p-2.5 sm:p-3 lg:grid-cols-[260px_1fr_260px]">
-          {/* Columna izquierda: AP / Origen */}
-          <div className="flex flex-col justify-between rounded-xl border border-slate-800 bg-[#131823] p-3 space-y-2.5">
-            <div className="space-y-1.5">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0 flex-1">
-                  <div className="text-[10px] uppercase tracking-wider text-slate-400">{source.kindLabel}</div>
-                  <div className="truncate text-sm font-bold text-white">{source.name}</div>
-                  {source.ip && <div className="font-mono text-[10px] text-sky-400">{source.ip}</div>}
-                </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  {onStartMoveNode && (
-                    <button
-                      type="button"
-                      onClick={() => onStartMoveNode(source.nodeType, source.nodeId, source.name)}
-                      className={`rounded-lg p-1.5 transition-colors ${
-                        movingNodeKey === source.id
-                          ? 'bg-sky-500/25 text-sky-300 ring-1 ring-sky-400/60'
-                          : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700 hover:text-white'
-                      }`}
-                      title={
-                        movingNodeKey === source.id
-                          ? 'Haz clic en el mapa para ubicar este extremo (Esc para cancelar)'
-                          : 'Mover ubicación en el mapa'
-                      }
-                    >
-                      <Move className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                  {onFocusNode && (
-                    <button
-                      type="button"
-                      onClick={() => onFocusNode(source.nodeType, source.nodeId)}
-                      className="rounded-lg bg-slate-800/80 p-1.5 text-slate-300 hover:bg-slate-700 hover:text-white"
-                      title="Centrar en este equipo"
-                    >
-                      <Crosshair className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                  <Link
-                    to={profileUrlFor(source.nodeType, source.nodeId)}
-                    className="rounded-lg bg-slate-800/80 p-1.5 text-slate-300 hover:bg-slate-700 hover:text-white"
-                    title="Abrir perfil"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </Link>
-                </div>
-              </div>
-              <div className="rounded-md bg-slate-900/80 px-2 py-1 font-mono text-[10px] text-slate-300">
-                {source.lat.toFixed(5)}, {source.lng.toFixed(5)}
-              </div>
-            </div>
+      <RfDockSourceColumnSection
+        azAB={azAB}
+        heightA={heightA}
+        movingNodeKey={movingNodeKey}
+        onFocusNode={onFocusNode}
+        onStartMoveNode={onStartMoveNode}
+        profile={profile}
+        setHeightA={setHeightA}
+        source={source}
+      />
 
-            <div className="grid grid-cols-3 gap-1.5 rounded-lg border border-slate-800/90 bg-slate-900/60 p-2 text-center">
-              <div>
-                <div className="text-[9px] uppercase text-slate-400">Azimut</div>
-                <div className="font-mono text-xs font-semibold text-white">{cardinalAzimuth(azAB)}</div>
-              </div>
-              <div>
-                <div className="text-[9px] uppercase text-slate-400">Tilt</div>
-                <div className="font-mono text-xs font-semibold text-white">{profile.tiltAB.toFixed(2)}°</div>
-              </div>
-              <div>
-                <div className="text-[9px] uppercase text-slate-400">Altura</div>
-                <div className="flex items-center justify-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setHeightA((h) => Math.max(2, h - 2))}
-                    className="rounded bg-slate-800 p-0.5 text-slate-300 hover:bg-slate-700"
-                  >
-                    <Minus className="h-2.5 w-2.5" />
-                  </button>
-                  <span className="font-mono text-xs font-semibold text-white">{heightA}m</span>
-                  <button
-                    type="button"
-                    onClick={() => setHeightA((h) => Math.min(120, h + 2))}
-                    className="rounded bg-slate-800 p-0.5 text-slate-300 hover:bg-slate-700"
-                  >
-                    <Plus className="h-2.5 w-2.5" />
-                  </button>
-                </div>
-              </div>
-            </div>
+      <RfDockChartSection
+        H={H}
+        W={W}
+        distanceM={distanceM}
+        fresnel1Path={fresnel1Path}
+        fresnel60Path={fresnel60Path}
+        fresnel60Stroke={fresnel60Stroke}
+        fresnelStroke={fresnelStroke}
+        hovered={hovered}
+        loadingElev={loadingElev}
+        noiseLabel={noiseLabel}
+        padL={padL}
+        padR={padR}
+        padT={padT}
+        plotW={plotW}
+        profile={profile}
+        rfNoiseDbm={rfNoiseDbm}
+        setHoverIdx={setHoverIdx}
+        setRfNoiseDbm={setRfNoiseDbm}
+        setShowLegend={setShowLegend}
+        showLegend={showLegend}
+        target={target}
+        targets={targets}
+        terrainPath={terrainPath}
+        terrainStroke={terrainStroke}
+        xOf={xOf}
+        yOf={yOf}
+        yTicks={yTicks}
+      />
 
-            <SignalModulationBar dbm={profile.signalA} />
-          </div>
-
-          {/* Columna central: Capacidad + Ruido RF + Gráfico SVG de Terreno y Fresnel */}
-          <div className="flex flex-col gap-2.5">
-            <div className="rounded-xl border border-slate-800 bg-[#131823] px-3.5 py-2.5 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-slate-200">Capacity</span>
-                <span className="font-mono text-sm font-bold text-white">
-                  {profile.cap.mbps} Mbps
-                  <span className="ml-1.5 text-[10px] font-normal text-sky-400">{profile.cap.modulation}</span>
-                </span>
-              </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                <div
-                  className="h-full rounded-full transition-all duration-300"
-                  style={{
-                    width: `${Math.max(8, Math.round(profile.cap.ratio * 100))}%`,
-                    background: 'linear-gradient(90deg, #1d4ed8 0%, #2563eb 25%, #38bdf8 100%)',
-                  }}
-                />
-              </div>
-              <div className="flex items-center gap-3 pt-0.5">
-                <span className="text-[11px] text-slate-400 shrink-0">RF Noise</span>
-                <input
-                  type="range"
-                  min={-95}
-                  max={-72}
-                  step={1}
-                  value={rfNoiseDbm}
-                  onChange={(e) => setRfNoiseDbm(Number(e.target.value))}
-                  className="flex-1 h-1 accent-white cursor-pointer"
-                />
-                <span className="text-[11px] font-mono text-slate-300 shrink-0 min-w-[92px] text-right">
-                  {noiseLabel}
-                </span>
-              </div>
-            </div>
-
-            <div className="relative flex-1 rounded-xl border border-slate-800 bg-[#18202c] px-2.5 pt-2 pb-1.5">
-              <div className="mb-0.5 flex items-center justify-between px-2">
-                <div className="flex flex-1 items-center gap-2 text-[11px] text-slate-300">
-                  <span className="h-px flex-1 bg-slate-600/80" />
-                  <span className="font-mono font-semibold text-white">
-                    {formatDistance(distanceM)}
-                    {loadingElev && <span className="ml-1.5 text-[10px] text-sky-400">(cargando terreno...)</span>}
-                  </span>
-                  <span className="h-px flex-1 bg-slate-600/80" />
-                </div>
-                <div className="relative ml-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowLegend((s) => !s)}
-                    className={`flex h-5 w-5 items-center justify-center rounded-full border transition-colors ${
-                      showLegend
-                        ? 'border-sky-400 bg-sky-500/20 text-sky-300'
-                        : 'border-sky-500/60 text-sky-400 hover:bg-sky-500/15'
-                    }`}
-                    title="Leyenda del perfil Fresnel"
-                  >
-                    <Info className="h-3 w-3" />
-                  </button>
-
-                  {showLegend && (
-                    <div className="absolute right-0 bottom-full mb-2 z-30 w-44 rounded-xl border border-slate-700 bg-[#181c24]/95 p-3 text-[11px] text-slate-200 shadow-2xl space-y-2">
-                      <div className="flex items-center gap-2.5">
-                        <span className="h-[1.5px] w-5 bg-slate-300" />
-                        <span>Line of Sight</span>
-                      </div>
-                      <div className="flex items-center gap-2.5">
-                        <span className="h-[2px] w-5 bg-blue-500" />
-                        <span>1st Fresnel Zone</span>
-                      </div>
-                      <div className="flex items-center gap-2.5">
-                        <span className="w-5 border-t-2 border-dashed border-sky-400" />
-                        <span>60% Clearance</span>
-                      </div>
-                      <div className="flex items-center gap-2.5">
-                        <span className="h-2.5 w-5 rounded-sm bg-slate-500" />
-                        <span>Terrain</span>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <svg
-                viewBox={`0 0 ${W} ${H}`}
-                className="h-[126px] w-full select-none"
-                onMouseLeave={() => setHoverIdx(null)}
-                onMouseMove={(e) => {
-                  const rect = e.currentTarget.getBoundingClientRect()
-                  const relX = ((e.clientX - rect.left) / rect.width) * W
-                  const t = Math.max(0, Math.min(1, (relX - padL) / plotW))
-                  setHoverIdx(Math.round(t * (SAMPLES - 1)))
-                }}
-              >
-                {yTicks.map((v) => {
-                  const y = yOf(v)
-                  return (
-                    <g key={v}>
-                      <line x1={padL} y1={y} x2={padL + 16} y2={y} stroke="#475569" strokeWidth={0.8} opacity={0.5} />
-                      <line x1={W - padR - 14} y1={y} x2={W - padR} y2={y} stroke="#475569" strokeWidth={0.8} opacity={0.6} />
-                      <text x={W - padR + 5} y={y + 3} className="fill-slate-400 text-[9px] font-mono">
-                        {Math.round(v)}m
-                      </text>
-                    </g>
-                  )
-                })}
-
-                <path d={terrainPath} fill="#4b5563" fillOpacity={0.52} />
-                <path d={terrainStroke} fill="none" stroke="#94a3b8" strokeWidth={1} strokeDasharray="1.5 1.5" />
-
-                <path d={fresnel1Path} fill={fresnelStroke} fillOpacity={0.14} stroke={fresnelStroke} strokeWidth={1.3} />
-                <path d={fresnel60Path} fill="none" stroke={fresnel60Stroke} strokeWidth={1.1} strokeDasharray="4 3" />
-
-                <line
-                  x1={xOf(0)}
-                  y1={yOf(profile.startAnt)}
-                  x2={xOf(1)}
-                  y2={yOf(profile.endAnt)}
-                  stroke="#e2e8f0"
-                  strokeWidth={1}
-                  opacity={0.85}
-                />
-
-                <line x1={xOf(0)} y1={yOf(profile.startGround)} x2={xOf(0)} y2={yOf(profile.startAnt)} stroke="#38bdf8" strokeWidth={1.6} />
-                <line x1={xOf(1)} y1={yOf(profile.endGround)} x2={xOf(1)} y2={yOf(profile.endAnt)} stroke="#38bdf8" strokeWidth={1.6} />
-
-                {hovered && (
-                  <g>
-                    <line
-                      x1={xOf(hovered.t)}
-                      y1={padT - 6}
-                      x2={xOf(hovered.t)}
-                      y2={H}
-                      stroke="#38bdf8"
-                      strokeWidth={1}
-                      strokeDasharray="3 3"
-                      opacity={0.75}
-                    />
-                    <circle cx={xOf(hovered.t)} cy={yOf(hovered.terrain)} r={3} fill="#94a3b8" />
-                    <circle cx={xOf(hovered.t)} cy={yOf(hovered.los)} r={3} fill="#38bdf8" />
-                  </g>
-                )}
-
-                <circle cx={xOf(0)} cy={yOf(profile.startAnt)} r={8.5} fill="#ffffff" stroke="#3b82f6" strokeWidth={2} />
-                <circle cx={xOf(0)} cy={yOf(profile.startAnt) - 2} r={1.6} fill="#2563eb" />
-                <circle cx={xOf(0) - 2.4} cy={yOf(profile.startAnt) + 2} r={1.6} fill="#2563eb" />
-                <circle cx={xOf(0) + 2.4} cy={yOf(profile.startAnt) + 2} r={1.6} fill="#2563eb" />
-
-                <circle cx={xOf(1)} cy={yOf(profile.endAnt)} r={8.5} fill="#ffffff" stroke="#3b82f6" strokeWidth={2} />
-                <text x={xOf(1)} y={yOf(profile.endAnt) + 3.2} textAnchor="middle" className="fill-blue-600 text-[9px] font-bold">
-                  {targets.findIndex((t) => t.id === target.id) + 1}
-                </text>
-              </svg>
-
-              {hovered && (
-                <div className="pointer-events-none absolute left-3 top-8 rounded-md border border-slate-700 bg-slate-950/90 px-2 py-1 font-mono text-[10px] text-slate-200 shadow-lg">
-                  {formatDistance(hovered.distM)} · Terreno {Math.round(hovered.terrain)}m · Haz {Math.round(hovered.los)}m · Despeje{' '}
-                  {(hovered.los - hovered.terrain).toFixed(1)}m
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Columna derecha: Estación / Cliente / Destino */}
-          <div className="flex flex-col justify-between rounded-xl border border-slate-800 bg-[#131823] p-3 space-y-2.5">
-            <div className="space-y-1.5">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-slate-400">
-                    <Wifi className="h-3 w-3 text-teal-400" />
-                    <span>{target.kindLabel}</span>
-                  </div>
-                  {targets.length > 1 ? (
-                    <select
-                      value={target.id}
-                      onChange={(e) => onSelectTargetId(e.target.value)}
-                      className="mt-0.5 w-full rounded bg-slate-900 px-1.5 py-0.5 text-xs font-bold text-white border border-slate-700 cursor-pointer"
-                    >
-                      {targets.map((t, idx) => (
-                        <option key={t.id} value={t.id}>
-                          #{idx + 1} · {t.name}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <div className="truncate text-sm font-bold text-white">{target.name}</div>
-                  )}
-                  {target.ip && <div className="font-mono text-[10px] text-teal-400">{target.ip}</div>}
-                </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  {onStartMoveNode && (
-                    <button
-                      type="button"
-                      onClick={() => onStartMoveNode(target.nodeType, target.nodeId, target.name)}
-                      className={`rounded-lg p-1.5 transition-colors ${
-                        movingNodeKey === target.id
-                          ? 'bg-sky-500/25 text-sky-300 ring-1 ring-sky-400/60'
-                          : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700 hover:text-white'
-                      }`}
-                      title={
-                        movingNodeKey === target.id
-                          ? 'Haz clic en el mapa para ubicar este extremo (Esc para cancelar)'
-                          : 'Mover ubicación en el mapa'
-                      }
-                    >
-                      <Move className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                  {onFocusNode && (
-                    <button
-                      type="button"
-                      onClick={() => onFocusNode(target.nodeType, target.nodeId)}
-                      className="rounded-lg bg-slate-800/80 p-1.5 text-slate-300 hover:bg-slate-700 hover:text-white"
-                      title="Centrar en este equipo"
-                    >
-                      <Crosshair className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                  <Link
-                    to={profileUrlFor(target.nodeType, target.nodeId)}
-                    className="rounded-lg bg-slate-800/80 p-1.5 text-slate-300 hover:bg-slate-700 hover:text-white"
-                    title="Abrir perfil"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </Link>
-                </div>
-              </div>
-              <div className="rounded-md bg-slate-900/80 px-2 py-1 font-mono text-[10px] text-slate-300">
-                {target.lat.toFixed(5)}, {target.lng.toFixed(5)}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 gap-1.5 rounded-lg border border-slate-800/90 bg-slate-900/60 p-2 text-center">
-              <div>
-                <div className="text-[9px] uppercase text-slate-400">Altura</div>
-                <div className="flex items-center justify-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setHeightB((h) => Math.max(2, h - 2))}
-                    className="rounded bg-slate-800 p-0.5 text-slate-300 hover:bg-slate-700"
-                  >
-                    <Minus className="h-2.5 w-2.5" />
-                  </button>
-                  <span className="font-mono text-xs font-semibold text-white">{heightB}m</span>
-                  <button
-                    type="button"
-                    onClick={() => setHeightB((h) => Math.min(120, h + 2))}
-                    className="rounded bg-slate-800 p-0.5 text-slate-300 hover:bg-slate-700"
-                  >
-                    <Plus className="h-2.5 w-2.5" />
-                  </button>
-                </div>
-              </div>
-              <div>
-                <div className="text-[9px] uppercase text-slate-400">Tilt</div>
-                <div className="font-mono text-xs font-semibold text-white">{profile.tiltBA.toFixed(2)}°</div>
-              </div>
-              <div>
-                <div className="text-[9px] uppercase text-slate-400">Azimut</div>
-                <div className="font-mono text-xs font-semibold text-white">{cardinalAzimuth(azBA)}</div>
-              </div>
-            </div>
-
-            <SignalModulationBar dbm={profile.signalB} />
-          </div>
+      <RfDockTargetColumnSection
+        azBA={azBA}
+        heightB={heightB}
+        movingNodeKey={movingNodeKey}
+        onFocusNode={onFocusNode}
+        onSelectTargetId={onSelectTargetId}
+        onStartMoveNode={onStartMoveNode}
+        profile={profile}
+        setHeightB={setHeightB}
+        target={target}
+        targets={targets}
+      />
         </div>
       )}
     </div>

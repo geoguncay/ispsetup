@@ -7,40 +7,27 @@ import { useQuery } from '@tanstack/react-query'
 import { Loader2, RefreshCw } from 'lucide-react'
 import api from '@/services/api'
 import { useAuthStore } from '@/stores/authStore'
-import { ApFormModal, PtpFormModal, type ApFormValues, type PtpFormValues } from './radio/RadioNodeModals'
+import { WorkspaceTopBarSection } from './workspace/sections/WorkspaceTopBarSection'
+import { WorkspaceFiltersSection } from './workspace/sections/WorkspaceFiltersSection'
+import { WorkspaceStageSection } from './workspace/sections/WorkspaceStageSection'
+import { WorkspaceInspectorSection } from './workspace/sections/WorkspaceInspectorSection'
+import { WorkspaceRfDockSection } from './workspace/sections/WorkspaceRfDockSection'
+import { WorkspaceOverlaysSection } from './workspace/sections/WorkspaceOverlaysSection'
+import { WorkspaceApModalsSection } from './workspace/sections/WorkspaceApModalsSection'
+import { WorkspaceViewsModalSection } from './workspace/sections/WorkspaceViewsModalSection'
+import { WorkspaceExportSection } from './workspace/sections/WorkspaceExportSection'
 import { useMapSnapshot } from './hooks/useMapSnapshot'
-import { useMapViews, type MapViewPayload } from './hooks/useMapViews'
+import { useMapViews } from './hooks/useMapViews'
 import { useCanvasTheme, useMapTheme } from './hooks/useCanvasTheme'
 import { persistMapPreferences, readStoredMapPreferences } from './hooks/useMapPreferences'
 import { filterSnapshot } from './utils/filterSnapshot'
 import { buildLayerDevices, extractApiError, mergeFilters, nodeHasCoordinates } from './utils/mapHelpers'
 import { buildRfProfileData } from './utils/rfProfileData'
-import { TopCommandBar } from './components/TopCommandBar'
-import { FiltersPanel } from './components/FiltersPanel'
-import { InspectorPanel } from './components/InspectorPanel'
-import { ViewsModal } from './components/ViewsModal'
-import { ExportModal } from './components/ExportModal'
-import { PresentationHud } from './components/PresentationHud'
-import { RfLinkProfileDock } from './components/RfLinkProfileDock'
-import { TopologyCanvas } from './canvas/TopologyCanvas'
-import { GeoMapView, type GeoTool, type MovingNodeTarget } from './geo/GeoMapView'
+import { type MovingNodeTarget } from './geo/GeoMapView'
 import type { SectorCoveragePatch } from './geo/SectorCoverageLayer'
-import {
-  DEFAULT_FILTERS,
-  makeNodeKey,
-  type LinkKind,
-  type MapFiltersState,
-  type MapStyle,
-  type MapViewItem,
-  type MediumFilter,
-  type NodeRef,
-  type NodeType,
-  type SelectionTarget,
-  type SnapshotAccessPoint,
-  type SnapshotLink,
-  type ViewMode,
-} from './types'
-
+import { DEFAULT_FILTERS, makeNodeKey, type MapFiltersState, type MapStyle, type MapViewItem, type MediumFilter, type NodeType, type SelectionTarget, type ViewMode } from './types'
+import { useGeoDraftFlow } from './workspace/useGeoDraftFlow'
+import { useMapMutations } from './workspace/useMapMutations'
 interface Props {
   initialMedium?: MediumFilter
   initialMode?: ViewMode
@@ -90,13 +77,8 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
 
   // Estado de edición geográfica (AP / PtP / mover nodo)
-  const [geoTool, setGeoTool] = useState<GeoTool>('select')
   const [movingNode, setMovingNode] = useState<MovingNodeTarget | null>(null)
-  const [draftApPos, setDraftApPos] = useState<{ lat: number; lng: number } | null>(null)
-  const [draftStationPos, setDraftStationPos] = useState<{ lat: number; lng: number } | null>(null)
-  const [editingAp, setEditingAp] = useState<SnapshotAccessPoint | null>(null)
   const [liveCoverage, setLiveCoverage] = useState<Record<string, SectorCoveragePatch>>({})
-  const [modalError, setModalError] = useState<string | null>(null)
 
   const workspaceRef = useRef<HTMLDivElement>(null)
   const stageRef = useRef<HTMLDivElement>(null)
@@ -113,6 +95,26 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
   const showToast = useCallback((kind: 'ok' | 'err', text: string) => {
     setToast({ kind, text })
   }, [])
+
+  const {
+    geoTool,
+    setGeoTool,
+    draftApPos,
+    setDraftApPos,
+    draftStationPos,
+    setDraftStationPos,
+    editingAp,
+    setEditingAp,
+    modalError,
+    setModalError,
+    cancelDrafts,
+    handleQuickAddAp,
+    handleQuickAddPtp,
+    handleGeoMapClick,
+    handleSaveNewAp,
+    handleSaveNewPtp,
+    handleSaveEditAp,
+  } = useGeoDraftFlow(snap, showToast)
 
   useEffect(() => {
     if (!toast) return
@@ -204,7 +206,7 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [movingNode, geoTool, draftStationPos])
+  }, [movingNode, geoTool, draftStationPos, setDraftApPos, setDraftStationPos, setModalError, setGeoTool])
 
   // Salir de presentación con Escape o al salir de Fullscreen del navegador
   useEffect(() => {
@@ -344,222 +346,16 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
     }
   }
 
-  // Mutaciones de enlaces y nodos
-  const handleCreateLink = useCallback(
-    (source: NodeRef, target: NodeRef, kind: LinkKind) => {
-      snap.createLink.mutate(
-        {
-          kind,
-          source_type: source.type,
-          source_id: source.id,
-          target_type: target.type,
-          target_id: target.id,
-        },
-        {
-          onSuccess: (created) => {
-            setSelection({ kind: 'link', id: created.id })
-            showToast('ok', 'Conexión creada')
-          },
-          onError: (err) => showToast('err', extractApiError(err, 'No se pudo crear el enlace')),
-        },
-      )
-    },
-    [snap.createLink, showToast],
-  )
-
-  const handleUpdateLink = useCallback(
-    (id: string, patch: { kind?: LinkKind; label?: string | null }) => {
-      snap.updateLink.mutate(
-        { id, ...patch },
-        {
-          onSuccess: () => showToast('ok', 'Enlace actualizado'),
-          onError: (err) => showToast('err', extractApiError(err, 'No se pudo actualizar el enlace')),
-        },
-      )
-    },
-    [snap.updateLink, showToast],
-  )
-
-  const handleDeleteLink = useCallback(
-    (id: string) => {
-      snap.deleteLink.mutate(id, {
-        onSuccess: () => {
-          setSelection((cur) => (cur?.kind === 'link' && cur.id === id ? null : cur))
-          showToast('ok', 'Enlace eliminado')
-        },
-        onError: (err) => showToast('err', extractApiError(err, 'No se pudo eliminar el enlace')),
-      })
-    },
-    [snap.deleteLink, showToast],
-  )
-
-  const handleMaterializeLink = useCallback(
-    (link: SnapshotLink) => {
-      handleCreateLink(
-        { type: link.source_type, id: link.source_id },
-        { type: link.target_type, id: link.target_id },
-        link.kind,
-      )
-    },
-    [handleCreateLink],
-  )
-
-  const handleMoveLocation = useCallback(
-    (type: NodeType, id: string, latitude: number, longitude: number, onSettled?: () => void) => {
-      snap.moveLocation.mutate(
-        { type, id, latitude, longitude },
-        {
-          onSuccess: () => showToast('ok', 'Ubicación actualizada'),
-          onError: (err) => showToast('err', extractApiError(err, 'No se pudo mover la ubicación')),
-          onSettled,
-        },
-      )
-    },
-    [snap.moveLocation, showToast],
-  )
-
-  const handlePreviewApCoverage = useCallback((id: string, patch: SectorCoveragePatch) => {
-    setLiveCoverage((prev) => ({ ...prev, [id]: patch }))
-  }, [])
-
-  const handleUpdateApCoverage = useCallback(
-    (
-      id: string,
-      patch: { rotation_deg?: number; beamwidth_deg?: number; coverage_radius_m?: number; antenna_height_m?: number | null },
-      onSettled?: () => void,
-    ) => {
-      snap.updateAp.mutate(
-        { id, ...patch },
-        {
-          onSuccess: () => showToast('ok', 'Parámetros del AP actualizados'),
-          onError: (err) => showToast('err', extractApiError(err, 'No se pudo actualizar el AP')),
-          onSettled: () => {
-            setLiveCoverage((prev) => {
-              if (!(id in prev)) return prev
-              const next = { ...prev }
-              delete next[id]
-              return next
-            })
-            onSettled?.()
-          },
-        },
-      )
-    },
-    [snap.updateAp, showToast],
-  )
-
-  const handleDeleteAp = useCallback(
-    (ap: SnapshotAccessPoint) => {
-      if (!window.confirm(`¿Eliminar el equipo "${ap.name}" y sus enlaces?`)) return
-      snap.deleteAp.mutate(ap.id, {
-        onSuccess: () => {
-          setSelection(null)
-          setEditingAp(null)
-          showToast('ok', 'AP eliminado')
-        },
-        onError: (err) => showToast('err', extractApiError(err, 'No se pudo eliminar el AP')),
-      })
-    },
-    [snap.deleteAp, showToast],
-  )
-
-  // Flujo de creación de AP / PtP sobre el mapa geográfico
-  const cancelDrafts = () => {
-    setDraftApPos(null)
-    setDraftStationPos(null)
-    setModalError(null)
-    setGeoTool('select')
-  }
-
-  const handleQuickAddAp = (lat: number, lng: number) => {
-    setModalError(null)
-    setDraftStationPos(null)
-    setGeoTool('add-ap')
-    setDraftApPos({ lat, lng })
-  }
-
-  const handleQuickAddPtp = (lat: number, lng: number) => {
-    setModalError(null)
-    setDraftStationPos(null)
-    setGeoTool('add-ptp')
-    setDraftApPos({ lat, lng })
-  }
-
-  const handleGeoMapClick = (lat: number, lng: number) => {
-    if (geoTool === 'add-ap') {
-      setDraftApPos({ lat, lng })
-    } else if (geoTool === 'add-ptp') {
-      if (!draftApPos) setDraftApPos({ lat, lng })
-      else if (!draftStationPos) setDraftStationPos({ lat, lng })
-    }
-  }
-
-  const handleSaveNewAp = (v: ApFormValues) => {
-    if (!draftApPos) return
-    snap.createAp.mutate(
-      {
-        name: v.name,
-        latitude: draftApPos.lat,
-        longitude: draftApPos.lng,
-        ip: v.ip,
-        frequency_mhz: v.frequency_mhz,
-        channel_width_mhz: v.channel_width_mhz,
-        rotation_deg: v.rotation_deg,
-        antenna_height_m: v.antenna_height_m,
-        connect_to: v.connect_to,
-      },
-      {
-        onSuccess: () => {
-          cancelDrafts()
-          showToast('ok', `AP "${v.name}" creado`)
-        },
-        onError: (err) => setModalError(extractApiError(err, 'No se pudo crear el AP')),
-      },
-    )
-  }
-
-  const handleSaveNewPtp = (v: PtpFormValues) => {
-    if (!draftApPos || !draftStationPos) return
-    snap.createPtp.mutate(
-      {
-        ap: { ...v.ap, latitude: draftApPos.lat, longitude: draftApPos.lng },
-        station: { ...v.station, latitude: draftStationPos.lat, longitude: draftStationPos.lng },
-        frequency_mhz: v.frequency_mhz,
-        channel_width_mhz: v.channel_width_mhz,
-        connect_to: v.connect_to,
-      },
-      {
-        onSuccess: () => {
-          cancelDrafts()
-          showToast('ok', `Enlace PtP "${v.ap.name} ↔ ${v.station.name}" creado`)
-        },
-        onError: (err) => setModalError(extractApiError(err, 'No se pudo crear el enlace PtP')),
-      },
-    )
-  }
-
-  const handleSaveEditAp = (v: ApFormValues) => {
-    if (!editingAp) return
-    snap.updateAp.mutate(
-      {
-        id: editingAp.id,
-        name: v.name,
-        ip: v.ip,
-        frequency_mhz: v.frequency_mhz,
-        channel_width_mhz: v.channel_width_mhz,
-        rotation_deg: v.rotation_deg,
-        antenna_height_m: v.antenna_height_m,
-      },
-      {
-        onSuccess: () => {
-          setEditingAp(null)
-          setModalError(null)
-          showToast('ok', `AP "${v.name}" actualizado`)
-        },
-        onError: (err) => setModalError(extractApiError(err, 'No se pudo actualizar el AP')),
-      },
-    )
-  }
+  const {
+    handleCreateLink,
+    handleUpdateLink,
+    handleDeleteLink,
+    handleMaterializeLink,
+    handleMoveLocation,
+    handlePreviewApCoverage,
+    handleUpdateApCoverage,
+    handleDeleteAp,
+  } = useMapMutations({ snap, showToast, setSelection, setEditingAp, setLiveCoverage })
 
   const modalRouters = useMemo(
     () => (snap.snapshot?.routers ?? []).map((r) => ({ id: r.id, name: r.name, latitude: r.latitude, longitude: r.longitude })),
@@ -637,358 +433,188 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
           : 'relative h-full w-full overflow-hidden bg-[#070b14]'
       }
     >
-      {/* Barra superior NOC o HUD de Presentación */}
-      {presentation ? (
-        <PresentationHud
-          companyName={companyName}
-          activeView={activeView}
-          views={viewsApi.views}
-          viewMode={viewMode}
-          filtered={filtered}
-          generatedAt={snap.snapshot?.generated_at}
-          onSelectView={applyView}
-          onViewModeChange={setViewMode}
-          onExit={exitPresentation}
-        />
-      ) : (
-        <TopCommandBar
-          snapshot={snap.snapshot}
-          filtered={filtered}
-          viewMode={viewMode}
-          onViewModeChange={setViewMode}
-          views={viewsApi.views}
-          activeView={activeView}
-          hasUnsavedLayout={hasUnsavedLayout}
-          onSelectView={applyView}
-          onQuickSaveView={handleQuickSaveView}
-          onOpenViewsModal={() => setViewsModalOpen(true)}
-          onOpenExportModal={() => setExportModalOpen(true)}
-          onEnterPresentation={enterPresentation}
-          filters={filters}
-          onFiltersChange={setFilters}
-          hideMediumFilter={initialMedium !== 'all'}
-          defaultMedium={initialMedium}
-          filtersOpen={filtersOpen}
-          onToggleFilters={() => {
-            setFiltersOpen((v) => {
-              return !v
-            })
-          }}
-          activeLayerCount={activeLayerCount}
-          editing={editing}
-          onToggleEditing={() => {
-            setEditing((e) => {
-              if (e) cancelDrafts()
-              return !e
-            })
-          }}
-          fetching={snap.isFetching}
-          onRefresh={() => snap.refetch()}
-          onFocusNode={handleFocusNode}
-        />
-      )}
-
-      {/* Panel flotante de filtros y capas */}
-      {!presentation && (
-        <FiltersPanel
-          open={filtersOpen}
-          onClose={() => setFiltersOpen(false)}
-          filters={filters}
-          onChange={handleVisualFiltersChange}
-          mapStyle={mapStyle}
-          onMapStyleChange={handleMapStyleChange}
-          viewMode={viewMode}
-          counts={counts}
-          layerDevices={layerDevices}
-          onAutoLayout={handleAutoLayout}
-          hasCustomPositions={Object.keys(savedPositions).length > 0}
-        />
-      )}
-
-      {/* Escenario principal (capturado por ExportModal) */}
-      <div
-        ref={stageRef}
-        className={`h-full w-full ${
-          viewMode === 'split' ? 'grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-border/70' : ''
-        }`}
-      >
-        {(viewMode === 'map' || viewMode === 'split') && (
-          <div className="relative h-full w-full min-h-0 min-w-0">
-            {viewMode === 'split' && !presentation && (
-              <div className="pointer-events-none absolute bottom-3 right-3 z-[450] rounded-md border border-border/60 bg-background/80 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground backdrop-blur-sm">
-                Mapa Geográfico
-              </div>
-            )}
-            <GeoMapView
-              filtered={filtered}
-              filters={filters}
-              onToggleInvertSectorPalette={() =>
-                handleVisualFiltersChange({
-                  ...filters,
-                  sectorInvertPalette: !filters.sectorInvertPalette,
-                })
-              }
-              mapStyle={mapStyle}
-              mapTheme={mapTheme}
-              onMapThemeChange={setMapTheme}
-              isLight={mapIsLight}
-              editing={editing}
-              presentation={presentation}
-              selection={selection}
-              onSelect={handleSelectTarget}
-              onMoveLocation={handleMoveLocation}
-              onStartMoveNode={handleStartMoveNode}
-              liveCoverage={liveCoverage}
-              onPreviewApCoverage={handlePreviewApCoverage}
-              onUpdateApCoverage={handleUpdateApCoverage}
-              movingNode={movingNode}
-              onCancelMoving={() => setMovingNode(null)}
-              geoTool={geoTool}
-              ptpDraftAp={draftApPos}
-              ptpDraftStation={draftStationPos}
-              onMapClick={handleGeoMapClick}
-              onQuickAddAp={handleQuickAddAp}
-              onQuickAddPtp={handleQuickAddPtp}
-              focusTarget={focusTarget}
-              filterFitKey={filterFitKey}
-              fallbackFitPoint={selectedSiteCoord}
-              isAdmin={isAdmin}
-            />
-          </div>
-        )}
-
-        {(viewMode === 'topology' || viewMode === 'split') && (
-          <div className="relative h-full w-full min-h-0 min-w-0">
-            {viewMode === 'split' && !presentation && (
-              <div className="pointer-events-none absolute top-[68px] left-3 z-20 rounded-md border border-border/60 bg-background/80 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground backdrop-blur-sm">
-                Lienzo de Topología
-              </div>
-            )}
-            <TopologyCanvas
-              filtered={filtered}
-              filters={filters}
-              canvasTheme={canvasTheme}
-              isLight={canvasIsLight}
-              onCanvasThemeChange={setCanvasTheme}
-              editing={editing}
-              presentation={presentation}
-              selection={selection}
-              onSelect={handleSelectTarget}
-              savedPositions={savedPositions}
-              onPositionsChange={handlePositionsChange}
-              onCreateLink={handleCreateLink}
-              onDeleteLink={handleDeleteLink}
-              focusTarget={focusTarget}
-              filterFitKey={filterFitKey}
-              layoutNonce={layoutNonce}
-              onRequestAutoLayout={handleAutoLayout}
-            />
-          </div>
-        )}
-      </div>
-
-      {/* Inspector lateral derecho (en móvil: bottom sheet; oculto si Capas está abierto) */}
-      {!presentation && !showRfDock && !filtersOpen && (
-        <InspectorPanel
-          selection={selection}
-          snapshot={snap.snapshot}
-          editing={editing}
-          onClose={() => setSelection(null)}
-          onFocusNode={handleFocusNode}
-          liveCoverage={liveCoverage}
-          onPreviewApCoverage={handlePreviewApCoverage}
-          onUpdateApCoverage={handleUpdateApCoverage}
-          onEditAp={(ap) => setEditingAp(ap)}
-          onDeleteAp={handleDeleteAp}
-          onUpdateLink={handleUpdateLink}
-          onDeleteLink={handleDeleteLink}
-          onMaterializeLink={handleMaterializeLink}
-          canOpenRfProfile={Boolean(rfProfileData)}
-          movingNodeKey={movingNode ? makeNodeKey(movingNode.type, movingNode.id) : null}
-          isAdmin={isAdmin}
-          onStartMoveNode={handleStartMoveNode}
-          onOpenRfProfile={() => {
-            if (!rfProfileData) return
-            setRfDockDismissedKey(null)
-            setRfDockForcedKey(rfProfileData.selectionKey)
-            if (viewMode === 'topology') setViewMode('split')
-          }}
-          saving={
-            snap.updateAp.isPending ||
-            snap.deleteAp.isPending ||
-            snap.createLink.isPending ||
-            snap.updateLink.isPending ||
-            snap.deleteLink.isPending
-          }
-        />
-      )}
-
-      {/* Ventana unificada de Perfil RF, Elevación, Zona de Fresnel y propiedades del enlace */}
-      {showRfDock && rfProfileData && (
-        <RfLinkProfileDock
-          source={rfProfileData.source}
-          targets={rfProfileData.targets}
-          link={rfProfileData.link}
-          saving={snap.updateLink.isPending || snap.deleteLink.isPending || snap.createLink.isPending}
-          onFocusNode={handleFocusNode}
-          movingNodeKey={movingNode ? makeNodeKey(movingNode.type, movingNode.id) : null}
-          onStartMoveNode={handleStartMoveNode}
-          onUpdateLink={handleUpdateLink}
-          onDeleteLink={handleDeleteLink}
-          onMaterializeLink={handleMaterializeLink}
-          onBackToInspector={
-            rfProfileData.fromNode
-              ? () => {
-                  setRfDockForcedKey(null)
-                  setRfDockDismissedKey(rfProfileData.selectionKey)
-                }
-              : undefined
-          }
-          onClose={() => {
-            setRfDockForcedKey(null)
-            if (rfProfileData.fromNode) {
-              setRfDockDismissedKey(rfProfileData.selectionKey)
-            } else {
-              setSelection(null)
-            }
-          }}
-        />
-      )}
-
-      {/* Aviso interactivo para trazado PtP */}
-      {!presentation && geoTool === 'add-ptp' && !draftStationPos && (
-        <div className="absolute top-[60px] sm:top-[68px] left-1/2 z-[560] -translate-x-1/2 flex flex-wrap items-center justify-center gap-2 w-[calc(100%-1.5rem)] sm:w-auto max-w-md rounded-2xl sm:rounded-full border border-teal-500/40 bg-slate-950/90 px-3.5 sm:px-4 py-1.5 text-center sm:text-left text-xs font-medium text-teal-200 shadow-lg backdrop-blur-md">
-          <span>
-            {!draftApPos
-              ? 'Paso 1/2: Haz clic en el mapa para ubicar el AP del enlace PtP.'
-              : 'Paso 2/2: Haz clic en el mapa para ubicar la antena estación.'}
-          </span>
-          <button
-            type="button"
-            onClick={cancelDrafts}
-            className="rounded-full bg-teal-500/20 px-2 py-0.5 text-[11px] font-semibold text-teal-100 hover:bg-teal-500/35 transition-colors"
-          >
-            Cancelar (Esc)
-          </button>
-        </div>
-      )}
-
-      {/* Notificación discreta (toast) */}
-      {toast && (
-        <div
-          className={`fixed bottom-5 right-5 z-[1100] rounded-xl border px-4 py-2.5 text-xs font-medium shadow-2xl backdrop-blur-md animate-fade-in ${
-            toast.kind === 'ok'
-              ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
-              : 'border-red-500/40 bg-red-500/15 text-red-200'
-          }`}
-        >
-          {toast.text}
-        </div>
-      )}
-
-      {/* Modales de alta/edición AP y PtP */}
-      {geoTool === 'add-ap' && draftApPos && (
-        <ApFormModal
-          pos={draftApPos}
-          routers={modalRouters}
-          accessPoints={modalAps}
-          saving={snap.createAp.isPending}
-          error={modalError}
-          onClose={cancelDrafts}
-          onSave={handleSaveNewAp}
-        />
-      )}
-
-      {geoTool === 'add-ptp' && draftApPos && draftStationPos && (
-        <PtpFormModal
-          apPos={draftApPos}
-          stationPos={draftStationPos}
-          routers={modalRouters}
-          accessPoints={modalAps}
-          saving={snap.createPtp.isPending}
-          error={modalError}
-          onClose={cancelDrafts}
-          onSave={handleSaveNewPtp}
-        />
-      )}
-
-      {editingAp && (
-        <ApFormModal
-          key={editingAp.id}
-          pos={{ lat: editingAp.latitude ?? 0, lng: editingAp.longitude ?? 0 }}
-          initial={{
-            name: editingAp.name,
-            ip: editingAp.ip,
-            frequency_mhz: editingAp.frequency_mhz,
-            channel_width_mhz: editingAp.channel_width_mhz,
-            rotation_deg: editingAp.rotation_deg,
-            antenna_height_m: editingAp.antenna_height_m,
-          }}
-          excludeApIds={[editingAp.id]}
-          routers={modalRouters}
-          accessPoints={modalAps}
-          saving={snap.updateAp.isPending || snap.deleteAp.isPending}
-          error={modalError}
-          onClose={() => {
-            setEditingAp(null)
-            setModalError(null)
-          }}
-          onSave={handleSaveEditAp}
-          onDelete={() => handleDeleteAp(editingAp)}
-        />
-      )}
-
-      {/* Modal de vistas y presentaciones */}
-      <ViewsModal
-        open={viewsModalOpen}
-        onClose={() => setViewsModalOpen(false)}
-        views={viewsApi.views}
+      <WorkspaceTopBarSection
+        activeLayerCount={activeLayerCount}
         activeView={activeView}
-        snapshot={snap.snapshot}
-        currentMode={viewMode}
-        currentMapStyle={mapStyle}
-        currentFilters={filters}
-        currentPositions={savedPositions}
-        saving={viewsApi.createView.isPending || viewsApi.updateView.isPending || viewsApi.deleteView.isPending}
-        onLoadView={applyView}
-        onCreateView={async (payload: MapViewPayload) => {
-          const created = await viewsApi.createView.mutateAsync(payload)
-          applyView(created)
-          showToast('ok', `Vista "${created.name}" guardada`)
-        }}
-        onUpdateView={async (id, payload) => {
-          const updated = await viewsApi.updateView.mutateAsync({ id, ...payload })
-          if (activeView?.id === id) setActiveView(updated)
-          showToast('ok', 'Vista actualizada')
-        }}
-        onDeleteView={async (id) => {
-          await viewsApi.deleteView.mutateAsync(id)
-          if (activeView?.id === id) applyView(null)
-          showToast('ok', 'Vista eliminada')
-        }}
+        applyView={applyView}
+        cancelDrafts={cancelDrafts}
+        companyName={companyName}
+        editing={editing}
+        setEditing={setEditing}
+        enterPresentation={enterPresentation}
+        exitPresentation={exitPresentation}
+        filtered={filtered}
+        filters={filters}
+        setFilters={setFilters}
+        filtersOpen={filtersOpen}
+        setFiltersOpen={setFiltersOpen}
+        handleFocusNode={handleFocusNode}
+        handleQuickSaveView={handleQuickSaveView}
+        hasUnsavedLayout={hasUnsavedLayout}
+        presentation={presentation}
+        setExportModalOpen={setExportModalOpen}
+        setViewMode={setViewMode}
+        setViewsModalOpen={setViewsModalOpen}
+        snap={snap}
+        viewMode={viewMode}
+        viewsApi={viewsApi}
+        initialMedium={initialMedium}
       />
 
-      {/* Modal de exportación PNG / SVG / PDF / KMZ */}
-      <ExportModal
-        open={exportModalOpen}
-        onClose={() => setExportModalOpen(false)}
-        stageRef={stageRef}
-        companyName={companyName}
-        defaultTitle={activeView ? activeView.name : `${companyName} — Topología de Red`}
+      <WorkspaceFiltersSection
+        filters={filters}
+        filtersOpen={filtersOpen}
+        setFiltersOpen={setFiltersOpen}
+        presentation={presentation}
         viewMode={viewMode}
-        statsSummary={statsSummary}
+        counts={counts}
+        handleAutoLayout={handleAutoLayout}
+        handleMapStyleChange={handleMapStyleChange}
+        handleVisualFiltersChange={handleVisualFiltersChange}
+        layerDevices={layerDevices}
+        mapStyle={mapStyle}
+        savedPositions={savedPositions}
+      />
+
+      <WorkspaceStageSection
+        editing={editing}
         filtered={filtered}
-        sites={
-          filters.siteId
-            ? (snap.snapshot?.sites ?? []).filter((s) => s.id === filters.siteId)
-            : (snap.snapshot?.sites ?? [])
-        }
-        defaultIncludeSectors={filters.showSectors}
-        backgroundColor={
-          (viewMode === 'topology' && canvasIsLight) || (viewMode === 'map' && mapIsLight)
-            ? '#f1f5f9'
-            : '#070b14'
-        }
+        filters={filters}
+        presentation={presentation}
+        viewMode={viewMode}
+        handleAutoLayout={handleAutoLayout}
+        handleVisualFiltersChange={handleVisualFiltersChange}
+        mapStyle={mapStyle}
+        savedPositions={savedPositions}
+        canvasIsLight={canvasIsLight}
+        canvasTheme={canvasTheme}
+        setCanvasTheme={setCanvasTheme}
+        draftApPos={draftApPos}
+        draftStationPos={draftStationPos}
+        filterFitKey={filterFitKey}
+        focusTarget={focusTarget}
+        geoTool={geoTool}
+        handleCreateLink={handleCreateLink}
+        handleDeleteLink={handleDeleteLink}
+        handleGeoMapClick={handleGeoMapClick}
+        handleQuickAddAp={handleQuickAddAp}
+        handleQuickAddPtp={handleQuickAddPtp}
+        handleMoveLocation={handleMoveLocation}
+        handlePositionsChange={handlePositionsChange}
+        handlePreviewApCoverage={handlePreviewApCoverage}
+        handleSelectTarget={handleSelectTarget}
+        handleStartMoveNode={handleStartMoveNode}
+        handleUpdateApCoverage={handleUpdateApCoverage}
+        isAdmin={isAdmin}
+        layoutNonce={layoutNonce}
+        liveCoverage={liveCoverage}
+        mapIsLight={mapIsLight}
+        mapTheme={mapTheme}
+        setMapTheme={setMapTheme}
+        movingNode={movingNode}
+        setMovingNode={setMovingNode}
+        selectedSiteCoord={selectedSiteCoord}
+        selection={selection}
+        stageRef={stageRef}
+      />
+
+      <WorkspaceInspectorSection
+        editing={editing}
+        filtersOpen={filtersOpen}
+        handleFocusNode={handleFocusNode}
+        presentation={presentation}
+        setViewMode={setViewMode}
+        snap={snap}
+        viewMode={viewMode}
+        handleDeleteLink={handleDeleteLink}
+        handlePreviewApCoverage={handlePreviewApCoverage}
+        handleStartMoveNode={handleStartMoveNode}
+        handleUpdateApCoverage={handleUpdateApCoverage}
+        isAdmin={isAdmin}
+        liveCoverage={liveCoverage}
+        movingNode={movingNode}
+        selection={selection}
+        setSelection={setSelection}
+        handleDeleteAp={handleDeleteAp}
+        handleMaterializeLink={handleMaterializeLink}
+        handleUpdateLink={handleUpdateLink}
+        rfProfileData={rfProfileData}
+        setEditingAp={setEditingAp}
+        setRfDockDismissedKey={setRfDockDismissedKey}
+        setRfDockForcedKey={setRfDockForcedKey}
+        showRfDock={showRfDock}
+      />
+
+      <WorkspaceRfDockSection
+        handleFocusNode={handleFocusNode}
+        snap={snap}
+        handleDeleteLink={handleDeleteLink}
+        handleStartMoveNode={handleStartMoveNode}
+        movingNode={movingNode}
+        setSelection={setSelection}
+        handleMaterializeLink={handleMaterializeLink}
+        handleUpdateLink={handleUpdateLink}
+        rfProfileData={rfProfileData}
+        setRfDockDismissedKey={setRfDockDismissedKey}
+        setRfDockForcedKey={setRfDockForcedKey}
+        showRfDock={showRfDock}
+      />
+
+      <WorkspaceOverlaysSection
+        cancelDrafts={cancelDrafts}
+        presentation={presentation}
+        draftApPos={draftApPos}
+        draftStationPos={draftStationPos}
+        geoTool={geoTool}
+        toast={toast}
+      />
+
+      <WorkspaceApModalsSection
+        cancelDrafts={cancelDrafts}
+        snap={snap}
+        draftApPos={draftApPos}
+        draftStationPos={draftStationPos}
+        geoTool={geoTool}
+        handleDeleteAp={handleDeleteAp}
+        setEditingAp={setEditingAp}
+        editingAp={editingAp}
+        modalAps={modalAps}
+        modalRouters={modalRouters}
+        modalError={modalError}
+        setModalError={setModalError}
+        handleSaveEditAp={handleSaveEditAp}
+        handleSaveNewAp={handleSaveNewAp}
+        handleSaveNewPtp={handleSaveNewPtp}
+      />
+
+      <WorkspaceViewsModalSection
+        activeView={activeView}
+        applyView={applyView}
+        filters={filters}
+        setViewsModalOpen={setViewsModalOpen}
+        snap={snap}
+        viewMode={viewMode}
+        viewsApi={viewsApi}
+        mapStyle={mapStyle}
+        savedPositions={savedPositions}
+        setActiveView={setActiveView}
+        showToast={showToast}
+        viewsModalOpen={viewsModalOpen}
+      />
+
+      <WorkspaceExportSection
+        activeView={activeView}
+        companyName={companyName}
+        filtered={filtered}
+        filters={filters}
+        setExportModalOpen={setExportModalOpen}
+        snap={snap}
+        viewMode={viewMode}
+        canvasIsLight={canvasIsLight}
+        mapIsLight={mapIsLight}
+        stageRef={stageRef}
+        statsSummary={statsSummary}
+        exportModalOpen={exportModalOpen}
       />
     </div>
   )
