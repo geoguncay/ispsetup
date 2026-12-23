@@ -2,7 +2,7 @@
 Alertas: historial de eventos (activas / resueltas), reglas de umbral y canales de notificación.
 """
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import func, or_
@@ -23,6 +23,8 @@ from app.models.alert import (
 from app.models.router import Router
 from app.models.system_settings import SystemSettings
 from app.schemas.alert import (
+    AlertTimeline,
+    AlertTimelineBucket,
     AlertChannelsRead,
     AlertChannelsUpdate,
     AlertChannelTest,
@@ -165,6 +167,38 @@ def list_events(
         r.unread = _is_unread(e, threshold)
         reads.append(r)
     return AlertEventPage(items=reads, total=total, page=page, page_size=page_size)
+
+
+@router.get("/timeline", response_model=AlertTimeline)
+def alerts_timeline(
+    db: DBSession,
+    _: AdminOrTechnician,
+    hours: int = Query(24, ge=1, le=168),
+    buckets: int = Query(48, ge=6, le=288),
+) -> AlertTimeline:
+    """Eventos de alerta por intervalo (según la hora de inicio), con conteo por severidad."""
+    end = datetime.now(timezone.utc)
+    start = end - timedelta(hours=hours)
+    width = (end - start) / buckets
+    counts = [{"critical": 0, "warning": 0, "info": 0} for _ in range(buckets)]
+    rows = db.query(AlertEvent.started_at, AlertEvent.severity).filter(AlertEvent.started_at >= start).all()
+    for started_at, severity in rows:
+        ts = started_at if started_at.tzinfo else started_at.replace(tzinfo=timezone.utc)
+        index = min(int((ts - start) / width), buckets - 1)
+        key = severity if severity in ("critical", "warning") else "info"
+        counts[index][key] += 1
+    return AlertTimeline(
+        start=start,
+        end=end,
+        buckets=[
+            AlertTimelineBucket(
+                start=start + width * i,
+                total=sum(c.values()),
+                **c,
+            )
+            for i, c in enumerate(counts)
+        ],
+    )
 
 
 @router.get("/summary", response_model=AlertSummary)

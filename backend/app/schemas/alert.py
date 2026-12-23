@@ -323,3 +323,17 @@ class UserBellPreferences(BaseModel):
     @classmethod
     def _unique_items(cls, v: list[str]) -> list[str]:
         return list(dict.fromkeys(v))
+
+
+class AlertTimelineBucket(BaseModel):
+    start: datetime
+    total: int
+    critical: int
+    warning: int
+    info: int
+
+
+class AlertTimeline(BaseModel):
+    start: datetime
+    end: datetime
+    buckets: list[AlertTimelineBucket]

@@ -149,6 +149,26 @@ export async function listAlertEvents(filters: AlertEventFilters): Promise<Alert
   return data
 }
 
+export interface AlertTimelineBucket {
+  start: string
+  total: number
+  critical: number
+  warning: number
+  info: number
+}
+
+export interface AlertTimeline {
+  start: string
+  end: string
+  buckets: AlertTimelineBucket[]
+}
+
+/** Eventos por intervalo de tiempo y severidad, para la línea de tiempo de Notificaciones. */
+export async function getAlertTimeline(hours = 24, buckets = 48): Promise<AlertTimeline> {
+  const { data } = await api.get('/alerts/timeline', { params: { hours, buckets } })
+  return data
+}
+
 /** Feed de la campana y del centro: lo visible para el usuario y su contador de no leídos. */
 export async function getAlertFeed(pageSize = 8): Promise<AlertFeedPage> {
   const { data } = await api.get('/alerts/feed', { params: { page_size: pageSize } })

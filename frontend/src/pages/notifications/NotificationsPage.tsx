@@ -18,6 +18,7 @@ import {
   ALERT_TYPE_LABELS,
   REVIEW_LABELS,
   getAlertSummary,
+  getAlertTimeline,
   listAlertEvents,
   markAlertFeedRead,
   type AlertEvent,
@@ -70,10 +71,97 @@ function detailText(e: AlertEvent): string | null {
   return null
 }
 
-/** Último estado de la línea de tiempo antes de recuperarse (p. ej. "Sin salida a Internet"). */
-function worstLabel(e: AlertEvent): string | null {
-  const tl = (e.timeline ?? []).filter((t) => t.severity !== 'ok')
-  return tl.length > 1 ? tl.map((t) => t.label).join(' → ') : null
+/** Ruta completa de estados de la alerta (p. ej. "Fuera de línea → Sin salida a Internet → En línea"). */
+function timelinePath(e: AlertEvent): string | null {
+  const labels = (e.timeline ?? []).map((t) => t.label)
+  if (labels.length === 0) return null
+  return labels.join(' → ')
+}
+
+/** Estado actual de la alerta: el último estado del equipo (details.status), o "Recuperado" si ya se cerró. */
+const STATE_STYLES: Record<string, { label: string; className: string }> = {
+  offline: { label: 'Fuera de línea', className: 'bg-red-500/15 text-red-400' },
+  tunnel_down: { label: 'Túnel caído', className: 'bg-red-500/15 text-red-400' },
+  no_internet: { label: 'Sin Internet', className: 'bg-orange-500/15 text-orange-400' },
+  degraded: { label: 'WAN caída', className: 'bg-amber-500/15 text-amber-400' },
+  failover: { label: 'Por WAN de respaldo', className: 'bg-sky-500/15 text-sky-400' },
+}
+const RECOVERED_STYLE = { label: 'Recuperado', className: 'bg-emerald-500/15 text-emerald-400' }
+
+function currentState(e: AlertEvent): { label: string; className: string } {
+  if (e.resolved_at) return RECOVERED_STYLE
+  const status = typeof e.details?.status === 'string' ? e.details.status : null
+  if (status && STATE_STYLES[status]) return STATE_STYLES[status]
+  return { label: ALERT_TYPE_LABELS[e.alert_type] ?? e.alert_type, className: 'bg-secondary text-muted-foreground' }
+}
+
+const TIMELINE_HOURS = 24
+const TIMELINE_BUCKETS = 48
+const TICK_EVERY_HOURS = 4
+
+function formatClock(iso: string, hour12: boolean): string {
+  return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12 })
+}
+const BUCKET_COLOR = { critical: 'bg-red-500', warning: 'bg-amber-400', info: 'bg-sky-400' } as const
+
+/** Línea de tiempo de eventos de las últimas 24 h: cada barra es un intervalo, con su conteo al pasar el cursor. */
+function AlertTimelineStrip() {
+  const dateFormat = useDateFormat()
+  const timeFormat = useTimeFormat()
+  const { data } = useQuery({
+    queryKey: ['alert-timeline', TIMELINE_HOURS, TIMELINE_BUCKETS],
+    queryFn: () => getAlertTimeline(TIMELINE_HOURS, TIMELINE_BUCKETS),
+    refetchInterval: 30_000,
+  })
+  const buckets = data?.buckets ?? []
+  const peak = Math.max(1, ...buckets.map((b) => b.total))
+  const periodTotal = buckets.reduce((sum, b) => sum + b.total, 0)
+
+  return (
+    <div className="px-4 pt-4 pb-3 border-b border-border/50">
+      <div className="flex items-center justify-between mb-2 text-xs text-muted-foreground">
+        <span>Eventos de las últimas {TIMELINE_HOURS} h</span>
+        <span className="font-mono">{periodTotal} en el periodo</span>
+      </div>
+      <div className="relative flex items-end gap-px h-16">
+        {buckets.map((b) => {
+          const dominant = b.critical ? 'critical' : b.warning ? 'warning' : b.info ? 'info' : null
+          return (
+            <div key={b.start} className="group relative flex-1 h-full flex items-end">
+              {dominant ? (
+                <div
+                  className={cn('w-full rounded-sm', BUCKET_COLOR[dominant])}
+                  style={{ height: `${Math.max(12, (b.total / peak) * 100)}%` }}
+                />
+              ) : (
+                <div className="w-full h-px bg-border" />
+              )}
+              <div className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-2 hidden -translate-x-1/2 whitespace-nowrap glass-card px-2.5 py-1.5 text-[11px] shadow-xl group-hover:block">
+                <p className="font-mono text-muted-foreground">{formatDateTime(b.start, dateFormat, timeFormat)}</p>
+                <p className="font-semibold text-foreground">{b.total} {b.total === 1 ? 'evento' : 'eventos'}</p>
+                {b.total > 0 && (
+                  <p className="text-muted-foreground">{b.critical} críticos · {b.warning} avisos · {b.info} info</p>
+                )}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+      <div className="relative mt-1 h-4 text-[10px] font-mono text-muted-foreground">
+        {buckets.length > 0 && Array.from({ length: TIMELINE_HOURS / TICK_EVERY_HOURS + 1 }, (_, k) => {
+          const index = k * (buckets.length / (TIMELINE_HOURS / TICK_EVERY_HOURS))
+          const isEnd = k === TIMELINE_HOURS / TICK_EVERY_HOURS
+          const label = isEnd ? 'Ahora' : formatClock(buckets[Math.min(index, buckets.length - 1)].start, timeFormat === '12H')
+          const align = k === 0 ? '' : isEnd ? '-translate-x-full' : '-translate-x-1/2'
+          return (
+            <span key={k} className={cn('absolute top-0 whitespace-nowrap', align)} style={{ left: `${(k / (TIMELINE_HOURS / TICK_EVERY_HOURS)) * 100}%` }}>
+              {label}
+            </span>
+          )
+        })}
+      </div>
+    </div>
+  )
 }
 
 function EventsTable() {
@@ -150,6 +238,8 @@ function EventsTable() {
         </select>
       </div>
 
+      <AlertTimelineStrip />
+
       {isLoading ? (
         <div className="p-10 flex items-center justify-center gap-2 text-muted-foreground text-sm">
           <Loader2 className="w-4 h-4 animate-spin" /> Cargando alertas...
@@ -168,9 +258,9 @@ function EventsTable() {
             <thead>
               <tr className="text-left text-xs uppercase tracking-wider text-muted-foreground border-b border-border/50">
                 <th className="px-4 py-2.5 font-semibold">Alerta</th>
-                <th className="px-4 py-2.5 font-semibold">Tipo</th>
+                <th className="px-4 py-2.5 font-semibold">Estado actual</th>
                 <th className="px-4 py-2.5 font-semibold">Inicio</th>
-                <th className="px-4 py-2.5 font-semibold">Estado</th>
+                <th className="px-4 py-2.5 font-semibold">Duración</th>
                 <th className="px-4 py-2.5 font-semibold">Seguimiento</th>
                 <th className="px-2 py-2.5" />
               </tr>
@@ -179,7 +269,7 @@ function EventsTable() {
               {items.map((e) => {
                 const link = entityLink(e)
                 const detail = detailText(e)
-                const path = worstLabel(e)
+                const path = timelinePath(e)
                 const open = expanded === e.id
                 return (
                   <Fragment key={e.id}>
@@ -211,8 +301,16 @@ function EventsTable() {
                           </div>
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-xs text-muted-foreground whitespace-nowrap">
-                        {ALERT_TYPE_LABELS[e.alert_type] ?? e.alert_type}
+                      <td className="px-4 py-3 text-xs whitespace-nowrap">
+                        {(() => {
+                          const state = currentState(e)
+                          return (
+                            <div className="flex flex-col gap-1 items-start">
+                              <span className={cn('px-2 py-0.5 rounded-md font-medium', state.className)}>{state.label}</span>
+                              <span className="text-[10px] text-muted-foreground">{ALERT_TYPE_LABELS[e.alert_type] ?? e.alert_type}</span>
+                            </div>
+                          )
+                        })()}
                       </td>
                       <td className="px-4 py-3 text-xs text-muted-foreground whitespace-nowrap">
                         {formatDateTime(e.started_at, dateFormat, timeFormat)}
