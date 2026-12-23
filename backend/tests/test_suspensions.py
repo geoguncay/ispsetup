@@ -1,24 +1,25 @@
+from datetime import datetime, timedelta
+from unittest.mock import ANY, AsyncMock, patch
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
-from unittest.mock import ANY, AsyncMock, patch
-from datetime import datetime, timedelta, timezone
 
 from app.core import database as db_module
 from app.core.database import Base
 from app.core.deps import get_db
 from app.core.security import hash_password
 from app.main import app
-from app.models.user import User
-from app.models.plan import Plan
-from app.models.router import Router
 from app.models.client import Client
 from app.models.client_plan import ClientPlan
-from app.models.static_ip import StaticIP
 from app.models.invoice import Invoice
+from app.models.plan import Plan
+from app.models.router import Router
+from app.models.static_ip import StaticIP
 from app.models.suspension_log import SuspensionLog
+from app.models.user import User
 from app.workers.suspension import daily_suspension_check
 
 engine_test = create_engine(
@@ -106,8 +107,8 @@ def client():
     app.dependency_overrides.clear()
 
 
-@patch("app.api.clients.suspend_ip_in_firewall")
-@patch("app.api.clients.toggle_client_queue")
+@patch("app.api.clients.suspension.suspend_ip_in_firewall")
+@patch("app.api.clients.suspension.toggle_client_queue")
 def test_suspend_client_flow(mock_toggle_queue, mock_suspend_fw, client: TestClient):
     login = client.post(
         "/api/auth/login",
@@ -168,8 +169,8 @@ def test_suspend_client_flow(mock_toggle_queue, mock_suspend_fw, client: TestCli
     mock_toggle_queue.assert_called_once_with(ANY, "192.168.10.15", disabled=True)
 
 
-@patch("app.api.clients.unsuspend_ip_in_firewall")
-@patch("app.api.clients.toggle_client_queue")
+@patch("app.api.clients.suspension.unsuspend_ip_in_firewall")
+@patch("app.api.clients.suspension.toggle_client_queue")
 def test_reactivate_client_flow(mock_toggle_queue, mock_unsuspend_fw, client: TestClient):
     login = client.post(
         "/api/auth/login",

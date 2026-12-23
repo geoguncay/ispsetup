@@ -10,14 +10,14 @@ from contextlib import ExitStack
 
 from sqlalchemy.orm import Session
 
-from app.services.router.plan_params import plan_burst_kwargs
 from app.models.client import Client
 from app.models.client_plan import ClientPlan
 from app.models.router import Router
 from app.models.static_ip import StaticIP
 from app.services.router.address_list import get_clean_list_name, sync_ip_in_address_list
-from app.services.router.router_pool import router_pool
+from app.services.router.plan_params import plan_burst_kwargs
 from app.services.router.queue import get_clean_parent_name, sync_client_queue
+from app.services.router.router_pool import router_pool
 from app.services.router.sync_queue import enqueue_sync
 
 logger = logging.getLogger(__name__)

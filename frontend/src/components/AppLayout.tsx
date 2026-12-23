@@ -8,7 +8,6 @@ import React, {
 	useRef,
 } from 'react';
 import {
-	data,
 	NavLink,
 	Outlet,
 	useLocation,

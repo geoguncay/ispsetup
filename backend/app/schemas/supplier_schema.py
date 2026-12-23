@@ -3,7 +3,9 @@ Esquemas Pydantic para Proveedores (Suppliers)
 """
 import uuid
 from datetime import datetime
-from pydantic import BaseModel, Field, EmailStr
+
+from pydantic import BaseModel, EmailStr, Field
+
 
 class SupplierBase(BaseModel):
     name: str = Field(min_length=2, max_length=120)

@@ -1,20 +1,21 @@
+from unittest.mock import AsyncMock, patch
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
-from unittest.mock import AsyncMock, patch
 
 from app.core import database as db_module
 from app.core.database import Base
 from app.core.deps import get_db
 from app.core.security import hash_password
 from app.main import app
-from app.models.user import User
-from app.models.plan import Plan
-from app.models.router import Router
 from app.models.client import Client
 from app.models.client_plan import ClientPlan
+from app.models.plan import Plan
+from app.models.router import Router
+from app.models.user import User
 
 engine_test = create_engine(
     "sqlite://",
@@ -101,11 +102,11 @@ def client():
 
 @pytest.fixture(autouse=True)
 def mock_router_services():
-    with patch("app.api.clients.sync_ip_in_address_list"), \
-         patch("app.api.clients.remove_ip_from_address_list"), \
-         patch("app.api.clients.sync_client_queue"), \
-         patch("app.api.clients.remove_client_queue"), \
-         patch("app.api.clients.toggle_client_queue"):
+    with patch("app.api.clients.crud.sync_ip_in_address_list"), \
+         patch("app.api.clients.crud.remove_ip_from_address_list"), \
+         patch("app.api.clients.crud.sync_client_queue"), \
+         patch("app.api.clients.crud.remove_client_queue"), \
+         patch("app.api.clients.suspension.toggle_client_queue"):
         yield
 
 
@@ -338,8 +339,9 @@ def test_list_clients_and_filtering(client: TestClient):
 
 
 def test_list_clients_sorting(client: TestClient):
-    from datetime import datetime, timedelta
     import uuid
+    from datetime import datetime, timedelta
+
     from app.models.static_ip import StaticIP
     login = client.post(
         "/api/auth/login",

@@ -1,30 +1,26 @@
 """
 Endpoints API y WebSocket: monitoreo de tráfico en tiempo real e historial.
 """
-import asyncio
 import logging
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect, status
-from sqlalchemy import func, and_, text
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.database import SessionLocal
-from app.models.traffic_rollup import RES_1D, RES_1H, RES_5M
-from app.services import traffic_retention, traffic_rollups as rollups
-from app.core.deps import get_db, AdminOrTechnician, DBSession
-from app.core.security import decode_token
+from app.core.deps import AdminOrTechnician, DBSession, get_db
 from app.core.redis import redis_client
+from app.core.security import decode_token
+from app.models.app_usage_sample import AppUsageSample
 from app.models.client import Client
 from app.models.router_poll_tick import RouterPollTick
-from app.models.traffic_sample import TrafficSample
-from app.models.app_usage_sample import AppUsageSample
-from app.services.apps.catalog import icon_for_app
 from app.models.system_settings import SystemSettings
+from app.models.traffic_rollup import RES_1D, RES_1H, RES_5M
+from app.models.traffic_sample import TrafficSample
 from app.models.user import User
 from app.schemas.traffic import (
     AppUsageRow,
@@ -34,6 +30,9 @@ from app.schemas.traffic import (
     TrafficVolumePoint,
     TrafficVolumeTotals,
 )
+from app.services import traffic_retention
+from app.services import traffic_rollups as rollups
+from app.services.apps.catalog import icon_for_app
 
 logger = logging.getLogger(__name__)
 
@@ -62,9 +61,9 @@ def _find_gaps(
         return [TrafficGap(start=start_time, end=observed_end)]
 
     if first_sample.tzinfo is None:
-        first_sample = first_sample.replace(tzinfo=timezone.utc)
+        first_sample = first_sample.replace(tzinfo=UTC)
     if last_sample.tzinfo is None:
-        last_sample = last_sample.replace(tzinfo=timezone.utc)
+        last_sample = last_sample.replace(tzinfo=UTC)
 
     gaps: list[TrafficGap] = []
     if first_sample - start_time > TRAFFIC_GAP_THRESHOLD:
@@ -72,9 +71,9 @@ def _find_gaps(
 
     if db.bind.dialect.name == "sqlite":
         timestamps = [row[0] for row in db.query(ts_col).filter(*base_filter).order_by(ts_col).all()]
-        for previous, current in zip(timestamps, timestamps[1:]):
-            previous = previous if previous.tzinfo else previous.replace(tzinfo=timezone.utc)
-            current = current if current.tzinfo else current.replace(tzinfo=timezone.utc)
+        for previous, current in zip(timestamps, timestamps[1:], strict=False):
+            previous = previous if previous.tzinfo else previous.replace(tzinfo=UTC)
+            current = current if current.tzinfo else current.replace(tzinfo=UTC)
             if current - previous > TRAFFIC_GAP_THRESHOLD:
                 gaps.append(TrafficGap(start=previous, end=current))
     else:
@@ -103,7 +102,7 @@ def _find_gaps(
 
 
 def _aware(dt: datetime | None) -> datetime | None:
-    return dt if dt is None or dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    return dt if dt is None or dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
 def _find_client_traffic_gaps(
@@ -262,15 +261,15 @@ def get_client_traffic_history(
     if not client:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cliente no encontrado")
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if range == "custom":
         if start is None or end is None:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="Los parámetros start y end son obligatorios para el rango personalizado",
             )
-        start_time = start if start.tzinfo else start.replace(tzinfo=timezone.utc)
-        end_time = end if end.tzinfo else end.replace(tzinfo=timezone.utc)
+        start_time = start if start.tzinfo else start.replace(tzinfo=UTC)
+        end_time = end if end.tzinfo else end.replace(tzinfo=UTC)
         if start_time >= end_time:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -298,7 +297,7 @@ def get_client_traffic_history(
             local_timezone = ZoneInfo(timezone_name)
         except ZoneInfoNotFoundError:
             logger.warning("Zona horaria inválida %s; se usará UTC", timezone_name)
-            local_timezone = timezone.utc
+            local_timezone = UTC
         local_now = now.astimezone(local_timezone)
         if range == "1h":
             local_start = local_now.replace(minute=0, second=0, microsecond=0)
@@ -318,8 +317,8 @@ def get_client_traffic_history(
                 local_end = local_start.replace(year=local_start.year + 1, month=1)
             else:
                 local_end = local_start.replace(month=local_start.month + 1)
-        start_time = local_start.astimezone(timezone.utc)
-        end_time = local_end.astimezone(timezone.utc)
+        start_time = local_start.astimezone(UTC)
+        end_time = local_end.astimezone(UTC)
 
     duration = end_time - start_time
 
@@ -390,13 +389,13 @@ def get_client_traffic_history(
         if isinstance(ts, str):
             try:
                 if len(ts) == 16:
-                    ts_dt = datetime.strptime(ts, "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+                    ts_dt = datetime.strptime(ts, "%Y-%m-%d %H:%M").replace(tzinfo=UTC)
                 else:
-                    ts_dt = datetime.strptime(ts, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+                    ts_dt = datetime.strptime(ts, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
             except Exception:
                 ts_dt = now
         elif isinstance(ts, datetime):
-            ts_dt = ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+            ts_dt = ts if ts.tzinfo else ts.replace(tzinfo=UTC)
         else:
             ts_dt = now
 
@@ -456,7 +455,7 @@ def _app_usage(db: Session, start_time: datetime, router_id: uuid.UUID, client_i
 
 
 def _period_start(range: str) -> datetime:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     delta = {"1h": timedelta(hours=1), "24h": timedelta(hours=24), "7d": timedelta(days=7)}.get(range, timedelta(days=30))
     return now - delta
 
@@ -495,7 +494,7 @@ def get_router_traffic_history(
     Obtiene el histórico de tráfico agregado de todos los clientes de un router.
     Aplica downsampling para evitar enviar demasiados puntos al frontend.
     """
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if range == "1h":
         start_time = now - timedelta(hours=1)
     elif range == "24h":
@@ -579,13 +578,13 @@ def get_router_traffic_history(
         if isinstance(ts, str):
             try:
                 if len(ts) == 16:
-                    ts_dt = datetime.strptime(ts, "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+                    ts_dt = datetime.strptime(ts, "%Y-%m-%d %H:%M").replace(tzinfo=UTC)
                 else:
-                    ts_dt = datetime.strptime(ts, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+                    ts_dt = datetime.strptime(ts, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
             except Exception:
                 ts_dt = now
         elif isinstance(ts, datetime):
-            ts_dt = ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+            ts_dt = ts if ts.tzinfo else ts.replace(tzinfo=UTC)
         else:
             ts_dt = now
 

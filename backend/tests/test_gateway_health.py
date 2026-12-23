@@ -4,6 +4,7 @@ distinguir "túnel caído" (tunnel_down) de "RouterOS caído" (offline).
 """
 import uuid
 from contextlib import contextmanager
+from datetime import UTC
 from unittest.mock import AsyncMock
 
 import pytest
@@ -136,12 +137,12 @@ def test_worker_cycle_gets_a_new_cache_client_each_time(monkeypatch):
 # ── Tolerancia a fallos aislados ─────────────────────────────────────────────
 
 def _previous_status(status: str, router) -> str:
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from app.schemas.router import RouterStatus
 
     return RouterStatus(
-        router_id=router.id, status=status, ip=router.ip, checked_at=datetime.now(timezone.utc)
+        router_id=router.id, status=status, ip=router.ip, checked_at=datetime.now(UTC)
     ).model_dump_json()
 
 

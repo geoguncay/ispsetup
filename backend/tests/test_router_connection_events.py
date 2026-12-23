@@ -8,7 +8,6 @@ from sqlalchemy.pool import StaticPool
 from app.api import routers_api
 from app.core import database as db_module
 from app.core.database import Base
-from app.models.audit_log import AuditLog
 from app.models.router import Router
 from app.services.audit_service import AuditAction, log_connectivity_change
 

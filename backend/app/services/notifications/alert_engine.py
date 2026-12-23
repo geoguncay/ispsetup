@@ -10,14 +10,14 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from app.core.redis import GATEWAY_HEALTH_PREFIX, LB_HEALTH_PREFIX
+from app.models.alert import SEVERITY_CRITICAL, SEVERITY_WARNING
 from app.models.load_balancer import LoadBalancer
 from app.models.router import Router
-from app.models.alert import SEVERITY_CRITICAL, SEVERITY_WARNING
 from app.models.system_settings import SystemSettings
 from app.services.alerts import events as alert_events
 from app.services.notifications.channels import enabled_channels
@@ -279,11 +279,11 @@ def format_alert_message(
         elif new_status == "degraded":
             lines.append("<b>🟠 Degradado (WAN caída)</b>")
         elif new_status == "no_internet":
-            lines.append(f"<b>🔴 Sin salida a Internet</b>")
+            lines.append("<b>🔴 Sin salida a Internet</b>")
         elif new_status == "tunnel_down":
-            lines.append(f"<b>🔴 Sin conexión (túnel caído)</b>")
+            lines.append("<b>🔴 Sin conexión (túnel caído)</b>")
         else:
-            lines.append(f"<b>🔴 Fuera de línea</b>")
+            lines.append("<b>🔴 Fuera de línea</b>")
 
         lines.append(f"<b>Equipo:</b> {name}")
         lines.append(f"<b>IP:</b> {ip_line}")

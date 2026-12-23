@@ -34,7 +34,7 @@ def get_connections_map(
                 )
             )
     except RouterConnectionError as e:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e)) from e
 
     summary = summarize_connections(connections, top_n=top)
     geoip = get_geoip()

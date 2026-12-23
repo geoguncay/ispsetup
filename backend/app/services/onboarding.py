@@ -67,7 +67,7 @@ def apply_signup_terms(
         try:
             terms = discounts.from_promotion(promotion, client, plan, date.today())
         except discounts.DiscountError as e:
-            raise OnboardingError(e.status_code, e.detail)
+            raise OnboardingError(e.status_code, e.detail) from e
         discount = ClientDiscount(
             client_id=client.id, start_period=first_period(client, cfg),
             created_by_id=getattr(user, "id", None), created_by_name=getattr(user, "name", None), **terms,
@@ -87,7 +87,7 @@ def apply_signup_terms(
                 reason=installation.price_change_reason, notes=installation.notes, user=user,
             )
         except InstallationError as e:
-            raise OnboardingError(e.status_code, e.detail)
+            raise OnboardingError(e.status_code, e.detail) from e
         inst.client_id = client.id
         db.add(inst)
         db.flush()

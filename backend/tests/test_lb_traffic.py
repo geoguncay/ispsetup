@@ -3,7 +3,8 @@ Tests del monitoreo de interfaces de balanceadores de carga: tarea Celery de
 sondeo, snapshot cacheado en Redis (GET .../interfaces) y WebSocket en vivo.
 """
 import uuid
-from unittest.mock import ANY, AsyncMock, MagicMock, patch
+from datetime import UTC
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -16,10 +17,10 @@ from app.core.database import Base
 from app.core.deps import get_db
 from app.core.security import hash_password
 from app.main import app
-from app.models.user import User
 from app.models.load_balancer import LoadBalancer
 from app.models.load_balancer_interface_sample import LoadBalancerInterfaceSample
 from app.models.load_balancer_port_event import LoadBalancerPortEvent
+from app.models.user import User
 from app.workers.lb_traffic import detect_port_events, ensure_partition_exists, poll_lb_interfaces
 
 engine_test = create_engine(
@@ -255,9 +256,9 @@ def _sample(name="wan1", running=True, disabled=False):
 
 
 def _poll(redis, lb_id, samples, seconds):
-    from datetime import datetime, timedelta, timezone
     import asyncio
-    now = datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=seconds)
+    from datetime import datetime, timedelta
+    now = datetime(2026, 1, 1, tzinfo=UTC) + timedelta(seconds=seconds)
     return asyncio.run(detect_port_events(lb_id, samples, now, redis))
 
 
@@ -336,11 +337,11 @@ class _AsyncRedisAdapter(AsyncMock):
 
 
 def test_port_events_endpoint_lists_newest_first_and_filters(client: TestClient):
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
     headers = _admin_headers(client)
     db = TestingSessionLocal()
     lb_id = db.query(LoadBalancer).first().id
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     db.add_all([
         LoadBalancerPortEvent(load_balancer_id=lb_id, interface_name="wan1", event_type="link_down", created_at=base),
         LoadBalancerPortEvent(

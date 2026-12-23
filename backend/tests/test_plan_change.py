@@ -2,26 +2,27 @@
 Tests para el cambio de plan de un cliente: modo inmediato (con ajuste
 prorrateado) y modo diferido ("al iniciar nuevo periodo").
 """
+from datetime import UTC, datetime
+from unittest.mock import AsyncMock
+
 import pytest
-from datetime import datetime, timedelta, timezone
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
-from unittest.mock import AsyncMock
 
 from app.core import database as db_module
 from app.core.database import Base
 from app.core.deps import get_db
 from app.core.security import hash_password
 from app.main import app
-from app.models.user import User
-from app.models.plan import Plan
-from app.models.router import Router
 from app.models.client import Client
 from app.models.client_plan import ClientPlan
 from app.models.invoice import Invoice
+from app.models.plan import Plan
+from app.models.router import Router
 from app.models.system_settings import SystemSettings
+from app.models.user import User
 from app.services.billing_cycle import compute_plan_change_proration, current_period_bounds
 from app.workers.billing import generate_monthly_invoices
 
@@ -399,7 +400,7 @@ def test_generate_monthly_invoices_applies_pending_plan_change():
         full_name="Cliente Diferido", cedula="1724024891", phone="0999999999", address="Quito",
         router_id=router.id, access_method="static", active=True,
         created_at=datetime(2020, 1, 1),
-        pending_plan_id=new_plan.id, pending_plan_requested_at=datetime.now(timezone.utc),
+        pending_plan_id=new_plan.id, pending_plan_requested_at=datetime.now(UTC),
     )
     db.add(c)
     db.flush()

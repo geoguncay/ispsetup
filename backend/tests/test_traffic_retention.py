@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import create_engine, func, select
@@ -9,12 +9,19 @@ from sqlalchemy.pool import StaticPool
 from app.core.config import settings
 from app.core.database import Base
 from app.models.router_poll_tick import RouterPollTick
-from app.models.traffic_rollup import RES_1D, RES_1H, RES_5M, TrafficClientRollup, TrafficRollupState, TrafficRouterRollup
+from app.models.traffic_rollup import (
+    RES_1D,
+    RES_1H,
+    RES_5M,
+    TrafficClientRollup,
+    TrafficRollupState,
+    TrafficRouterRollup,
+)
 from app.models.traffic_sample import TrafficSample
 from app.services import traffic_retention as ret
 from app.services import traffic_rollups as tr
 
-NOW = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
 ROUTER = uuid.UUID(int=1)
 CLIENT = uuid.UUID(int=11)
 
@@ -32,22 +39,22 @@ def db():
 
 
 def test_partition_end():
-    assert ret.partition_end("traffic_samples_y2026m11", "traffic_samples") == datetime(2026, 12, 1, tzinfo=timezone.utc)
-    assert ret.partition_end("traffic_samples_y2026m12", "traffic_samples") == datetime(2027, 1, 1, tzinfo=timezone.utc)
+    assert ret.partition_end("traffic_samples_y2026m11", "traffic_samples") == datetime(2026, 12, 1, tzinfo=UTC)
+    assert ret.partition_end("traffic_samples_y2026m12", "traffic_samples") == datetime(2027, 1, 1, tzinfo=UTC)
     assert ret.partition_end("router_poll_ticks_y2026m01", "traffic_samples") is None
     assert ret.partition_end("traffic_samples_pkey", "traffic_samples") is None
 
 
 def test_expired_partitions_respeta_retencion_y_cobertura():
     names = [f"traffic_samples_y2026m{m:02d}" for m in range(8, 13)]  # ago..dic
-    covered = datetime(2026, 12, 15, tzinfo=timezone.utc)
+    covered = datetime(2026, 12, 15, tzinfo=UTC)
     drop, skipped = ret.expired_partitions(names, "traffic_samples", NOW, 45, covered, covered)
     # corte = 31 oct: vencidas las que terminan <= 31 oct (ago, sep y oct termina 1 nov -> se conserva)
     assert drop == ["traffic_samples_y2026m08", "traffic_samples_y2026m09"]
     assert skipped == {}
 
     # Sin cobertura del rollup nada se elimina, y se explica por qué.
-    behind = datetime(2026, 8, 15, tzinfo=timezone.utc)
+    behind = datetime(2026, 8, 15, tzinfo=UTC)
     drop, skipped = ret.expired_partitions(names, "traffic_samples", NOW, 45, behind, behind)
     assert drop == [] and set(skipped) == {"traffic_samples_y2026m08", "traffic_samples_y2026m09"}
     drop, _ = ret.expired_partitions(names, "traffic_samples", NOW, 45, None, None)
@@ -56,7 +63,7 @@ def test_expired_partitions_respeta_retencion_y_cobertura():
 
 def test_nunca_elimina_el_mes_en_curso_ni_futuros():
     names = ["traffic_samples_y2026m12", "traffic_samples_y2027m01"]
-    far = datetime(2030, 1, 1, tzinfo=timezone.utc)
+    far = datetime(2030, 1, 1, tzinfo=UTC)
     drop, _ = ret.expired_partitions(names, "traffic_samples", NOW, 7, far, far)
     assert drop == []
 
@@ -73,7 +80,7 @@ def test_raw_horizon_exige_bandera_de_lectura_activa(monkeypatch):
     monkeypatch.setattr(settings, "TRAFFIC_ROLLUP_READS", False)
     assert ret.raw_horizon(NOW) is None
     monkeypatch.setattr(settings, "TRAFFIC_ROLLUP_READS", True)
-    assert ret.raw_horizon(NOW) == datetime(2026, 10, 1, tzinfo=timezone.utc)   # mes de (15 dic - 45 d)
+    assert ret.raw_horizon(NOW) == datetime(2026, 10, 1, tzinfo=UTC)   # mes de (15 dic - 45 d)
 
 
 def test_purga_de_crudo_omitida_sin_bandera(db, monkeypatch):
@@ -145,7 +152,7 @@ def test_cero_desactiva_la_purga_de_agregados(db, monkeypatch):
 
 
 def test_huecos_de_cobertura_desde_agregados(db):
-    start = datetime(2026, 6, 1, 0, 0, tzinfo=timezone.utc)
+    start = datetime(2026, 6, 1, 0, 0, tzinfo=UTC)
     for i in range(12 * 4):                     # 4 h de buckets de 5 min
         if 24 <= i < 36:                        # 1 h sin bucket cubierto (i=24..35)
             continue

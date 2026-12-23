@@ -1,5 +1,5 @@
 """Feed de notificaciones: campana y centro comparten lista; abrirlas marca todo como leído."""
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from app.models.alert import AlertEvent
 from app.models.user import User
@@ -60,7 +60,7 @@ def test_new_change_after_reading_is_unread_again(client, _db):  # noqa: F811
 
     # Se recupera después de la última lectura: vuelve a contar como no leído.
     ev = db.get(AlertEvent, ev.id)
-    ev.resolved_at = datetime.now(timezone.utc) + timedelta(minutes=1)
+    ev.resolved_at = datetime.now(UTC) + timedelta(minutes=1)
     db.commit()
     feed = client.get("/api/alerts/feed", headers=h).json()
     assert feed["unread_count"] == 1

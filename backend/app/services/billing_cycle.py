@@ -8,9 +8,9 @@ desde `app.api.clients` (cambio de plan inmediato) sin acoplar la API al
 paquete de tareas Celery.
 """
 import calendar
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from typing import Callable
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import object_session

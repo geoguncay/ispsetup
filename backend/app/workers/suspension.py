@@ -2,22 +2,22 @@
 Tarea Celery: verificación diaria de mora y suspensión automática de clientes.
 """
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from app.core import database
 from app.core.security import decrypt_secret
 from app.models.client import Client
 from app.models.client_plan import ClientPlan
 from app.models.invoice import Invoice
-from app.services.billing_ledger import UNPAID_STATUSES
-from app.services.billing_collections import promise_holds_suspension
-from app.services import reconnection
 from app.models.suspension_log import SuspensionLog
 from app.models.system_settings import SystemSettings
-from app.services.router.address_list import suspend_ip_in_firewall, unsuspend_ip_in_firewall
-from app.services.router.queue import toggle_client_queue
-from app.services.router.pppoe import sync_pppoe_secret_in_router, disconnect_pppoe_session
+from app.services import reconnection
 from app.services.audit_service import AuditAction, audit_detail, log_event
+from app.services.billing_collections import promise_holds_suspension
+from app.services.billing_ledger import UNPAID_STATUSES
+from app.services.router.address_list import suspend_ip_in_firewall, unsuspend_ip_in_firewall
+from app.services.router.pppoe import disconnect_pppoe_session, sync_pppoe_secret_in_router
+from app.services.router.queue import toggle_client_queue
 from app.workers.celery_app import celery_app
 from app.workers.locks import single_instance
 
@@ -52,7 +52,7 @@ def daily_suspension_check():
             logger.info("Suspensión automática desactivada en Ajustes. Tarea omitida.")
             return
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         grace_period = timedelta(days=cfg.suspension_delay_days or 0)
 
         # Buscar todos los clientes marcados como activos
@@ -75,7 +75,7 @@ def daily_suspension_check():
 
             due = overdue_invoice.due_date
             if due.tzinfo is None:
-                due = due.replace(tzinfo=timezone.utc)
+                due = due.replace(tzinfo=UTC)
 
             if now < due + grace_period:
                 continue
@@ -169,7 +169,7 @@ def process_scheduled_suspensions():
     logger.info("Verificando suspensiones aplazadas...")
     db = database.SessionLocal()
     try:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         pending_clients = (
             db.query(Client)
             .filter(Client.active == True, Client.scheduled_suspension.isnot(None), Client.scheduled_suspension <= now)
@@ -253,7 +253,7 @@ def process_scheduled_reactivations():
     logger.info("Verificando reactivaciones programadas...")
     db = database.SessionLocal()
     try:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         pending_clients = (
             db.query(Client)
             .filter(Client.active == False, Client.scheduled_reactivation.isnot(None), Client.scheduled_reactivation <= now)

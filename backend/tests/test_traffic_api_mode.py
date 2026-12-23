@@ -1,7 +1,7 @@
 """Modo de registro de tráfico 'api': conexiones del firewall → bytes por cliente."""
 import json
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
@@ -43,7 +43,7 @@ def _api_with_connections(rows):
 
 
 def _at(seconds: float) -> datetime:
-    return datetime(2026, 12, 18, 12, 0, 0, tzinfo=timezone.utc) + timedelta(seconds=seconds)
+    return datetime(2026, 12, 18, 12, 0, 0, tzinfo=UTC) + timedelta(seconds=seconds)
 
 
 def test_read_counters_only_for_known_clients():

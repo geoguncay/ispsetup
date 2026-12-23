@@ -309,7 +309,7 @@ def test_worker_skips_when_aps_module_disabled(monkeypatch):
 
 
 def test_client_access_point_assignment_syncs_with_map_and_ap_detail(client: TestClient, monkeypatch):
-    from app.api import clients as clients_api
+    from app.api.clients import crud as clients_api
     from app.models.router import Router
 
     monkeypatch.setattr(clients_api, "sync_ip_in_address_list", lambda *a, **kw: None)
@@ -685,7 +685,8 @@ def test_probe_access_point_autofill(client: TestClient, monkeypatch):
 
 def test_walk_table_multi_varbind_and_resilience(monkeypatch):
     import asyncio
-    from app.services.snmp.ap import ApSnmpClient, _SNMP_VERSION_CACHE
+
+    from app.services.snmp.ap import _SNMP_VERSION_CACHE, ApSnmpClient
     from app.services.snmp.cpe import SnmpError, SnmpStatusError
 
     _SNMP_VERSION_CACHE.clear()
@@ -747,7 +748,8 @@ def test_walk_table_multi_varbind_and_resilience(monkeypatch):
 
 def test_read_ap_stays_online_when_enrichment_slow_and_caches_version(monkeypatch):
     import asyncio
-    from app.services.snmp.ap import ApSnmpClient, _SNMP_VERSION_CACHE
+
+    from app.services.snmp.ap import _SNMP_VERSION_CACHE, ApSnmpClient
     from app.services.snmp.cpe import SnmpError
 
     _SNMP_VERSION_CACHE.clear()

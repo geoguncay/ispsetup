@@ -4,9 +4,9 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.api.alerts_api import alerts_timeline
 from app.core.database import Base
 from app.models.alert import AlertEvent
-from app.api.alerts_api import alerts_timeline
 
 
 def _session():

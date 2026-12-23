@@ -8,7 +8,7 @@ por equipo (Router / Balanceador) y filtro personal de campana por usuario.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -494,7 +494,7 @@ def apply_preferences_update(
         if r.rule_type not in global_rules:
             global_rules[r.rule_type] = r
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     for item in payload.events:
         entry = CATALOG_BY_CODE.get(item.code)

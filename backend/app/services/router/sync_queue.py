@@ -6,12 +6,12 @@ de sincronización (address-list, queue, PPPoE secret/profile) se encolan aquí.
 Al restaurarse la conexión se procesan automáticamente o bajo demanda.
 """
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.orm import Session
 
-from app.models.router_sync_queue import RouterSyncQueue
 from app.models.router import Router
+from app.models.router_sync_queue import RouterSyncQueue
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +44,7 @@ def process_pending_queue(router: Router, db: Session) -> dict:
     Procesa todos los items pending/failed para un router.
     Retorna un resumen con processed, failed, total.
     """
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     items = (
         db.query(RouterSyncQueue)
@@ -104,8 +104,8 @@ def get_pending_count(router_id, db: Session) -> int:
 def _dispatch(router: Router, item: RouterSyncQueue, db: Session) -> None:
     """Ejecuta la operación de sync según el tipo almacenado en el item."""
     from app.services.router.address_list import sync_ip_in_address_list
+    from app.services.router.pppoe import sync_pppoe_profile_in_router, sync_pppoe_secret_in_router
     from app.services.router.queue import sync_client_queue
-    from app.services.router.pppoe import sync_pppoe_secret_in_router, sync_pppoe_profile_in_router
 
     p = item.payload
     op = item.operation
@@ -141,8 +141,8 @@ def _dispatch(router: Router, item: RouterSyncQueue, db: Session) -> None:
             sync_pppoe_profile_in_router(router, plan)
 
     elif op == "add_pppoe_secret":
-        from app.models.pppoe_secret import PPPoESecret
         from app.core.security import decrypt_secret
+        from app.models.pppoe_secret import PPPoESecret
         secret = db.get(PPPoESecret, p["pppoe_secret_id"])
         if secret:
             # Asegurar perfil antes del secreto (idempotente)

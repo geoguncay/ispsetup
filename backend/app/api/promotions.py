@@ -12,7 +12,12 @@ from sqlalchemy.exc import IntegrityError
 from app.core.deps import AdminOnly, CurrentUser, DBSession
 from app.models.plan import Plan
 from app.models.promotion import Promotion
-from app.schemas.promotion import PromotionCreate, PromotionResponse, PromotionUpdate, validate_promotion
+from app.schemas.promotion import (
+    PromotionCreate,
+    PromotionResponse,
+    PromotionUpdate,
+    validate_promotion,
+)
 from app.services.audit_service import AuditAction, audit_detail, changed_fields, log_event
 
 router = APIRouter(prefix="/promotions", tags=["promotions"])
@@ -63,7 +68,7 @@ def create_promotion(payload: PromotionCreate, db: DBSession, current_user: Admi
         db.refresh(item)
     except IntegrityError as exc:
         db.rollback()
-        raise _conflict(exc)
+        raise _conflict(exc) from exc
     log_event(
         db, AuditAction.CREATE_PROMOTION,
         entity_type="Promotion", entity_id=item.id, entity_name=item.name,
@@ -94,7 +99,7 @@ def update_promotion(
     try:
         validate_promotion({key: update_data.get(key, getattr(item, key)) for key in _MERGE_KEYS})
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     before = {key: getattr(item, key, None) for key in update_data}
     for key, value in update_data.items():
         setattr(item, key, value)
@@ -106,7 +111,7 @@ def update_promotion(
         db.refresh(item)
     except IntegrityError as exc:
         db.rollback()
-        raise _conflict(exc)
+        raise _conflict(exc) from exc
     after = {key: getattr(item, key, None) for key in update_data}
     if plan_ids is not None:
         after["plan_ids"] = sorted(str(i) for i in item.plan_ids)

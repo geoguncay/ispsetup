@@ -3,7 +3,7 @@ Tareas Celery para facturación mensual automatizada y control de vencimientos.
 """
 import calendar
 import logging
-from datetime import datetime, timezone
+from datetime import datetime
 
 from sqlalchemy import or_
 
@@ -11,18 +11,16 @@ from app.core import database
 from app.models.client import Client
 from app.models.client_plan import ClientPlan
 from app.models.invoice import Invoice, periodic_clause
+from app.models.payment_promise import PaymentPromise
 from app.models.plan import Plan
 from app.models.system_settings import SystemSettings
-from app.services.billing_cycle import (
-    billing_day_for as _billing_day_for,
-    generate_invoice_for_client,
-)
+from app.services.audit_service import AuditAction, audit_detail, log_event
+from app.services.billing_collections import apply_late_fees, resolve_promises
+from app.services.billing_cycle import billing_day_for as _billing_day_for
+from app.services.billing_cycle import generate_invoice_for_client
 from app.services.plan_change import apply_plan_change
 from app.workers.celery_app import celery_app
 from app.workers.locks import single_instance
-from app.services.audit_service import AuditAction, audit_detail, log_event
-from app.models.payment_promise import PaymentPromise
-from app.services.billing_collections import apply_late_fees, resolve_promises
 
 logger = logging.getLogger(__name__)
 

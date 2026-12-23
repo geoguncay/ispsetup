@@ -4,7 +4,7 @@
 import { useState } from 'react'
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, RefreshCw, AlertCircle, Edit2, Trash2, User, Network, BarChart3, Activity, CreditCard, History, LifeBuoy, Package } from 'lucide-react'
+import { ArrowLeft, RefreshCw, AlertCircle, User, Network, BarChart3, Activity, CreditCard, History, LifeBuoy, Package } from 'lucide-react'
 import api from '@/services/api'
 import { ToastContainer } from '@/components/Toast'
 import { useToast } from '@/hooks/useToast'

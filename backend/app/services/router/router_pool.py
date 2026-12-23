@@ -2,12 +2,13 @@
 RouterPool: pool de conexiones librouteros por router_id.
 Timeout, intentos y SSL son propios de cada equipo (api_timeout, api_attempts, api_ssl).
 """
-import threading
 import logging
 import ssl
+import threading
 import time
+from collections.abc import Generator
 from contextlib import contextmanager
-from typing import Generator, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 import librouteros
 from librouteros import connect
@@ -156,13 +157,13 @@ class RouterPool:
                     f"[intento {attempt + 1}/{attempts}, timeout={timeout}s, ssl={use_ssl}]"
                 )
                 break
-            except (librouteros.exceptions.TrapError,):
+            except librouteros.exceptions.TrapError:
                 # Error de autenticación — no tiene sentido reintentar. El equipo sí respondió,
                 # así que no cuenta como caído para el breaker.
                 circuit_breaker.record_success(key)
                 raise RouterConnectionError(
                     f"Error de autenticación en {router.name}: credenciales incorrectas"
-                )
+                ) from None
             except (OSError, Exception) as exc:
                 last_exc = exc
                 logger.warning(

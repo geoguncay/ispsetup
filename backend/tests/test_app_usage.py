@@ -1,6 +1,6 @@
 """Uso por app en el worker: destino de la conexión, clasificación y agregado por (cliente, app)."""
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
@@ -29,7 +29,7 @@ class FakeRedis:
 
 
 def _at(seconds: float) -> datetime:
-    return datetime(2026, 12, 18, 12, 0, 0, tzinfo=timezone.utc) + timedelta(seconds=seconds)
+    return datetime(2026, 12, 18, 12, 0, 0, tzinfo=UTC) + timedelta(seconds=seconds)
 
 
 def _router() -> Router:

@@ -4,56 +4,59 @@ Endpoints CRUD de routers.
 import uuid
 
 from fastapi import APIRouter, HTTPException, Query, status
-from sqlalchemy.exc import IntegrityError
 
 from app.core.deps import AdminOnly, AdminOrTechnician, CurrentUser, DBSession
 from app.core.security import decrypt_secret, encrypt_secret
-from app.models.router import Router
 from app.models.audit_log import AuditLog
 from app.models.client import Client
+from app.models.pppoe_profile import PPPoEProfile
+from app.models.pppoe_secret import PPPoESecret
+from app.models.router import Router
 from app.models.router_sync_queue import RouterSyncQueue
 from app.models.site import Site
 from app.models.static_ip import StaticIP
 from app.models.traffic_sample import TrafficSample
-from app.models.pppoe_profile import PPPoEProfile
-from app.models.pppoe_secret import PPPoESecret
 from app.schemas.pppoe import PPPoEProfileRead, PPPoESessionActive
-from app.services.router.pppoe import (
-    sync_pppoe_profiles_from_router,
-    fetch_active_pppoe_sessions,
-    disconnect_pppoe_session,
-)
-from app.services.router import diagnostics
-from app.services.router.address_list import fetch_clients_from_address_list
-from app.services.router.queue import fetch_queues, get_parent_queue_limit, update_parent_queue_limit
 from app.schemas.router import (
     DeviceNetworkIdentityUpdate,
-    RouterUplinkUpdate,
     RouterCreate,
     RouterRead,
-    SecurityMode,
-    SpeedControlType,
-    TrafficAccounting,
-    RouterStatus,
     RouterSettingsUpdate,
+    RouterStatus,
     RouterTestPayload,
     RouterTestResult,
     RouterUpdate,
+    RouterUplinkUpdate,
+    SecurityMode,
+    SpeedControlType,
+    TrafficAccounting,
 )
+from app.services.audit_service import AuditAction, audit_detail, log_event
+from app.services.router import diagnostics
+from app.services.router.address_list import fetch_clients_from_address_list
+from app.services.router.health import check_router_health, get_cached_router_status
 from app.services.router.network_fingerprint import (
     devices_share_physical_identity,
     lan_candidates_from_fingerprint,
     read_network_fingerprint,
     save_device_fingerprint,
 )
-from app.services.router.health import check_router_health, get_cached_router_status
-from app.services.audit_service import AuditAction, audit_detail, log_event
-from app.services.router.router_pool import RouterConnectionError, router_pool
+from app.services.router.pppoe import (
+    disconnect_pppoe_session,
+    fetch_active_pppoe_sessions,
+    sync_pppoe_profiles_from_router,
+)
+from app.services.router.queue import (
+    fetch_queues,
+    get_parent_queue_limit,
+    update_parent_queue_limit,
+)
 from app.services.router.router_configuration import (
     RouterConfigurationError,
     apply_router_configuration,
     cleanup_router_configuration,
 )
+from app.services.router.router_pool import RouterConnectionError, router_pool
 
 router = APIRouter(prefix="/routers", tags=["routers"])
 
@@ -252,6 +255,7 @@ def test_unsaved_router_connection(
 def list_operation_profiles(_: CurrentUser) -> dict:
     """Perfiles de operación predefinidos (seguridad + tráfico + velocidad)."""
     from dataclasses import asdict
+
     from app.services.router.operation_profiles import PROFILES
     return {"profiles": [asdict(p) for p in PROFILES]}
 
@@ -431,7 +435,6 @@ def update_router_settings(
         )
 
     settings = payload.model_dump(exclude_none=True)
-    first_apply = not router.settings_configured
     resource_config_supplied = "resource_config" in settings
     old_parent_name = None
     old_resource_config = None
@@ -665,6 +668,7 @@ async def refresh_router_network(
 ) -> dict:
     """Relee la huella de red desde RouterOS (identidad, MACs, IPs locales, interfaz de gestión)."""
     import asyncio
+
     from app.core.redis import redis_client
 
     target = db.get(Router, router_id)
@@ -754,7 +758,12 @@ def get_router_resources_history(
 ) -> dict:
     """CPU, memoria, disco, temperatura, sesiones y latencia del router: valores actuales y serie del periodo."""
     from app.models.router_resource_sample import RouterResourceSample
-    from app.services.router.resources import PERIOD_DELTA, read_resources, request_fresh_sample, resolve_ping_target
+    from app.services.router.resources import (
+        PERIOD_DELTA,
+        read_resources,
+        request_fresh_sample,
+        resolve_ping_target,
+    )
 
     if period not in PERIOD_DELTA:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Periodo no válido")
@@ -976,7 +985,7 @@ def get_router_logs(
         entries = raw[-limit:] if len(raw) > limit else raw
         return {"logs": entries, "total": len(raw)}
     except RouterConnectionError as e:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e)) from e
 
 
 @router.get("/{router_id}/resources", response_model=dict)
@@ -994,7 +1003,7 @@ def get_router_resources(router_id: uuid.UUID, db: DBSession, _: AdminOrTechnici
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Fallo al conectar con el router MikroTik: {str(e)}"
-        )
+        ) from e
 
 
 @router.get("/{router_id}/address-lists", response_model=list[str])
@@ -1009,13 +1018,13 @@ def get_router_address_lists(router_id: uuid.UUID, db: DBSession, _: AdminOrTech
     try:
         with router_pool.connect_to(r) as api_conn:
             entries = list(api_conn.path('/ip/firewall/address-list'))
-            lists = sorted(list(set(entry.get("list") for entry in entries if entry.get("list"))))
+            lists = sorted({entry.get("list") for entry in entries if entry.get("list")})
             return lists
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Fallo al conectar con el router MikroTik: {str(e)}"
-        )
+        ) from e
 
 
 @router.post("/{router_id}/import-clients", response_model=dict)
@@ -1040,7 +1049,7 @@ def import_clients_from_router(
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Fallo al conectar con el router MikroTik: {str(e)}"
-        )
+        ) from e
 
     imported_count = 0
     from app.services.router.address_list import sync_ip_in_address_list
@@ -1103,7 +1112,7 @@ def import_clients_from_router(
         # Sincronizar (agregar) a la lista 'clientes' en MikroTik si no es la misma
         try:
             sync_ip_in_address_list(r, ip, name)
-        except Exception as e:
+        except Exception:
             # Continuar incluso si falla la escritura en el router para no romper la importación
             pass
 
@@ -1135,7 +1144,7 @@ def get_router_queues(router_id: uuid.UUID, db: DBSession, _: AdminOrTechnician)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Fallo al conectar con el router MikroTik: {str(e)}"
-        )
+        ) from e
 
     # Obtener todos los clientes asociados a este router que tengan IP estática
     db_clients = (
@@ -1231,7 +1240,7 @@ def get_parent_queue(router_id: uuid.UUID, db: DBSession, _: AdminOrTechnician) 
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Fallo al conectar con el router MikroTik: {str(e)}"
-        )
+        ) from e
 
 
 @router.post("/{router_id}/parent-queue", response_model=dict)
@@ -1268,7 +1277,7 @@ def set_parent_queue_limit(
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Fallo al aplicar cambios en el router: {str(e)}"
-        )
+        ) from e
 
 
 @router.post("/{router_id}/sync-pppoe-profiles", response_model=dict)
@@ -1293,7 +1302,7 @@ def sync_router_pppoe_profiles(router_id: uuid.UUID, db: DBSession, current_user
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Fallo al conectar con el router MikroTik: {str(e)}"
-        )
+        ) from e
 
 
 @router.get("/{router_id}/pppoe-profiles", response_model=list[PPPoEProfileRead])
@@ -1323,7 +1332,7 @@ def get_router_pppoe_sessions(router_id: uuid.UUID, db: DBSession, _: AdminOrTec
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Fallo al obtener sesiones activas desde el router MikroTik: {str(e)}"
-        )
+        ) from e
 
 
 @router.post("/{router_id}/sync-pending", response_model=dict)
@@ -1332,7 +1341,7 @@ def sync_pending_router(router_id: uuid.UUID, db: DBSession, current_user: Admin
     Procesa la cola de operaciones MikroTik pendientes para este router.
     Se invoca manualmente o de forma automática al detectar que el router volvió a estar en línea.
     """
-    from app.services.router.sync_queue import process_pending_queue, get_pending_count
+    from app.services.router.sync_queue import get_pending_count, process_pending_queue
     r = db.get(Router, router_id)
     if not r or not r.active:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
@@ -1358,8 +1367,8 @@ def sync_pending_router(router_id: uuid.UUID, db: DBSession, current_user: Admin
 @router.get("/{router_id}/sync-pending", response_model=dict)
 async def get_sync_pending_count(router_id: uuid.UUID, db: DBSession, _: AdminOrTechnician) -> dict:
     """Devuelve el número de operaciones MikroTik pendientes para este router."""
-    from app.services.router.sync_queue import get_pending_count
     from app.models.router_sync_queue import RouterSyncQueue
+    from app.services.router.sync_queue import get_pending_count
     r = db.get(Router, router_id)
     if not r:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
@@ -1418,4 +1427,4 @@ def delete_router_pppoe_session(router_id: uuid.UUID, username: str, db: DBSessi
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Fallo al desconectar la sesión activa: {str(e)}"
-        )
+        ) from e

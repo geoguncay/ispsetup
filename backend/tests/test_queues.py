@@ -1,23 +1,23 @@
 import uuid
+from unittest.mock import ANY, AsyncMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
-from unittest.mock import ANY, AsyncMock, patch
 
 from app.core import database as db_module
 from app.core.database import Base
 from app.core.deps import get_db
 from app.core.security import hash_password
 from app.main import app
-from app.models.user import User
-from app.models.router import Router
 from app.models.client import Client
-from app.models.plan import Plan
 from app.models.client_plan import ClientPlan
+from app.models.plan import Plan
+from app.models.router import Router
 from app.models.static_ip import StaticIP
+from app.models.user import User
 
 engine_test = create_engine(
     "sqlite://",
@@ -95,8 +95,8 @@ def client():
     app.dependency_overrides.clear()
 
 
-@patch("app.api.clients.sync_ip_in_address_list")
-@patch("app.api.clients.sync_client_queue")
+@patch("app.api.clients.crud.sync_ip_in_address_list")
+@patch("app.api.clients.crud.sync_client_queue")
 def test_create_client_creates_queue(mock_sync_queue, mock_sync_ip, client: TestClient):
     login = client.post(
         "/api/auth/login",
@@ -186,7 +186,7 @@ def test_assign_plan_updates_queue(mock_sync_queue, mock_sync_ip, client: TestCl
     assert mock_sync_queue.call_count == 1
 
 
-@patch("app.api.clients.toggle_client_queue")
+@patch("app.api.clients.plans.toggle_client_queue")
 def test_toggle_client_queue_endpoint(mock_toggle_queue, client: TestClient):
     login = client.post(
         "/api/auth/login",
@@ -871,6 +871,7 @@ def test_set_parent_queue_limit(mock_update_limit, client: TestClient):
 def test_queue_and_address_list_skipped_until_router_settings_applied():
     """Sin ajustes aplicados no se escribe nada en el MikroTik."""
     from types import SimpleNamespace
+
     from app.services.router.address_list import sync_ip_in_address_list
     from app.services.router.queue import sync_client_queue
 

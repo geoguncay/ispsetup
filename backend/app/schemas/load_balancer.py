@@ -37,7 +37,7 @@ def _ipv4(value: str, label: str) -> ipaddress.IPv4Address:
     try:
         return ipaddress.IPv4Address(value.strip())
     except ValueError:
-        raise ValueError(f'{label}: "{value}" no es una dirección IPv4 válida')
+        raise ValueError(f'{label}: "{value}" no es una dirección IPv4 válida') from None
 
 
 def _ipv4_interface(value: str, label: str) -> ipaddress.IPv4Interface:
@@ -47,7 +47,7 @@ def _ipv4_interface(value: str, label: str) -> ipaddress.IPv4Interface:
             raise ValueError
         parsed = ipaddress.IPv4Interface(value.strip())
     except ValueError:
-        raise ValueError(f'{label}: "{value}" debe tener el formato IP/máscara, p. ej. 192.168.88.1/24')
+        raise ValueError(f'{label}: "{value}" debe tener el formato IP/máscara, p. ej. 192.168.88.1/24') from None
     net = parsed.network
     if net.prefixlen < 31 and parsed.ip in (net.network_address, net.broadcast_address):
         raise ValueError(f'{label}: "{value}" es la dirección de red o de broadcast')
@@ -226,7 +226,7 @@ class StaticRoute(BaseModel):
         try:
             network = ipaddress.IPv4Network(self.destination.strip())
         except ValueError:
-            raise ValueError(f'Red de destino no válida: "{self.destination}" (p. ej. 10.20.0.0/24)')
+            raise ValueError(f'Red de destino no válida: "{self.destination}" (p. ej. 10.20.0.0/24)') from None
         if network.prefixlen == 0:
             raise ValueError('La ruta hacia otro MikroTik no puede ser la ruta por defecto')
         self.destination = str(network)
@@ -281,7 +281,7 @@ class LoadBalancerConfig(BaseModel):
 
         speeds = [w.speed_mbps for w in self.wan_links]
         if all(speeds):
-            for link, weight in zip(self.wan_links, weights_from_speeds(speeds)):
+            for link, weight in zip(self.wan_links, weights_from_speeds(speeds), strict=False):
                 link.weight = weight
         return self
 

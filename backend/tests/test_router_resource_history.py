@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import create_engine
@@ -10,7 +10,7 @@ from app.core.database import Base
 from app.models.router_resource_sample import RETENTION_DAYS, RouterResourceSample
 from app.services.router import resources
 
-NOW = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
 ROUTER_ID = uuid.UUID(int=1)
 
 

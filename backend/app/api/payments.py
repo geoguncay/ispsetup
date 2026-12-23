@@ -3,7 +3,7 @@ Endpoints API para ClientPayment (Pagos)
 """
 import logging
 import uuid
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
@@ -27,6 +27,7 @@ from app.schemas.payment import (
     PaymentListResponse,
     PaymentResponse,
 )
+from app.services import reconnection
 from app.services.audit_service import AuditAction, audit_detail, log_event
 from app.services.billing_collections import resolve_promises
 from app.services.billing_ledger import LedgerError, allocate_payment, overdue_balance, void_payment
@@ -37,7 +38,6 @@ from app.services.cash_closing_export import (
     method_label,
 )
 from app.services.pdf_generator import generate_receipt_pdf
-from app.services import reconnection
 from app.services.router.address_list import unsuspend_ip_in_firewall
 from app.services.router.pppoe import sync_pppoe_secret_in_router
 from app.services.router.queue import toggle_client_queue
@@ -50,7 +50,7 @@ router = APIRouter(prefix="/payments", tags=["payments"])
 def _strip_tz(dt: datetime) -> datetime:
     """Normaliza a naive-UTC para poder comparar sin importar si `dt` trae zona horaria o no."""
     if dt.tzinfo is not None:
-        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+        return dt.astimezone(UTC).replace(tzinfo=None)
     return dt
 
 
@@ -78,7 +78,7 @@ def _reactivate_client(db: Session, client: Client, current_user) -> None:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail=f"Pago registrado pero falló la reactivación en MikroTik: {str(e)}"
-            )
+            ) from e
     elif client.access_method == "pppoe" and client.pppoe_secret:
         try:
             password_dec = decrypt_secret(client.pppoe_secret.ppp_password)
@@ -97,7 +97,7 @@ def _reactivate_client(db: Session, client: Client, current_user) -> None:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail=f"Pago registrado pero falló la reactivación de cuenta PPPoE en MikroTik: {str(e)}"
-            )
+            ) from e
 
     log = (
         db.query(SuspensionLog)
@@ -201,7 +201,7 @@ def void_payment_endpoint(payment_id: uuid.UUID, db: DBSession, current_user: Ad
     try:
         affected = void_payment(db, payment, user_id=current_user.id)
     except LedgerError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.detail)
+        raise HTTPException(status_code=e.status_code, detail=e.detail) from e
     db.commit()
     db.refresh(payment)
     log_event(
@@ -627,4 +627,4 @@ def get_payment_receipt(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Error al generar el recibo en PDF: {str(e)}"
-        )
+        ) from e

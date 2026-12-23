@@ -3,7 +3,7 @@ Descuentos del cliente (por promoción, manuales o de ley) y cargos pendientes (
 Aplicar, cancelar y exonerar es solo de administradores (decisión 5) y queda en la auditoría.
 """
 import uuid
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 from fastapi import APIRouter, HTTPException, status
 
@@ -85,7 +85,7 @@ def add_client_discount(
             }
         discounts.check_stacking(db, client.id, terms["stackable"])
     except discounts.DiscountError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.detail)
+        raise HTTPException(status_code=e.status_code, detail=e.detail) from e
 
     discount = ClientDiscount(
         client_id=client.id, start_period=start_period, end_date=payload.end_date, reason=reason,
@@ -159,7 +159,7 @@ def waive_client_charge(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Solo se exoneran cargos que aún no se facturaron.")
     charge.status = "waived"
     charge.waive_reason = payload.reason.strip()
-    charge.resolved_at = datetime.now(timezone.utc)
+    charge.resolved_at = datetime.now(UTC)
     db.commit()
     db.refresh(charge)
 

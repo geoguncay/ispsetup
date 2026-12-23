@@ -3,7 +3,13 @@ target-version = "py312"
 
 [lint]
 select = ["E", "F", "I", "N", "UP", "B", "C4"]
-ignore = ["E501"]
+# E501: líneas largas (se permiten). B008: `Depends`/`Query`/`File` en los defaults
+# es el patrón normal de FastAPI, no un error.
+ignore = ["E501", "B008"]
+
+[lint.per-file-ignores]
+# pytest reutiliza fixtures como parámetros de test; ruff lo marca como redefinición.
+"tests/**" = ["F811"]
 
 [lint.isort]
 known-first-party = ["app"]

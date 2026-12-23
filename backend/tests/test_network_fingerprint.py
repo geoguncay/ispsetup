@@ -1,5 +1,4 @@
 """Pruebas de huella de red (separación IP de gestión/VPN vs identidad y LAN real)."""
-import uuid
 from unittest.mock import AsyncMock, patch
 
 import pytest

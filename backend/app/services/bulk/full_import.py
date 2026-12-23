@@ -10,6 +10,7 @@ billing (inicio, día de período, tipo), plan (`assign_plan`) y router (`migrat
 No se aplican, y se informan aparte: cambios de estado (usa Suspender/Reactivar) y cambios de IP o
 usuario PPPoE dentro del mismo router.
 """
+import functools
 import re
 import unicodedata
 import uuid
@@ -57,6 +58,11 @@ MEDIA = {"radio", "fiber", "unspecified"}
 
 class FullImportError(Exception):
     pass
+
+
+def _row_error(errors: list, row: int, name: str, cedula: str, reason: str) -> None:
+    """Registra un error de fila en la lista de errores del resultado."""
+    errors.append({"row": row, "name": name, "cedula": cedula, "reason": reason})
 
 
 def _key(h: str) -> str:
@@ -108,7 +114,7 @@ def build_full_import(db: Session, spec: FullImportSpec) -> dict:
     for idx, r in enumerate(rows):
         name = f"{r.get('apellidos', '')} {r.get('nombres', '')}".strip() or f"Fila {idx + 1}"
         ced = r.get("cedula", "")
-        err = lambda msg: out["errors"].append({"row": idx + 2, "name": name, "cedula": ced, "reason": msg})  # noqa: E731
+        err = functools.partial(_row_error, out["errors"], idx + 2, name, ced)
 
         client = None
         if r.get("id"):
@@ -295,7 +301,7 @@ def select_items(build: dict, groups: list[str]) -> list[dict]:
 
 def summarize(build: dict, groups: list[str], sample: int = 300) -> dict:
     selected = select_items(build, groups)
-    counts = {g: 0 for g in ("create", "contact", "billing", "plan", "router")}
+    counts = dict.fromkeys(("create", "contact", "billing", "plan", "router"), 0)
     for it in build["items"]:
         for g in {c["group"] for c in it["changes"]}:
             counts[g] += 1
@@ -364,10 +370,10 @@ def execute_full_import(
                         done.append("plan")
                 except PlanAssignmentError as exc:
                     db.rollback()
-                    raise ValueError(f"{exc.detail} (ya aplicado: {', '.join(done) or 'nada'})")
+                    raise ValueError(f"{exc.detail} (ya aplicado: {', '.join(done) or 'nada'})") from exc
                 except ValueError as exc:
                     db.rollback()
-                    raise ValueError(f"{exc} (ya aplicado: {', '.join(done) or 'nada'})")
+                    raise ValueError(f"{exc} (ya aplicado: {', '.join(done) or 'nada'})") from exc
                 updated += 1
         except Exception as exc:
             db.rollback()

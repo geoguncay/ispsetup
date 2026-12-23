@@ -1,7 +1,7 @@
 """Pruebas de alertas por Telegram Bot, correlación topológica y endpoints de configuración."""
 import json
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -146,7 +146,7 @@ async def test_router_no_internet_and_recovery_alerts_with_duration():
 
     cache = FakeRedis()
     dispatched: list[dict] = []
-    t0 = datetime(2026, 12, 12, 18, 0, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 12, 12, 18, 0, 0, tzinfo=UTC)
 
     # Caída de salida a Internet
     res_down = await evaluate_device_alert(
@@ -202,7 +202,7 @@ async def test_topology_correlation_suppresses_downstream_router_and_reports_con
     db.commit()
 
     cache = FakeRedis()
-    now = datetime(2026, 12, 12, 19, 0, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 12, 19, 0, 0, tzinfo=UTC)
     # Simular que el balanceador padre ya está en Redis como tunnel_down
     await cache.setex(f"{LB_HEALTH_PREFIX}{lb.id}", 90, json.dumps({"status": "tunnel_down"}))
 
@@ -242,7 +242,7 @@ async def test_muted_device_does_not_send_alert():
     dispatched: list[dict] = []
     res = await evaluate_device_alert(
         db=db, kind="router", device=r, old_status="online", new_status="offline",
-        now=datetime.now(timezone.utc), cache=cache, dispatch_fn=lambda **kw: dispatched.append(kw),
+        now=datetime.now(UTC), cache=cache, dispatch_fn=lambda **kw: dispatched.append(kw),
     )
     assert res["sent"] is False and res["reason"] == "device_muted"
     assert dispatched == []
@@ -317,13 +317,13 @@ async def test_per_device_alert_config_overrides_events_and_internet_check(clien
 
     res_no_inet = await evaluate_device_alert(
         db=db, kind="router", device=r_db, old_status="online", new_status="no_internet",
-        now=datetime.now(timezone.utc), cache=cache, dispatch_fn=lambda **kw: dispatched.append(kw),
+        now=datetime.now(UTC), cache=cache, dispatch_fn=lambda **kw: dispatched.append(kw),
     )
     assert res_no_inet["sent"] is False and res_no_inet["reason"] == "event_disabled"
 
     res_degraded = await evaluate_device_alert(
         db=db, kind="load_balancer", device=lb_db, old_status="online", new_status="degraded",
-        now=datetime.now(timezone.utc), cache=cache, wans_down=["ether1"],
+        now=datetime.now(UTC), cache=cache, wans_down=["ether1"],
         dispatch_fn=lambda **kw: dispatched.append(kw),
     )
     assert res_degraded["sent"] is False and res_degraded["reason"] == "event_disabled"

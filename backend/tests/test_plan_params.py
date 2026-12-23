@@ -3,7 +3,6 @@ from unittest.mock import MagicMock, patch
 
 from app.services.router.plan_params import (
     burst_duration_seconds,
-    burst_is_configured,
     plan_burst_kwargs,
     validate_burst,
 )

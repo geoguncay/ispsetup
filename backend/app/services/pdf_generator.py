@@ -2,15 +2,16 @@
 Servicio para generar comprobantes de pago en PDF utilizando ReportLab.
 """
 from io import BytesIO
-from reportlab.lib.pagesizes import letter
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.lib import colors
 
-from app.models.payment import ClientPayment
-from app.models.company import Company
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import letter
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
 from app.models.client import Client
+from app.models.company import Company
 from app.models.invoice import Invoice
+from app.models.payment import ClientPayment
 from app.services.billing_cycle import item_price
 
 

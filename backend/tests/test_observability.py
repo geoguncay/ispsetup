@@ -1,6 +1,7 @@
 """Fase 6: logs JSON con rol/tarea, readiness, métricas y heartbeat del colector."""
 import json
 import logging
+from datetime import UTC
 from unittest.mock import AsyncMock
 
 import pytest
@@ -201,7 +202,7 @@ def test_record_ingest_nunca_lanza():
 
 
 def test_snapshot_db_retraso_del_rollup():
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
@@ -213,7 +214,7 @@ def test_snapshot_db_retraso_del_rollup():
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     TrafficRollupState.__table__.create(engine)
     db = sessionmaker(bind=engine)()
-    now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
     assert tm.snapshot_db(db, now).rollup_lag_seconds == {}   # sin rollup todavía: no se publica
     db.add(TrafficRollupState(key="5m", watermark=now - timedelta(minutes=20)))
     db.commit()

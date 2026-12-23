@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import create_engine, func, select
@@ -8,11 +8,18 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base
 from app.models.router_poll_tick import RouterPollTick
-from app.models.traffic_rollup import RES_1D, RES_1H, RES_5M, TrafficClientRollup, TrafficRollupState, TrafficRouterRollup
+from app.models.traffic_rollup import (
+    RES_1D,
+    RES_1H,
+    RES_5M,
+    TrafficClientRollup,
+    TrafficRollupState,
+    TrafficRouterRollup,
+)
 from app.models.traffic_sample import TrafficSample
 from app.services import traffic_rollups as tr
 
-BASE = datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc)
+BASE = datetime(2026, 12, 1, 0, 0, tzinfo=UTC)
 ROUTER = uuid.UUID(int=1)
 C1, C2 = uuid.UUID(int=11), uuid.UUID(int=12)
 

@@ -2,13 +2,17 @@
 Servicio MikroTik para gestionar colas de ancho de banda (Simple Queues).
 """
 import logging
-from app.models.router import Router
-from app.services.router.router_pool import router_pool
-from app.services.router.router_resources import get_router_resource_config, render_resource_template
+
 from librouteros.query import Key
 
+from app.models.router import Router
 from app.services.router.api_session import use_api
 from app.services.router.plan_params import burst_is_configured
+from app.services.router.router_pool import router_pool
+from app.services.router.router_resources import (
+    get_router_resource_config,
+    render_resource_template,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +102,6 @@ def sync_client_queue(
     resources = get_router_resource_config(router)['speed_control']
 
     if router.speed_control_type == 'pcq_addresslist':
-        from app.services.router.address_list import get_clean_list_name
         from app.services.router.router_configuration import ensure_pcq_parent_rules
 
         with use_api(router, api) as api:

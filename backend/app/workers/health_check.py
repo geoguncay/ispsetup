@@ -31,7 +31,7 @@ def check_all_routers(self):
             try:
                 tasks = [check_router_health(g, cache) for g in routers]
                 results = await asyncio.gather(*tasks, return_exceptions=True)
-                for router, result in zip(routers, results):
+                for router, result in zip(routers, results, strict=False):
                     if isinstance(result, Exception):
                         logger.error(f"Error en health check de {router.name}: {result}")
                     else:

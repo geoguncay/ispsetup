@@ -2,7 +2,7 @@
 import asyncio
 import logging
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy.orm import selectinload
 
@@ -47,7 +47,7 @@ def build_targets(clients: list[Client], statuses: dict) -> dict:
 @single_instance(TASK_NAME)
 def check_client_presence():
     db = database.SessionLocal()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     try:
         routers = {r.id: r for r in db.query(Router).filter(Router.active == True).all()}  # noqa: E712
         if not routers:

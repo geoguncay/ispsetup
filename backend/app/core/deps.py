@@ -51,7 +51,7 @@ def get_current_user(
             raise credentials_exception
         user_id = uuid.UUID(user_id_str)  # convertir a UUID para que SQLAlchemy lo procese correctamente
     except (JWTError, ValueError):
-        raise credentials_exception
+        raise credentials_exception from None
 
     user = db.query(User).filter(User.id == user_id).first()
     if user is None or not user.active:

@@ -18,7 +18,6 @@ from dataclasses import dataclass, field
 
 from sqlalchemy.orm import Session, joinedload
 
-from app.services.router.plan_params import plan_burst_kwargs
 from app.core.security import decrypt_secret
 from app.models.client import Client
 from app.models.pppoe_profile import PPPoEProfile
@@ -28,6 +27,7 @@ from app.models.static_ip import StaticIP
 from app.schemas.bulk_migrate_router import MigrationSpec
 from app.services.client_export import apply_client_filters
 from app.services.plan_assignment import current_plan_of
+from app.services.router.plan_params import plan_burst_kwargs
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +39,7 @@ class MigrationSpecError(Exception):
     """La combinación de routers no es válida (400)."""
 
 
-class SelectionTooLarge(Exception):
+class SelectionTooLargeError(Exception):
     pass
 
 
@@ -82,7 +82,7 @@ def build_migration(db: Session, spec: MigrationSpec) -> MigrationBuild:
     elif sel.cedulas:
         query = query.filter(Client.cedula.in_({c.strip() for c in sel.cedulas if c.strip()}))
     if query.count() > MAX_MIGRATION_CLIENTS:
-        raise SelectionTooLarge(f"La selección supera {MAX_MIGRATION_CLIENTS} clientes. Aplica más filtros.")
+        raise SelectionTooLargeError(f"La selección supera {MAX_MIGRATION_CLIENTS} clientes. Aplica más filtros.")
     clients = query.order_by(Client.last_name, Client.first_name).all()
 
     dest_ips = {ip for (ip,) in db.query(StaticIP.ip).filter(StaticIP.router_id == dest.id)}
@@ -263,7 +263,7 @@ def execute_migration(
             try:
                 _create_in_destination(db, client, item, dest)
             except Exception as exc:
-                raise ValueError(f"No se pudo configurar el router destino: {exc}. Puede haber quedado configuración parcial en el destino; el cliente sigue en el origen.")
+                raise ValueError(f"No se pudo configurar el router destino: {exc}. Puede haber quedado configuración parcial en el destino; el cliente sigue en el origen.") from exc
 
             with db.begin_nested():
                 _move_in_database(db, client, item, dest)

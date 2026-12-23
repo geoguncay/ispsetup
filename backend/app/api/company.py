@@ -2,7 +2,8 @@
 Endpoints de configuración de la empresa.
 """
 import os
-from fastapi import APIRouter, UploadFile, File
+
+from fastapi import APIRouter, File, UploadFile
 
 from app.core import storage
 from app.core.deps import AdminOnly, CurrentUser, DBSession
@@ -12,15 +13,15 @@ from app.services.audit_service import AuditAction, audit_detail, changed_fields
 
 router = APIRouter(prefix="/company", tags=["company"])
 
-_DEFAULT_COMPANY_FIELDS = dict(
-    name="Mi ISP",
-    ruc="",
-    address="",
-    phone="",
-    email=None,
-    website="",
-    logo_url=None,
-)
+_DEFAULT_COMPANY_FIELDS = {
+    "name": "Mi ISP",
+    "ruc": "",
+    "address": "",
+    "phone": "",
+    "email": None,
+    "website": "",
+    "logo_url": None,
+}
 
 
 def _get_or_create_company(db) -> Company:

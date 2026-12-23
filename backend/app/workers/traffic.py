@@ -2,38 +2,36 @@
 Tarea Celery: colector de tráfico y monitoreo periódico en tiempo real.
 """
 import asyncio
-import logging
-import time
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
 import json
+import logging
 import re
+import time
 import uuid
-
-from sqlalchemy.orm import Session
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 from app.core import database, redis_sync
-from app.models.router import Router
-from app.models.pppoe_secret import PPPoESecret
-from app.models.static_ip import StaticIP
-from app.models.client import Client
-from app.models.router_poll_tick import RouterPollTick
-from app.models.traffic_sample import TrafficSample
-from app.models.app_usage_sample import AppUsageSample
 from app.core.redis import new_cache_client
-from app.workers.celery_app import celery_app
-from app.workers.locks import single_instance
-from app.services.bulk_insert import bulk_insert
-from app.services.netflow.keys import NETFLOW_SEEN_KEY, PPP_SESSIONS_KEY, PPP_SESSIONS_TTL_SECONDS
-from app.services.router.operation_profiles import PPP_MODES
+from app.models.app_usage_sample import AppUsageSample
+from app.models.client import Client
+from app.models.pppoe_secret import PPPoESecret
+from app.models.router import Router
+from app.models.router_poll_tick import RouterPollTick
+from app.models.static_ip import StaticIP
+from app.models.traffic_sample import TrafficSample
 from app.services import traffic_metrics
-from app.services.traffic_retention import run_retention
-from app.services.traffic_rollups import run_rollup
-from app.services.partitions import APP_TABLE, ensure_partition_exists, ensure_partitions_ahead  # noqa: F401  (re-export)
-from app.services.router.router_pool import router_pool
-from app.services.router.traffic_rates import collect_monitor_rates
 from app.services.apps.catalog import classify
 from app.services.apps.dns_cache import read_dns_cache
+from app.services.bulk_insert import bulk_insert
+from app.services.netflow.keys import NETFLOW_SEEN_KEY, PPP_SESSIONS_KEY, PPP_SESSIONS_TTL_SECONDS
+from app.services.partitions import APP_TABLE, ensure_partition_exists, ensure_partitions_ahead  # noqa: F401  (re-export)
+from app.services.router.operation_profiles import PPP_MODES
+from app.services.router.router_pool import router_pool
+from app.services.router.traffic_rates import collect_monitor_rates
+from app.services.traffic_retention import run_retention
+from app.services.traffic_rollups import run_rollup
+from app.workers.celery_app import celery_app
+from app.workers.locks import single_instance
 
 logger = logging.getLogger(__name__)
 
@@ -513,7 +511,7 @@ def poll_traffic():
     4. Publica las métricas en tiempo real a Redis Pub/Sub.
     """
     db = database.SessionLocal()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     try:
         # Asegurar partición de este mes
@@ -584,7 +582,7 @@ def poll_traffic():
                 published_clients = 0
                 published_interfaces = 0
                 
-                for r, result in zip(routers, results):
+                for r, result in zip(routers, results, strict=False):
                     if isinstance(result, Exception):
                         timed_out = isinstance(result, asyncio.TimeoutError)
                         if timed_out:
@@ -759,7 +757,7 @@ def ensure_traffic_partitions():
     """
     db = database.SessionLocal()
     try:
-        created = ensure_partitions_ahead(db, datetime.now(timezone.utc))
+        created = ensure_partitions_ahead(db, datetime.now(UTC))
         logger.info("Particiones verificadas: %s", created)
     finally:
         db.close()

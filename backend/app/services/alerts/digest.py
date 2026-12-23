@@ -6,7 +6,7 @@ conectividad), alertas que siguen activas, pendientes de revisión y estado de l
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
@@ -44,7 +44,7 @@ _CONNECTIVITY = {"router_down", "lb_down", "no_internet", "ap_down"}
 
 
 def _aware(dt: datetime) -> datetime:
-    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
 def _local(now: datetime, tz_name: str | None) -> datetime:

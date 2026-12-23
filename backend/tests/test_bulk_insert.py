@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
@@ -17,7 +17,7 @@ def _session():
 def test_bulk_insert_filas_mixtas_sin_id():
     import uuid
     db = _session()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     base = {"rx_bytes": 1, "tx_bytes": 2, "rx_rate": 3, "tx_rate": 4, "timestamp": now}
     rows = [
         {**base, "router_id": uuid.uuid4(), "client_id": uuid.uuid4(), "interface_name": None,

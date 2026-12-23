@@ -2,12 +2,12 @@
 Endpoints CRUD de Proveedores (Suppliers).
 """
 import uuid
+
 from fastapi import APIRouter, HTTPException, status
-from sqlalchemy.orm import Session
 
 from app.core.deps import AdminOrTechnician, DBSession
 from app.models.supplier import Supplier
-from app.schemas.supplier_schema import SupplierCreate, SupplierUpdate, SupplierResponse
+from app.schemas.supplier_schema import SupplierCreate, SupplierResponse, SupplierUpdate
 from app.services.audit_service import AuditAction, audit_detail, changed_fields, log_event
 
 router = APIRouter(prefix="/suppliers", tags=["suppliers"])

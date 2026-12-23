@@ -9,18 +9,18 @@ nuevo periodo). Hace su propio commit al finalizar con éxito, de forma que
 un fallo al aplicar el cambio de un cliente en un lote no arrastre ni
 revierta los cambios ya confirmados de otros clientes procesados antes.
 """
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
 
-from app.services.router.plan_params import plan_burst_kwargs
 from app.core.security import decrypt_secret
 from app.models.client import Client
 from app.models.client_plan import ClientPlan
 from app.models.plan import Plan
 from app.models.pppoe_profile import PPPoEProfile
-from app.services.router.address_list import sync_ip_in_address_list, get_clean_list_name
-from app.services.router.queue import sync_client_queue, get_clean_parent_name
+from app.services.router.address_list import get_clean_list_name, sync_ip_in_address_list
+from app.services.router.plan_params import plan_burst_kwargs
+from app.services.router.queue import get_clean_parent_name, sync_client_queue
 
 
 def apply_plan_change(db: Session, client: Client, new_plan: Plan, commit: bool = True) -> ClientPlan:
@@ -36,7 +36,7 @@ def apply_plan_change(db: Session, client: Client, new_plan: Plan, commit: bool 
     SAVEPOINT para no arrastrar ni revertir el trabajo ya hecho por otros
     clientes procesados antes en la misma corrida.
     """
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     active_plans = (
         db.query(ClientPlan)
@@ -63,7 +63,10 @@ def apply_plan_change(db: Session, client: Client, new_plan: Plan, commit: bool 
             parent=get_clean_parent_name(client.router.parent_queue or new_plan.parent),
         )
     elif client.access_method == "pppoe" and client.pppoe_secret:
-        from app.services.router.pppoe import sync_pppoe_profile_in_router, sync_pppoe_secret_in_router
+        from app.services.router.pppoe import (
+            sync_pppoe_profile_in_router,
+            sync_pppoe_secret_in_router,
+        )
 
         profile = db.query(PPPoEProfile).filter(
             PPPoEProfile.router_id == client.router_id,

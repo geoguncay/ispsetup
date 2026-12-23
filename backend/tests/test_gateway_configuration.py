@@ -1,10 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-import pytest
-
 from app.services.router.router_configuration import (
-    RouterConfigurationError,
     cleanup_router_configuration,
     configure_traffic_accounting,
 )

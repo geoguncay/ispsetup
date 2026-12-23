@@ -3,6 +3,7 @@ Schemas Pydantic v2 para perfiles y secretos PPPoE.
 """
 import uuid
 from datetime import datetime
+
 from pydantic import BaseModel, Field
 
 

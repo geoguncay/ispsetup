@@ -1,19 +1,19 @@
+from unittest.mock import AsyncMock, patch
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
-from unittest.mock import AsyncMock, patch
 
 from app.core import database as db_module
 from app.core.database import Base
 from app.core.deps import get_db
 from app.core.security import hash_password
 from app.main import app
-from app.models.user import User
-from app.models.router import Router
 from app.models.client import Client
-from app.models.static_ip import StaticIP
+from app.models.router import Router
+from app.models.user import User
 
 engine_test = create_engine(
     "sqlite://",
@@ -91,7 +91,7 @@ def client():
     app.dependency_overrides.clear()
 
 
-@patch("app.api.clients.sync_ip_in_address_list")
+@patch("app.api.clients.crud.sync_ip_in_address_list")
 def test_create_client_static_ip_success(mock_sync, client: TestClient):
     login = client.post(
         "/api/auth/login",
@@ -125,7 +125,7 @@ def test_create_client_static_ip_success(mock_sync, client: TestClient):
     assert mock_sync.call_count == 1
 
 
-@patch("app.api.clients.sync_ip_in_address_list")
+@patch("app.api.clients.crud.sync_ip_in_address_list")
 def test_static_ip_duplication_validation(mock_sync, client: TestClient):
     login = client.post(
         "/api/auth/login",
@@ -190,8 +190,8 @@ def test_static_ip_duplication_validation(mock_sync, client: TestClient):
     assert resp3.status_code == 201
 
 
-@patch("app.api.clients.remove_ip_from_address_list")
-@patch("app.api.clients.sync_ip_in_address_list")
+@patch("app.api.clients.crud.remove_ip_from_address_list")
+@patch("app.api.clients.crud.sync_ip_in_address_list")
 def test_update_client_ip_sync(mock_sync, mock_remove, client: TestClient):
     login = client.post(
         "/api/auth/login",

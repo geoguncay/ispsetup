@@ -1,28 +1,28 @@
-import pytest
 import uuid
-from datetime import datetime, timezone, timedelta
-from unittest.mock import ANY, AsyncMock, MagicMock, patch
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
-from fastapi.testclient import TestClient
 
 from app.core import database as db_module
 from app.core.database import Base
 from app.core.deps import get_db
 from app.core.security import hash_password
 from app.main import app
-from app.models.user import User
-from app.models.router import Router
 from app.models.client import Client
-from app.models.static_ip import StaticIP
+from app.models.router import Router
 from app.models.router_poll_tick import RouterPollTick
+from app.models.static_ip import StaticIP
 from app.models.traffic_sample import TrafficSample
+from app.models.user import User
 from app.workers.traffic import (
     calculate_client_deltas,
-    poll_traffic,
     ensure_partition_exists,
+    poll_traffic,
 )
 
 engine_test = create_engine(
@@ -304,7 +304,7 @@ def test_get_client_traffic_history_api(client: TestClient):
     client_id = c.id
 
     # Sembrar muestras dentro de la hora calendario actual.
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     db.add(TrafficSample(
         router_id=router.id,
         client_id=client_id,
@@ -387,7 +387,7 @@ def test_get_client_traffic_custom_range(client: TestClient):
     )
     db.add(customer)
     db.flush()
-    timestamp = datetime.now(timezone.utc) - timedelta(days=2)
+    timestamp = datetime.now(UTC) - timedelta(days=2)
     db.add(TrafficSample(
         router_id=router.id,
         client_id=customer.id,
@@ -444,7 +444,7 @@ def test_calculate_client_deltas_handles_counter_reset():
     ]
     enriched = __import__("asyncio").run(
         calculate_client_deltas(
-            router_id, samples, datetime.now(timezone.utc), redis_mock
+            router_id, samples, datetime.now(UTC), redis_mock
         )
     )
 
@@ -515,7 +515,7 @@ def test_get_router_traffic_history_api(client: TestClient):
     db.flush()
 
     # Sembrar muestras de tráfico para ambos clientes en los mismos timestamps del pasado para agregarse
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     ts1 = now - timedelta(minutes=5)
     ts2 = now - timedelta(minutes=1)
 
@@ -667,7 +667,7 @@ def _make_client(db, router_id, cedula="1724024899"):
     c = Client(
         full_name="Cliente HB", cedula=cedula, phone="0999999990", address="Quito",
         router_id=router_id, access_method="static", active=True,
-        created_at=datetime.now(timezone.utc) - timedelta(days=30),
+        created_at=datetime.now(UTC) - timedelta(days=30),
     )
     db.add(c)
     db.flush()
@@ -680,7 +680,7 @@ def test_huecos_cliente_inactivo_con_latido_no_es_hueco():
     db = TestingSessionLocal()
     router = db.query(Router).first()
     c = _make_client(db, router.id)
-    start = datetime.now(timezone.utc) - timedelta(minutes=10)
+    start = datetime.now(UTC) - timedelta(minutes=10)
     _seed_ticks(db, router.id, start, 600)  # 10 min de ticks ok, sin ninguna fila del cliente
     db.commit()
     end = start + timedelta(seconds=600)
@@ -695,7 +695,7 @@ def test_huecos_corte_del_router_es_hueco_aunque_el_cliente_no_tenga_filas():
     db = TestingSessionLocal()
     router = db.query(Router).first()
     c = _make_client(db, router.id)
-    start = datetime.now(timezone.utc) - timedelta(minutes=10)
+    start = datetime.now(UTC) - timedelta(minutes=10)
     _seed_ticks(db, router.id, start, 200)                                   # 0–200 s ok
     _seed_ticks(db, router.id, start + timedelta(seconds=200), 100, ok=False)  # 200–300 s caído
     _seed_ticks(db, router.id, start + timedelta(seconds=300), 300)          # 300–600 s ok
@@ -715,7 +715,7 @@ def test_huecos_netflow_caido_cuenta_como_hueco():
     db = TestingSessionLocal()
     router = db.query(Router).first()
     c = _make_client(db, router.id)
-    start = datetime.now(timezone.utc) - timedelta(minutes=5)
+    start = datetime.now(UTC) - timedelta(minutes=5)
     _seed_ticks(db, router.id, start, 100, flow_ok=True)
     _seed_ticks(db, router.id, start + timedelta(seconds=100), 100, flow_ok=False)  # API ok, NetFlow mudo
     _seed_ticks(db, router.id, start + timedelta(seconds=200), 100, flow_ok=True)
@@ -732,7 +732,7 @@ def test_huecos_sin_latido_usa_las_filas_del_cliente():
     db = TestingSessionLocal()
     router = db.query(Router).first()
     c = _make_client(db, router.id)  # el router no tiene ningún tick: comportamiento anterior
-    start = datetime.now(timezone.utc) - timedelta(minutes=2)
+    start = datetime.now(UTC) - timedelta(minutes=2)
     for offset in (0, 5, 10, 60, 65):  # salto de 50 s entre 10 y 60
         db.add(TrafficSample(
             router_id=router.id, client_id=c.id, rx_bytes=1, tx_bytes=1, rx_delta_bytes=0,
@@ -753,7 +753,7 @@ def _login(client: TestClient) -> dict:
 
 
 def _seed_12h(db, router_id, client_id):
-    now = datetime.now(timezone.utc).replace(microsecond=0)
+    now = datetime.now(UTC).replace(microsecond=0)
     for minutes in range(0, 12 * 60, 1):
         ts = now - timedelta(minutes=minutes, seconds=7)
         db.add(TrafficSample(router_id=router_id, client_id=client_id, rx_bytes=0, tx_bytes=0,
@@ -841,7 +841,7 @@ def test_huecos_de_tramo_anterior_al_crudo_salen_de_los_agregados(monkeypatch):
     db = TestingSessionLocal()
     router = db.query(Router).first()
     c = _make_client(db, router.id, cedula="1724024844")
-    now = datetime.now(timezone.utc).replace(microsecond=0)
+    now = datetime.now(UTC).replace(microsecond=0)
     c.created_at = now - timedelta(days=200)   # el cliente ya existía en el tramo antiguo
     start = now - timedelta(days=100)          # anterior al crudo conservado
     start = start.replace(minute=0, second=0)

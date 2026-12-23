@@ -121,7 +121,7 @@ def add_client_installation(
             user=current_user,
         )
     except InstallationError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.detail)
+        raise HTTPException(status_code=e.status_code, detail=e.detail) from e
     inst.client_id = client.id
     db.add(inst)
     db.flush()
@@ -175,7 +175,7 @@ def update_client_installation(
             inst.charge_mode = payload.charge_mode
     except InstallationError as e:
         db.rollback()
-        raise HTTPException(status_code=e.status_code, detail=e.detail)
+        raise HTTPException(status_code=e.status_code, detail=e.detail) from e
 
     if "notes" in fields:
         inst.notes = (payload.notes or "").strip() or None

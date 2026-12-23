@@ -18,7 +18,7 @@ import logging
 import signal
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from app.core import database
@@ -30,11 +30,11 @@ from app.models.pppoe_secret import PPPoESecret
 from app.models.router import Router
 from app.models.static_ip import StaticIP
 from app.models.traffic_sample import TrafficSample
-from app.services.netflow.parser import TemplateFields, TemplateKey, parse_packet
+from app.services import traffic_metrics
 from app.services.bulk_insert import bulk_insert
 from app.services.netflow.keys import NETFLOW_SEEN_KEY, NETFLOW_SEEN_TTL_SECONDS, PPP_SESSIONS_KEY
+from app.services.netflow.parser import TemplateFields, TemplateKey, parse_packet
 from app.services.partitions import ensure_partition_exists
-from app.services import traffic_metrics
 
 logger = logging.getLogger(__name__)
 
@@ -189,7 +189,7 @@ async def _flush(protocol: NetflowCollectorProtocol, redis_conn, client_names: C
         return
     snapshot, protocol.accumulator = protocol.accumulator, {}
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     db = database.SessionLocal()
     try:
         ensure_partition_exists(db, now)

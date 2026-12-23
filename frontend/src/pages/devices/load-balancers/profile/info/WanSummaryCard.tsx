@@ -1,5 +1,4 @@
 import { Network } from 'lucide-react'
-import { formatSpeed } from '@/components/charts/TrafficChart'
 import { PortStatusBadge } from '../PortStatusBadge'
 import { wanRoleLabels } from '../wanRoles'
 import type { LbInterface, LoadBalancer } from '../types'

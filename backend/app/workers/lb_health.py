@@ -35,7 +35,7 @@ def check_all_load_balancers(self):
             try:
                 tasks = [check_load_balancer_health(lb, cache) for lb in load_balancers]
                 results = await asyncio.gather(*tasks, return_exceptions=True)
-                for lb, result in zip(load_balancers, results):
+                for lb, result in zip(load_balancers, results, strict=False):
                     if isinstance(result, Exception):
                         logger.error(f"Error en health check de {lb.name}: {result}")
                     else:

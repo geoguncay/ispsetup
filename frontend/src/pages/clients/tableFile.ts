@@ -3,7 +3,7 @@ import api from '@/services/api'
 // Parser CSV (RFC 4180): comillas, comillas escapadas (""), saltos de línea dentro de campos,
 // BOM y detección automática del delimitador (coma, punto y coma o tabulador).
 export function parseCsv(raw: string): string[][] {
-  const text = raw.replace(/^﻿/, '')
+  const text = raw.replace(/^\uFEFF/, '')
   const firstLine = text.split(/\r?\n/, 1)[0] ?? ''
   const count = (ch: string) => firstLine.split(ch).length - 1
   const delim = [',', ';', '\t'].sort((a, b) => count(b) - count(a))[0]

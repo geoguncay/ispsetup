@@ -4,7 +4,7 @@ cada uno con su vista de datos (JSON) y export a PDF/Excel con filtros compartid
 """
 import logging
 import uuid
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 
@@ -56,9 +56,9 @@ _HEALTH_LEVEL_PATTERN = "^(good|fair|poor|offline)$"
 
 def _to_range(date_from: date | None, date_to: date | None, default_days: int) -> tuple[datetime, datetime]:
     """Convierte fechas (o nada) a un rango datetime UTC con límites inclusivos."""
-    end = datetime.combine(date_to, time.max, tzinfo=timezone.utc) if date_to else datetime.now(timezone.utc)
+    end = datetime.combine(date_to, time.max, tzinfo=UTC) if date_to else datetime.now(UTC)
     start = (
-        datetime.combine(date_from, time.min, tzinfo=timezone.utc)
+        datetime.combine(date_from, time.min, tzinfo=UTC)
         if date_from
         else end - timedelta(days=default_days)
     )
@@ -498,7 +498,8 @@ def contracts_report_excel(
     db: DBSession, _: AdminOrTechnician, date_from: date | None = None, date_to: date | None = None,
     horizon_days: int = Query(default=60, ge=1, le=365),
 ) -> Response:
-    from app.services.reports.contracts import contracts_report_excel as build, get_contracts_report
+    from app.services.reports.contracts import contracts_report_excel as build
+    from app.services.reports.contracts import get_contracts_report
 
     start, end = _contracts_range(date_from, date_to)
     content = build(get_contracts_report(db, start, end, horizon_days))

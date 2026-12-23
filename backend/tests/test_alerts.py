@@ -1,6 +1,6 @@
 """Alertas (Fase 3.2): historial de eventos, reglas de umbral, canales email/webhook y API."""
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -31,7 +31,7 @@ from app.services.notifications.webhook import send_webhook, sign_body
 engine_test = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
 Session = sessionmaker(autocommit=False, autoflush=False, bind=engine_test)
 
-NOW = datetime(2026, 12, 15, 15, 0, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 15, 15, 0, 0, tzinfo=UTC)
 
 
 class FakeRedis:

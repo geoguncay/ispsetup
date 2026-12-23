@@ -2,11 +2,13 @@
 Servicio MikroTik para gestionar perfiles y secretos PPPoE, así como sesiones activas.
 """
 import logging
-from sqlalchemy.orm import Session
+
 from librouteros.query import Key
-from app.models.router import Router
-from app.models.pppoe_profile import PPPoEProfile
+from sqlalchemy.orm import Session
+
 from app.models.plan import Plan
+from app.models.pppoe_profile import PPPoEProfile
+from app.models.router import Router
 from app.services.router.plan_params import burst_is_configured
 from app.services.router.router_pool import router_pool
 

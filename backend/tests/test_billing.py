@@ -1,27 +1,28 @@
 import uuid
+from datetime import datetime, timedelta
+from unittest.mock import ANY, AsyncMock, patch
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
-from unittest.mock import ANY, AsyncMock, patch
-from datetime import datetime, timedelta, timezone
 
 from app.core import database as db_module
 from app.core.database import Base
 from app.core.deps import get_db
 from app.core.security import hash_password
 from app.main import app
-from app.models.user import User
-from app.models.plan import Plan
-from app.models.router import Router
 from app.models.client import Client
 from app.models.client_plan import ClientPlan
-from app.models.static_ip import StaticIP
 from app.models.invoice import Invoice
 from app.models.payment import ClientPayment
+from app.models.plan import Plan
+from app.models.router import Router
+from app.models.static_ip import StaticIP
 from app.models.suspension_log import SuspensionLog
-from app.workers.billing import generate_monthly_invoices, check_overdue_invoices
+from app.models.user import User
+from app.workers.billing import check_overdue_invoices, generate_monthly_invoices
 
 engine_test = create_engine(
     "sqlite://",
@@ -920,6 +921,7 @@ def test_create_payment_rejects_future_payment_date(client: TestClient):
 
 def test_period_bounds():
     from datetime import date
+
     from app.api.payments import _period_bounds
 
     ref = date(2026, 10, 15)  # jueves

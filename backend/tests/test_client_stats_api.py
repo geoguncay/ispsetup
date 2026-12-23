@@ -1,5 +1,6 @@
 """Endpoint GET /clients/{id}/stats: respuesta, validación del rango y cliente inexistente."""
 import uuid
+from datetime import UTC
 
 import pytest
 from fastapi.testclient import TestClient
@@ -87,13 +88,13 @@ def test_stats_endpoint(api, auth, client_id):
 
 
 def test_daily_health_list_filter_and_settings(api, auth, client_id):
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from app.models.client_status_history import ClientHealthDaily
     from app.services import client_health
 
     db = TestingSessionLocal()
-    assert client_health.record_daily(db, datetime.now(timezone.utc)) == 1
+    assert client_health.record_daily(db, datetime.now(UTC)) == 1
     row = db.query(ClientHealthDaily).one()
     assert row.level == "unknown" and row.alert_count == 0
     db.close()

@@ -1,4 +1,3 @@
-import os
 from unittest.mock import AsyncMock
 
 import pytest
@@ -151,7 +150,6 @@ def test_create_ptp_with_connection(client: TestClient):
 
 def test_move_router_and_client_locations(client: TestClient):
     from app.models.router import Router
-    from app.models.client import Client
 
     db = TestingSessionLocal()
     router = Router(name="R1", ip="10.0.0.1", api_port=8728, api_username="a", password_enc="x")
@@ -177,6 +175,7 @@ def test_move_router_and_client_locations(client: TestClient):
 
 def test_topology_snapshot_links_sync_and_alerts(client: TestClient):
     from datetime import UTC, datetime
+
     from app.models.ap_monitoring import AccessPointSnmpStatus
     from app.models.client import Client
     from app.models.load_balancer import LoadBalancer

@@ -8,12 +8,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 import sqlalchemy as sa
-from alembic import command
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from alembic import command
 from app.core import database as db_module
 from app.core import migrations
 from app.core.config import settings

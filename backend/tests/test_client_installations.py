@@ -60,7 +60,7 @@ def setup_db(monkeypatch):
     db.add(Router(name="R1", ip="10.0.0.1", api_port=8728, api_username="admin", password_enc="x", active=True))
     db.commit()
     db.close()
-    with patch("app.api.clients.sync_ip_in_address_list"), patch("app.api.clients.sync_client_queue"):
+    with patch("app.api.clients.crud.sync_ip_in_address_list"), patch("app.api.clients.crud.sync_client_queue"):
         yield
     Base.metadata.drop_all(bind=engine_test)
 

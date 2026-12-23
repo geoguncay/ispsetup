@@ -4,7 +4,7 @@ agregación de las muestras, resumen por hora, retención y reporte por periodo.
 """
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import BigInteger, Integer, and_, case, cast, delete, func, select
@@ -60,7 +60,7 @@ class Aggregate:
 
 def _utc(value: datetime) -> datetime:
     """SQLite devuelve fechas sin zona: se guardaron en UTC."""
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 def floor_hour(value: datetime) -> datetime:
@@ -68,7 +68,7 @@ def floor_hour(value: datetime) -> datetime:
 
 
 def _bucket_of(timestamp_epoch: float, size: int) -> datetime:
-    return datetime.fromtimestamp(int(timestamp_epoch // size) * size, tz=timezone.utc)
+    return datetime.fromtimestamp(int(timestamp_epoch // size) * size, tz=UTC)
 
 
 def aggregate_samples(
@@ -123,7 +123,7 @@ def aggregate_samples(
     )
     result = []
     for name, index, *values in db.execute(query):
-        begin = datetime.fromtimestamp(int(index) * bucket_seconds, tz=timezone.utc)
+        begin = datetime.fromtimestamp(int(index) * bucket_seconds, tz=UTC)
         result.append(Aggregate(name, begin, *(int(v or 0) for v in values)))
     return result
 
@@ -221,7 +221,7 @@ def configured_interfaces(lb: LoadBalancer) -> list[dict]:
     for link in lb.wan_links or []:
         add(link["interface"], "wan", link.get("name"), True)
 
-    link_names = {l["interface"]: l.get("name") for l in lb.lan_links or []}
+    link_names = {lnk["interface"]: lnk.get("name") for lnk in lb.lan_links or []}
     lans = (normalize_network_config(lb.network_config) or {}).get("lans") or []
     if not lans:
         for name, label in link_names.items():

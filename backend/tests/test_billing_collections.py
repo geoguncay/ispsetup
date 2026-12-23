@@ -7,9 +7,9 @@ from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
-from alembic import command
 from sqlalchemy.orm import sessionmaker
 
+from alembic import command
 from app.core import migrations
 from app.core.config import settings
 from app.models.client import Client

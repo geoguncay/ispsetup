@@ -4,11 +4,10 @@ Modelo SQLAlchemy: Invoice
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Numeric, String, Uuid, func, Table, Column, or_
+from sqlalchemy import Column, DateTime, ForeignKey, Numeric, String, Table, Uuid, func, or_
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
-
 
 invoice_custom_services_association = Table(
     "invoice_custom_services",

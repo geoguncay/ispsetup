@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from app.core import database
 from app.services.alerts.thresholds import evaluate_all
@@ -19,7 +19,7 @@ TASK_NAME = "app.workers.alerts.evaluate_alert_rules"
 def evaluate_alert_rules():
     db = database.SessionLocal()
     try:
-        summary = evaluate_all(db, datetime.now(timezone.utc))
+        summary = evaluate_all(db, datetime.now(UTC))
         if summary.get("opened") or summary.get("resolved"):
             logger.info("Reglas de alerta: %s", summary)
         return summary
@@ -37,6 +37,6 @@ def send_alert_digest():
 
     db = database.SessionLocal()
     try:
-        return send_digest(db, datetime.now(timezone.utc))
+        return send_digest(db, datetime.now(UTC))
     finally:
         db.close()

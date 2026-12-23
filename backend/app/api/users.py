@@ -43,7 +43,7 @@ def create_user(payload: UserCreate, db: DBSession, current_user: AdminOnly) -> 
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Ya existe un usuario con email {payload.email}",
-        )
+        ) from None
     log_event(
         db, AuditAction.USER_CREATE,
         entity_type="User", entity_id=user.id, entity_name=user.name,
@@ -110,7 +110,7 @@ def update_user(
         db.refresh(user)
     except IntegrityError:
         db.rollback()
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email ya en uso")
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email ya en uso") from None
 
     safe_after = {key: getattr(user, key, None) for key in before}
     if "password" in payload.model_fields_set:

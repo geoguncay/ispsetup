@@ -365,7 +365,6 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess, embedded = fals
       }
     }, 500)
     return () => clearTimeout(timer)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, payloadRows, selectedRouterId, missingRequired.length, onDuplicate])
 
   const rowsResult: any[] = validation?.rows ?? []

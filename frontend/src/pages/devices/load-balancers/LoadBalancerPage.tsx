@@ -75,11 +75,6 @@ export function LoadBalancerPage() {
     setDialogOpen(true)
   }
 
-  const openEditDialog = (lb: LoadBalancer) => {
-    setEditingLoadBalancer(lb)
-    setDialogOpen(true)
-  }
-
   if (isLoading) {
     return (
       <div className="flex items-center justify-center h-64">

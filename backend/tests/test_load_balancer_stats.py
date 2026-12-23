@@ -2,7 +2,7 @@
 Estadísticas de interfaces de balanceadores: resumen por hora, retención y reporte.
 """
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import create_engine
@@ -21,7 +21,7 @@ from app.services.load_balancer.stats import (
     rollup_load_balancer,
 )
 
-NOW = datetime(2026, 11, 30, 12, 30, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 30, 12, 30, tzinfo=UTC)
 
 
 @pytest.fixture

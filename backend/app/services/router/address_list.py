@@ -2,11 +2,13 @@
 Servicio MikroTik para gestionar direcciones IP en el firewall address-list.
 """
 import logging
+
+from librouteros.query import Key
+
 from app.models.router import Router
 from app.services.router.api_session import use_api
 from app.services.router.router_pool import router_pool
 from app.services.router.router_resources import resource_name
-from librouteros.query import Key
 
 logger = logging.getLogger(__name__)
 
@@ -207,7 +209,7 @@ def unsuspend_ip_in_firewall(router: Router, ip: str) -> None:
             list_key = Key('list')
             address_key = Key('address')
 
-            lists_to_check = {suspend_list, 'suspendidos', 'suspendidos'}
+            lists_to_check = {suspend_list, 'suspendidos'}
             existing = []
             for list_name in lists_to_check:
                 query = api.path('/ip/firewall/address-list').select().where(

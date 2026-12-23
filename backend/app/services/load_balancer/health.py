@@ -5,7 +5,7 @@ Mismo patrón que app.services.router.health, pero sin el fetch de interfaces
 """
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from app.core.redis import (
     HEALTH_FAILURE_ATTEMPTS,
@@ -16,7 +16,7 @@ from app.core.redis import (
 )
 from app.models.load_balancer import LoadBalancer
 from app.schemas.load_balancer import LoadBalancerStatus
-from app.services.router.router_pool import RouterConnectionError, router_pool
+from app.services.router.router_pool import router_pool
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +102,7 @@ async def check_load_balancer_health(load_balancer: LoadBalancer, cache=None) ->
     Conecta al balanceador, obtiene versión RouterOS y uptime, cachea en Redis.
     No lanza excepciones — siempre devuelve un LoadBalancerStatus.
     """
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     cache_key = f"{LB_HEALTH_PREFIX}{load_balancer.id}"
 
     cache = cache if cache is not None else redis_client
@@ -146,7 +146,7 @@ async def check_load_balancer_health(load_balancer: LoadBalancer, cache=None) ->
         if old_status in ("no_internet", "degraded") or internet_checked_at is None:
             ping_due = True
         else:
-            prev_ts = internet_checked_at if internet_checked_at.tzinfo else internet_checked_at.replace(tzinfo=timezone.utc)
+            prev_ts = internet_checked_at if internet_checked_at.tzinfo else internet_checked_at.replace(tzinfo=UTC)
             ping_due = (now - prev_ts).total_seconds() >= inet_interval
 
     inet_check_result = None

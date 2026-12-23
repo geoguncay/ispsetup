@@ -23,8 +23,6 @@ from app.models.payment import ClientPayment
 from app.models.router import Router
 from app.models.suspension_log import SuspensionLog
 from app.models.system_settings import SystemSettings
-from app.services.audit_service import AuditAction
-from app.services.map_coords import resolve_device_coordinates
 from app.schemas.dashboard import (
     ActivityFeed,
     ActivityItem,
@@ -37,6 +35,8 @@ from app.schemas.dashboard import (
     RevenueTrendPoint,
     StatusCounts,
 )
+from app.services.audit_service import AuditAction
+from app.services.map_coords import resolve_device_coordinates
 
 KNOWN_STATUSES = ("online", "offline", "tunnel_down", "degraded", "no_internet")
 CLIENT_MEDIA = ("radio", "fiber", "unspecified")
@@ -98,11 +98,11 @@ def get_clients_summary(db: Session, now: datetime) -> ClientsSummary:
     ).one()
     total, active = int(total), int(active)
 
-    by_medium = {k: 0 for k in CLIENT_MEDIA}
+    by_medium = dict.fromkeys(CLIENT_MEDIA, 0)
     for medium, n in db.query(Client.medium, func.count(Client.id)).group_by(Client.medium).all():
         by_medium[medium if medium in by_medium else "unspecified"] += n
 
-    by_access = {k: 0 for k in CLIENT_ACCESS_METHODS}
+    by_access = dict.fromkeys(CLIENT_ACCESS_METHODS, 0)
     for method, n in db.query(Client.access_method, func.count(Client.id)).group_by(Client.access_method).all():
         by_access[method] = by_access.get(method, 0) + n
 

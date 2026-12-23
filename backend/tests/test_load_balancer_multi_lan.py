@@ -7,11 +7,16 @@ from pydantic import ValidationError
 
 from app.models.load_balancer import LoadBalancer
 from app.schemas.load_balancer import LoadBalancerConfig, normalize_network_config
-from app.services.load_balancer.stats import configured_interfaces
 from app.services.load_balancer.config_checks import check_against_device
-from app.services.load_balancer.network_builder import build_network_plan, build_rollback_script, needs_fasttrack_off, vlan_layout
+from app.services.load_balancer.network_builder import (
+    build_network_plan,
+    build_rollback_script,
+    needs_fasttrack_off,
+    vlan_layout,
+)
 from app.services.load_balancer.script_builder import WanLink
 from app.services.load_balancer.script_runner import _set_fasttrack
+from app.services.load_balancer.stats import configured_interfaces
 from app.services.load_balancer.wizard_script import build_wizard_script
 from tests.test_load_balancer_wizard import (  # noqa: F401 — fixtures reutilizadas
     _admin_headers,

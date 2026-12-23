@@ -40,7 +40,7 @@ export function InventoryPage() {
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc')
 
   // Query inventory
-  const { data: inventoryItems = [], isLoading, refetch } = useQuery<InventoryItem[]>({
+  const { data: inventoryItems = [], isLoading } = useQuery<InventoryItem[]>({
     queryKey: ['inventory', search],
     queryFn: async () => {
       const params = search.trim() ? { search } : undefined

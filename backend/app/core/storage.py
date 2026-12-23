@@ -54,7 +54,7 @@ def save_image(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"No se pudo guardar la imagen: {exc}",
-        )
+        ) from exc
     return "/".join(p for p in (URL_PREFIX, folder, filename) if p)
 
 

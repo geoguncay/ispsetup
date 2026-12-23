@@ -24,7 +24,8 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.models.billing_ledger import InvoiceItem
-from app.models.client import Client, client_custom_services_association as ccs
+from app.models.client import Client
+from app.models.client import client_custom_services_association as ccs
 from app.models.client_installation import ClientInstallation
 from app.models.custom_service import CustomService
 from app.models.installation_type import InstallationType

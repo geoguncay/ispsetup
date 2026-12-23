@@ -10,7 +10,6 @@ from pydantic import BaseModel, Field, model_validator
 from app.schemas.plan_change import ApplyOptions
 from app.services.router.plan_params import validate_burst
 
-
 PlanStatus = Literal["active", "discontinued", "hidden"]
 PlanCategory = Literal["residential", "business", "other"]
 Medium = Literal["fiber", "radio"]

@@ -5,22 +5,21 @@ La clave es usar StaticPool de SQLAlchemy, que garantiza que todos los threads
 comparten la misma conexión SQLite en memoria (evita el problema de tablas
 vacías cuando FastAPI usa anyio.to_thread.run_sync).
 """
-import os
-import tempfile
 from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-# Importar app primero
-from app.main import app
 from app.core import database as db_module
 from app.core.database import Base
 from app.core.deps import get_db
 from app.core.security import hash_password
+
+# Importar app primero
+from app.main import app
 from app.models.company import Company
 from app.models.system_settings import SystemSettings
 from app.models.user import User  # noqa: F401 — necesario para que Base conozca el modelo

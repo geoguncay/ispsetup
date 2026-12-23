@@ -12,7 +12,7 @@ Dos mitades, ambas pensadas para no afectar a la ingesta:
 import logging
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -83,7 +83,7 @@ class DbSnapshot:
 
 
 def snapshot_db(db: Session, now: datetime | None = None) -> DbSnapshot:
-    now = tr.aware(now) or datetime.now(timezone.utc)
+    now = tr.aware(now) or datetime.now(UTC)
     snap = DbSnapshot()
     for label, key in (("5m", tr.KEY_5M), ("1h", tr.KEY_1H), ("1d", tr.KEY_1D)):
         wm = tr.get_watermark(db, key)

@@ -111,15 +111,15 @@ def get_lan_details(load_balancer, lan_interfaces: list[str]) -> list[dict]:
         dhcp = None
         if server:
             pool = pool_by_name.get(server.get("address-pool"), {})
-            server_leases = [l for l in leases if l.get("server") == server.get("name")]
+            server_leases = [link for link in leases if link.get("server") == server.get("name")]
             clients = [
                 {
-                    "address": l.get("address") or l.get("active-address"),
-                    "mac": l.get("mac-address") or l.get("active-mac-address"),
-                    "hostname": l.get("host-name"),
-                    "status": l.get("status"),
+                    "address": link.get("address") or link.get("active-address"),
+                    "mac": link.get("mac-address") or link.get("active-mac-address"),
+                    "hostname": link.get("host-name"),
+                    "status": link.get("status"),
                 }
-                for l in server_leases
+                for link in server_leases
             ]
             dhcp = {
                 "server": server.get("name"),

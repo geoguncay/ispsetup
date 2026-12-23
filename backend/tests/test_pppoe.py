@@ -1,30 +1,30 @@
 from types import SimpleNamespace
-import pytest
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
+
+import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
-from fastapi.testclient import TestClient
 
 from app.core import database as db_module
 from app.core.database import Base
 from app.core.deps import get_db
 from app.core.security import hash_password
 from app.main import app
-from app.models.user import User
-from app.models.router import Router
 from app.models.client import Client
 from app.models.pppoe_profile import PPPoEProfile
-from app.models.pppoe_secret import PPPoESecret
+from app.models.router import Router
+from app.models.user import User
 from app.services.router.pppoe import (
-    sync_pppoe_profile_in_router,
-    parse_rate_limit,
     bytes_to_human,
+    disconnect_pppoe_session,
+    fetch_active_pppoe_sessions,
+    parse_rate_limit,
+    remove_pppoe_secret_from_router,
+    sync_pppoe_profile_in_router,
     sync_pppoe_profiles_from_router,
     sync_pppoe_secret_in_router,
-    remove_pppoe_secret_from_router,
-    fetch_active_pppoe_sessions,
-    disconnect_pppoe_session,
 )
 
 engine_test = create_engine(
@@ -355,8 +355,8 @@ def test_client_pppoe_flow_in_api(mock_connect_to, client: TestClient):
     assert data["pppoe_secret"]["ppp_password"] == "newestebanpass"
 
     # 3. Suspend PPPoE Client (should disable secret and kick active session)
-    with patch("app.api.clients.disconnect_pppoe_session") as mock_kick, \
-         patch("app.api.clients.sync_pppoe_secret_in_router") as mock_sync_secret:
+    with patch("app.api.clients.suspension.disconnect_pppoe_session") as mock_kick, \
+         patch("app.api.clients.suspension.sync_pppoe_secret_in_router") as mock_sync_secret:
         response = client.post(
             f"/api/clients/{client_id}/suspend",
             headers={"Authorization": f"Bearer {token}"},
@@ -376,7 +376,7 @@ def test_client_pppoe_flow_in_api(mock_connect_to, client: TestClient):
         mock_kick.assert_called_once_with(ANY, "esteban_ppp_updated")
 
     # 4. Reactivate PPPoE Client (should re-enable secret)
-    with patch("app.api.clients.sync_pppoe_secret_in_router") as mock_sync_secret:
+    with patch("app.api.clients.suspension.sync_pppoe_secret_in_router") as mock_sync_secret:
         response = client.post(
             f"/api/clients/{client_id}/reactivate",
             headers={"Authorization": f"Bearer {token}"},

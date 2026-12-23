@@ -36,7 +36,13 @@ from app.services.billing_cycle import (
     current_period_bounds,
     resolve_due_date,
 )
-from app.services.billing_ledger import credit_balance, make_item, money, on_invoice_created, open_invoices
+from app.services.billing_ledger import (
+    credit_balance,
+    make_item,
+    money,
+    on_invoice_created,
+    open_invoices,
+)
 from app.services.contract import contract_for
 
 REASON_LABELS = {

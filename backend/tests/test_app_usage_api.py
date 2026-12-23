@@ -1,6 +1,5 @@
 """Persistencia y consulta del uso por app: AppUsageSample, endpoints y escritura del worker."""
-import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
 
@@ -19,7 +18,7 @@ def _login(client: TestClient) -> str:
 
 def _seed(router_id, client_ids):
     db = TestingSessionLocal()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     rows = [
         # Dentro de la última hora: YouTube (descarga 1000) y Desconocido (subida 50)
         AppUsageSample(router_id=router_id, client_id=client_ids[0], app="YouTube", category="Video",

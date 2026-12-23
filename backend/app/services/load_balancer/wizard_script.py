@@ -4,7 +4,12 @@ Lo comparten la vista previa y la aplicación, para que muestren lo mismo.
 """
 from app.schemas.load_balancer import LoadBalancerConfig
 from app.services.load_balancer.network_builder import NetworkPlan
-from app.services.load_balancer.script_builder import BuiltScript, FailoverCheck, WanLink, build_script
+from app.services.load_balancer.script_builder import (
+    BuiltScript,
+    FailoverCheck,
+    WanLink,
+    build_script,
+)
 
 
 def build_wizard_script(config: LoadBalancerConfig, wan_links: list[WanLink], plan: NetworkPlan) -> BuiltScript:

@@ -1,6 +1,6 @@
 """Estadísticas del cliente: periodo, disponibilidad, cortes, radio, uso, pagos, soporte y salud."""
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -21,7 +21,7 @@ from app.models.traffic_sample import TrafficSample
 from app.services import client_stats as cs
 from app.services.traffic_rollups import set_watermark
 
-NOW = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
 CID = uuid.UUID(int=10)
 ROUTER = uuid.UUID(int=1)
 
@@ -70,9 +70,9 @@ def test_presence_merges_rollups_with_raw_tail_and_compares_previous(db):
         db.add(ClientStatusSample(client_id=CID, timestamp=wm + timedelta(minutes=minute), state="online",
                                   latency_ms=4.0 if minute == 0 else None, packet_loss=0 if minute == 0 else None))
     # Periodo anterior (resumen diario): 50 % de disponibilidad.
-    db.add(ClientStatusRollup(resolution=RES_1D, bucket=datetime(2026, 12, 10, tzinfo=timezone.utc), client_id=CID,
+    db.add(ClientStatusRollup(resolution=RES_1D, bucket=datetime(2026, 12, 10, tzinfo=UTC), client_id=CID,
                               rounds_online=10, rounds_offline=10))
-    set_watermark(db, "presence_1d", datetime(2026, 12, 20, tzinfo=timezone.utc))
+    set_watermark(db, "presence_1d", datetime(2026, 12, 20, tzinfo=UTC))
     db.commit()
 
     availability, quality = cs.presence_stats(db, CID, period, NOW)

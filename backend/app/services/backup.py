@@ -2,7 +2,7 @@
 import os
 import subprocess
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from app.core.config import settings
 
@@ -22,7 +22,7 @@ def create_backup() -> BackupInfo:
     if settings.DATABASE_URL.startswith("sqlite"):
         raise BackupError("El backup manual requiere PostgreSQL; la base actual es SQLite.")
     os.makedirs(settings.BACKUP_DIR, exist_ok=True)
-    created_at = datetime.now(timezone.utc)
+    created_at = datetime.now(UTC)
     filename = f"isp_backup_{created_at.strftime('%Y%m%d_%H%M%S')}.sql"
     file_path = os.path.join(settings.BACKUP_DIR, filename)
     try:
@@ -31,9 +31,9 @@ def create_backup() -> BackupInfo:
             capture_output=True, text=True, timeout=300,
         )
     except FileNotFoundError:
-        raise BackupError("pg_dump no está disponible en el servidor.")
+        raise BackupError("pg_dump no está disponible en el servidor.") from None
     except subprocess.TimeoutExpired:
-        raise BackupError("El backup superó el tiempo máximo (5 min).")
+        raise BackupError("El backup superó el tiempo máximo (5 min).") from None
     if result.returncode != 0:
         if os.path.exists(file_path):
             os.remove(file_path)  # no dejar un volcado parcial que parezca válido

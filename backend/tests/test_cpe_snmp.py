@@ -1,14 +1,16 @@
 """SNMP de los equipos de clientes: detección de fabricante, lecturas, volcado y API."""
 # ruff: noqa: F811 -- las fixtures importadas se usan como argumentos de las pruebas.
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from app.core.security import hash_password
 from app.models.client import Client
 from app.models.client_status import ClientStatus
 from app.models.equipment_snmp import EquipmentSnmpSample, EquipmentSnmpStatus
 from app.models.inventory import InventoryItem
+from app.models.user import User
 from app.services.snmp import cpe, store
 from app.services.snmp.cpe import SYS_DESCR, SYS_NAME, SYS_OBJECT_ID, SYS_UPTIME, CpeReading
 from tests.test_client_documents import (  # noqa: F401  (fixtures reutilizadas)
@@ -19,10 +21,8 @@ from tests.test_client_documents import (  # noqa: F401  (fixtures reutilizadas)
     setup_db,
 )
 from tests.test_clients import mock_router_services  # noqa: F401
-from app.core.security import hash_password
-from app.models.user import User
 
-NOW = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
 
 
 @pytest.mark.parametrize("oid,vendor", [
@@ -120,7 +120,7 @@ def test_worker_skips_rounds_until_the_interval_passes(monkeypatch):
     config = store.SnmpConfig("c", 161, 2, interval_minutes=10)
     monkeypatch.setattr(cpe_snmp.database, "SessionLocal", lambda: db)
     monkeypatch.setattr(store, "load_config", lambda _db: config)
-    monkeypatch.setattr(store, "last_round_at", lambda _db: datetime.now(timezone.utc) - timedelta(minutes=3))
+    monkeypatch.setattr(store, "last_round_at", lambda _db: datetime.now(UTC) - timedelta(minutes=3))
     monkeypatch.setattr(store, "load_targets", lambda _db: pytest.fail("no debía sondear"))
     cpe_snmp.poll_cpe_snmp()  # no toca: se omite sin consultar equipos
 
@@ -227,7 +227,7 @@ def test_equipment_snmp_flag_targets_and_client_endpoint(api, auth, client_id, i
     cid = uuid.UUID(client_id)
     assert store.load_targets(db) == {(cid, "192.168.10.10")}
     store.apply(db, {(cid, "192.168.10.10"): CpeReading(reachable=True, vendor="ubiquiti", signal_dbm=-63)},
-                datetime.now(timezone.utc))
+                datetime.now(UTC))
     db.commit()
     db.close()
 

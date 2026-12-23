@@ -3,8 +3,11 @@ Esquemas Pydantic para Inventario (InventoryItem)
 """
 import uuid
 from datetime import datetime
+
 from pydantic import BaseModel, Field
+
 from app.schemas.supplier_schema import SupplierResponse
+
 
 class InventoryItemBase(BaseModel):
     name: str = Field(min_length=2, max_length=120)

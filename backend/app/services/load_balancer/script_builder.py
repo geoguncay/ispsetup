@@ -233,7 +233,7 @@ def _build_pcc_commands(
 
     # 2. Clasificación PCC del tráfico de la LAN hacia internet.
     slot = 0
-    for idx, (link, weight) in enumerate(zip(wan_links, weights), start=1):
+    for idx, (link, weight) in enumerate(zip(wan_links, weights, strict=False), start=1):
         for _ in range(weight):
             commands.append((
                 "/ip/firewall/mangle/add",
@@ -376,7 +376,7 @@ def _build_netwatch_commands(wan_links: list[WanLink], check: FailoverCheck) -> 
     """
     hosts = [h for h in _CHECK_HOSTS if h not in check.excluded_hosts]
     commands: list[tuple[str, dict]] = []
-    for idx, (link, host) in enumerate(zip(wan_links, hosts), start=1):
+    for idx, (link, host) in enumerate(zip(wan_links, hosts, strict=False), start=1):
         if not _DHCP_INTERFACE_RE.match(link.interface):
             raise ScriptBuilderError(
                 f"El nombre de interfaz '{link.interface}' contiene caracteres no admitidos para el failover"
@@ -419,7 +419,7 @@ def build_script(
                 "PCC necesita al menos una interfaz LAN: defínela con el botón Balancear para saber "
                 "qué tráfico balancear"
             )
-        shared = sorted({l.interface for l in wan_links} & set(lan_interfaces))
+        shared = sorted({lnk.interface for lnk in wan_links} & set(lan_interfaces))
         if shared:
             raise ScriptBuilderError(
                 f"La interfaz {', '.join(shared)} está definida como WAN y como LAN a la vez"

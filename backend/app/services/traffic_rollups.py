@@ -21,7 +21,7 @@ import time
 import uuid
 from collections.abc import Collection
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import Integer, and_, case, cast, func, literal, select
 from sqlalchemy.dialects import postgresql, sqlite
@@ -29,7 +29,14 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.router_poll_tick import RouterPollTick
-from app.models.traffic_rollup import RES_1D, RES_1H, RES_5M, TrafficClientRollup, TrafficRollupState, TrafficRouterRollup
+from app.models.traffic_rollup import (
+    RES_1D,
+    RES_1H,
+    RES_5M,
+    TrafficClientRollup,
+    TrafficRollupState,
+    TrafficRouterRollup,
+)
 from app.models.traffic_sample import TrafficSample
 
 logger = logging.getLogger(__name__)
@@ -65,7 +72,7 @@ ROUTER_PK = ["resolution", "bucket", "router_id"]
 # ── utilidades de tiempo ─────────────────────────────────────────────────────
 
 def aware(dt: datetime | None) -> datetime | None:
-    return dt if dt is None or dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    return dt if dt is None or dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
 def day_offset_seconds() -> int:
@@ -85,7 +92,7 @@ def floor_to(dt: datetime, seconds: int) -> datetime:
     """Inicio del intervalo de `seconds` que contiene `dt` (el diario sigue el desfase local)."""
     offset = _offset_for(seconds)
     epoch = int(aware(dt).timestamp()) + offset
-    return datetime.fromtimestamp(epoch - epoch % seconds - offset, tz=timezone.utc)
+    return datetime.fromtimestamp(epoch - epoch % seconds - offset, tz=UTC)
 
 
 def bucket_expr(db: Session, column, seconds: int):
@@ -259,7 +266,7 @@ def run_rollup(db: Session, now: datetime | None = None, budget_seconds: float |
     cualquier momento (`budget_seconds`): cada ventana confirma su marca de agua y la
     siguiente pasada continúa donde quedó.
     """
-    now = aware(now) or datetime.now(timezone.utc)
+    now = aware(now) or datetime.now(UTC)
     deadline = time.monotonic() + budget_seconds if budget_seconds else None
     report = RollupReport()
 
@@ -648,7 +655,7 @@ def totals_by_hour_of_day(db: Session, a: datetime, b: datetime) -> dict[int, in
         return None
     totals: dict[int, int] = {}
     for bucket, total in buckets:
-        hour = bucket.astimezone(timezone.utc).hour
+        hour = bucket.astimezone(UTC).hour
         totals[hour] = totals.get(hour, 0) + total
     return totals
 

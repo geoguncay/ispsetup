@@ -282,7 +282,7 @@ def generate_clients_excel(report: ClientsReport) -> BytesIO:
             ]
             for e in report.evolution
         ],
-        col_formats={c: FMT_INT for c in range(2, 9)},
+        col_formats=dict.fromkeys(range(2, 9), FMT_INT),
         sum_cols=[2, 3, 4, 5, 6, 7, 8],
     )
 

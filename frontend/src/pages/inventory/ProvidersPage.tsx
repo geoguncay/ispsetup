@@ -33,7 +33,7 @@ export function ProvidersPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   // Query suppliers
-  const { data: suppliers = [], isLoading, refetch } = useQuery<Supplier[]>({
+  const { data: suppliers = [], isLoading } = useQuery<Supplier[]>({
     queryKey: ['suppliers', search],
     queryFn: async () => {
       const params = search.trim() ? { search } : undefined

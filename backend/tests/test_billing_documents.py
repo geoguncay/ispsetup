@@ -2,18 +2,21 @@
 Documentos de facturación (Fase 4): factura en PDF y estado de cuenta en PDF/Excel, descarga y guardado
 en Documentos del cliente.
 """
+import re
 from datetime import datetime, timedelta
 from io import BytesIO
-
-import re
 
 import pytest
 from openpyxl import load_workbook
 from reportlab import rl_config
 
 from app.core.config import settings
-from app.models.client_document import ClientDocument
-from app.services.billing_documents import build_statement, generate_invoice_pdf, generate_statement_pdf, generate_statement_xlsx
+from app.services.billing_documents import (
+    build_statement,
+    generate_invoice_pdf,
+    generate_statement_pdf,
+    generate_statement_xlsx,
+)
 from app.services.billing_ledger import add_credit, make_item, void_invoice
 from tests.test_billing_ledger import (  # noqa: F401  (fixtures y ayudas compartidas)
     _client,

@@ -1,7 +1,7 @@
 """Tarea Celery: importación masiva de clientes en segundo plano (cola `default`)."""
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from app.core import database
 from app.models.client_import_job import ClientImportJob
@@ -21,7 +21,7 @@ def process_import_job(db, job_id: uuid.UUID) -> None:
     if job is None or job.status not in ("pending", "running"):
         return
     job.status = "running"
-    job.started_at = datetime.now(timezone.utc)
+    job.started_at = datetime.now(UTC)
     db.commit()
 
     rows = list(job.payload or [])
@@ -60,7 +60,7 @@ def process_import_job(db, job_id: uuid.UUID) -> None:
         job.error = str(exc)[:500]
     finally:
         job.payload = []  # contiene contraseñas PPPoE
-        job.finished_at = datetime.now(timezone.utc)
+        job.finished_at = datetime.now(UTC)
         db.commit()
 
     user = db.get(User, job.user_id) if job.user_id else None
@@ -99,7 +99,7 @@ def _run_change_plan(db, job: ClientImportJob, items: list[dict]) -> None:
         job.error = str(exc)[:500]
     finally:
         job.payload = []
-        job.finished_at = datetime.now(timezone.utc)
+        job.finished_at = datetime.now(UTC)
         db.commit()
 
     user = db.get(User, job.user_id) if job.user_id else None
@@ -145,7 +145,7 @@ def _run_migrate_router(db, job: ClientImportJob, items: list[dict]) -> None:
         job.error = str(exc)[:500]
     finally:
         job.payload = []
-        job.finished_at = datetime.now(timezone.utc)
+        job.finished_at = datetime.now(UTC)
         db.commit()
 
     user = db.get(User, job.user_id) if job.user_id else None
@@ -188,7 +188,7 @@ def _run_import_full(db, job: ClientImportJob, items: list[dict]) -> None:
         job.error = str(exc)[:500]
     finally:
         job.payload = []  # contiene contraseñas PPPoE
-        job.finished_at = datetime.now(timezone.utc)
+        job.finished_at = datetime.now(UTC)
         db.commit()
 
     user = db.get(User, job.user_id) if job.user_id else None
@@ -232,7 +232,7 @@ def _run_router_sync(db, job: ClientImportJob) -> None:
         job.status = "failed"
         job.error = str(exc)[:500]
     finally:
-        job.finished_at = datetime.now(timezone.utc)
+        job.finished_at = datetime.now(UTC)
         db.commit()
 
     user = db.get(User, job.user_id) if job.user_id else None

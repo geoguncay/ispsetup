@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import create_engine
@@ -11,12 +11,10 @@ from app.models.audit_log import AuditLog
 from app.models.client import Client
 from app.models.client_plan import ClientPlan
 from app.models.plan import Plan
-from app.models.router import Router
-from app.models.user import User
 from app.services.audit_service import AuditAction
 from app.services.router import stats
 
-NOW = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
 START = NOW - timedelta(hours=24)
 ROUTER_ID = uuid.UUID(int=1)
 
@@ -128,7 +126,7 @@ from zoneinfo import ZoneInfo  # noqa: E402
 from app.models.traffic_rollup import RES_1H, TrafficClientRollup, TrafficRollupState  # noqa: E402
 from app.models.traffic_sample import TrafficSample  # noqa: E402
 
-BASE = datetime(2026, 12, 7, 0, 0, tzinfo=timezone.utc)  # lunes
+BASE = datetime(2026, 12, 7, 0, 0, tzinfo=UTC)  # lunes
 
 
 def _plans(db):

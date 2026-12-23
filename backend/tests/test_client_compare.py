@@ -1,6 +1,6 @@
 """Comparación del cliente con su router y su plan, mes local y exportación."""
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -18,7 +18,7 @@ from app.services import client_stats as cs
 from app.services import client_stats_export as ex
 from app.services.traffic_rollups import set_watermark
 
-NOW = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
 A, B, C = (uuid.UUID(int=i) for i in (1, 2, 3))
 
 
@@ -33,8 +33,8 @@ def db():
 
 def test_month_bounds_local():
     start, end = cs.month_bounds("2026-11", ZoneInfo("America/Guayaquil"))
-    assert start == datetime(2026, 11, 1, 5, tzinfo=timezone.utc) and end == datetime(2026, 12, 1, 5, tzinfo=timezone.utc)
-    assert cs.month_bounds("2026-12", ZoneInfo("UTC"))[1] == datetime(2027, 1, 1, tzinfo=timezone.utc)
+    assert start == datetime(2026, 11, 1, 5, tzinfo=UTC) and end == datetime(2026, 12, 1, 5, tzinfo=UTC)
+    assert cs.month_bounds("2026-12", ZoneInfo("UTC"))[1] == datetime(2027, 1, 1, tzinfo=UTC)
     for bad in ("2026-13", "noviembre", ""):
         with pytest.raises(ValueError):
             cs.month_bounds(bad, ZoneInfo("UTC"))
@@ -100,9 +100,9 @@ def test_export_helpers():
     assert ex.group_label("router", None) == "Router"
     tz = ZoneInfo("America/Guayaquil")
     stats = {"availability": {"series": [
-        {"bucket": datetime(2026, 12, 1, 4, tzinfo=timezone.utc), "online": 60, "offline": 0, "suspended": 0,
+        {"bucket": datetime(2026, 12, 1, 4, tzinfo=UTC), "online": 60, "offline": 0, "suspended": 0,
          "unknown": 0},  # 30/11 local
-        {"bucket": datetime(2026, 12, 1, 6, tzinfo=timezone.utc), "online": 30, "offline": 30, "suspended": 0,
+        {"bucket": datetime(2026, 12, 1, 6, tzinfo=UTC), "online": 30, "offline": 30, "suspended": 0,
          "unknown": 0},
     ]}}
     unit, rows = ex.availability_table(stats, tz, 7)

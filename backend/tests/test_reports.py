@@ -1,13 +1,12 @@
 """Tests del módulo de Reportes (Fase 4.3): ingresos, clientes, consumo y mora."""
-import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
-from unittest.mock import AsyncMock
 
 from app.core import database as db_module
 from app.core.database import Base
@@ -103,13 +102,13 @@ def test_revenue_report_aggregates_by_period_plan_and_site():
     c1 = _client(db, router, "Cliente Uno", "1710000001")
     c2 = _client(db, router, "Cliente Dos", "1710000002")
 
-    inv1 = Invoice(client_id=c1.id, plan_id=plan_a.id, period="01/2026", amount=20.0, due_date=datetime.now(timezone.utc), status="paid")
-    inv2 = Invoice(client_id=c2.id, plan_id=plan_b.id, period="02/2026", amount=30.0, due_date=datetime.now(timezone.utc), status="paid")
+    inv1 = Invoice(client_id=c1.id, plan_id=plan_a.id, period="01/2026", amount=20.0, due_date=datetime.now(UTC), status="paid")
+    inv2 = Invoice(client_id=c2.id, plan_id=plan_b.id, period="02/2026", amount=30.0, due_date=datetime.now(UTC), status="paid")
     db.add_all([inv1, inv2])
     db.flush()
 
-    jan = datetime(2026, 1, 15, tzinfo=timezone.utc)
-    feb = datetime(2026, 2, 10, tzinfo=timezone.utc)
+    jan = datetime(2026, 1, 15, tzinfo=UTC)
+    feb = datetime(2026, 2, 10, tzinfo=UTC)
     db.add(ClientPayment(client_id=c1.id, invoice_id=inv1.id, amount=20.0, payment_date=jan, method="cash", status="completed"))
     db.add(ClientPayment(client_id=c2.id, invoice_id=inv2.id, amount=30.0, payment_date=feb, method="cash", status="completed"))
     # Pago fallido: no debe contarse.
@@ -117,7 +116,7 @@ def test_revenue_report_aggregates_by_period_plan_and_site():
     db.commit()
 
     report = get_revenue_report(
-        db, "month", datetime(2026, 1, 1, tzinfo=timezone.utc), datetime(2026, 2, 28, tzinfo=timezone.utc)
+        db, "month", datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 2, 28, tzinfo=UTC)
     )
     assert report.total_amount == 50.0
     assert report.total_payments == 2
@@ -135,18 +134,18 @@ def test_revenue_report_groups_by_quarter_and_year():
     db.flush()
     c1 = _client(db, router)
     db.add(ClientPayment(
-        client_id=c1.id, amount=15.0, payment_date=datetime(2026, 5, 1, tzinfo=timezone.utc),
+        client_id=c1.id, amount=15.0, payment_date=datetime(2026, 5, 1, tzinfo=UTC),
         method="cash", status="completed",
     ))
     db.commit()
 
     q_report = get_revenue_report(
-        db, "quarter", datetime(2026, 1, 1, tzinfo=timezone.utc), datetime(2026, 12, 31, tzinfo=timezone.utc)
+        db, "quarter", datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 12, 31, tzinfo=UTC)
     )
     assert q_report.by_period[0].label == "2026-Q2"
 
     y_report = get_revenue_report(
-        db, "year", datetime(2026, 1, 1, tzinfo=timezone.utc), datetime(2026, 12, 31, tzinfo=timezone.utc)
+        db, "year", datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 12, 31, tzinfo=UTC)
     )
     assert y_report.by_period[0].label == "2026"
     db.close()
@@ -155,7 +154,7 @@ def test_revenue_report_groups_by_quarter_and_year():
 def test_revenue_report_rejects_invalid_group_by():
     db = TestingSessionLocal()
     with pytest.raises(ValueError):
-        get_revenue_report(db, "week", datetime.now(timezone.utc) - timedelta(days=1), datetime.now(timezone.utc))
+        get_revenue_report(db, "week", datetime.now(UTC) - timedelta(days=1), datetime.now(UTC))
     db.close()
 
 
@@ -165,14 +164,14 @@ def test_revenue_period_detail_simple_and_accumulated():
     db.add(router)
     db.flush()
     c1 = _client(db, router)
-    for amount, when in [(10.0, datetime(2026, 1, 5, tzinfo=timezone.utc)),
-                         (20.0, datetime(2026, 2, 5, tzinfo=timezone.utc)),
-                         (5.0, datetime(2026, 2, 20, tzinfo=timezone.utc)),
-                         (99.0, datetime(2026, 3, 1, tzinfo=timezone.utc))]:
+    for amount, when in [(10.0, datetime(2026, 1, 5, tzinfo=UTC)),
+                         (20.0, datetime(2026, 2, 5, tzinfo=UTC)),
+                         (5.0, datetime(2026, 2, 20, tzinfo=UTC)),
+                         (99.0, datetime(2026, 3, 1, tzinfo=UTC))]:
         db.add(ClientPayment(client_id=c1.id, amount=amount, payment_date=when, method="cash", status="completed"))
     db.commit()
 
-    detail = get_revenue_period_detail(db, "2026-02", "month", datetime(2026, 1, 1, tzinfo=timezone.utc))
+    detail = get_revenue_period_detail(db, "2026-02", "month", datetime(2026, 1, 1, tzinfo=UTC))
     assert detail.simple.total_amount == 25.0
     assert [p.label for p in detail.simple.series] == ["2026-02-05", "2026-02-20"]
     assert detail.accumulated.total_amount == 35.0
@@ -182,7 +181,7 @@ def test_revenue_period_detail_simple_and_accumulated():
     assert acc["2026-02-05"] == 30.0 and acc["2026-02-28"] == 35.0
 
     with pytest.raises(ValueError):
-        get_revenue_period_detail(db, "xx", "month", datetime(2026, 1, 1, tzinfo=timezone.utc))
+        get_revenue_period_detail(db, "xx", "month", datetime(2026, 1, 1, tzinfo=UTC))
     db.close()
 
 
@@ -200,28 +199,28 @@ def test_clients_report_counts_new_suspended_and_churned():
     suspended_client = _client(db, router, "Suspendido", "1710000011", active=False)
     db.flush()
     # created_at tiene server_default=now(); lo forzamos a enero para el test de evolución.
-    active_client.created_at = datetime(2026, 1, 5, tzinfo=timezone.utc)
-    suspended_client.created_at = datetime(2026, 1, 6, tzinfo=timezone.utc)
+    active_client.created_at = datetime(2026, 1, 5, tzinfo=UTC)
+    suspended_client.created_at = datetime(2026, 1, 6, tzinfo=UTC)
 
     db.add(SuspensionLog(
         client_id=suspended_client.id, reason="mora",
-        suspended_at=datetime(2026, 1, 20, tzinfo=timezone.utc),
+        suspended_at=datetime(2026, 1, 20, tzinfo=UTC),
     ))
     # Un plan cancelado por un cambio de plan no es una baja.
     db.add(ClientPlan(
         cliente_id=active_client.id, plan_id=plan.id, estado="cancelado",
-        fecha_fin=datetime(2026, 1, 25, tzinfo=timezone.utc),
+        fecha_fin=datetime(2026, 1, 25, tzinfo=UTC),
     ))
     # Una baja del servicio sí lo es, y el retirado ya no cuenta como suspendido.
     retired = _client(db, router, "Retirado", "1710000012", active=False)
     db.flush()
-    retired.created_at = datetime(2025, 6, 1, tzinfo=timezone.utc)
-    retired.terminated_at = datetime(2026, 1, 28, 12, tzinfo=timezone.utc)
+    retired.created_at = datetime(2025, 6, 1, tzinfo=UTC)
+    retired.terminated_at = datetime(2026, 1, 28, 12, tzinfo=UTC)
     db.add(ClientTermination(client_id=retired.id, terminated_at=date(2026, 1, 28), reason="moving"))
     db.commit()
 
     report = get_clients_report(
-        db, datetime(2026, 1, 1, tzinfo=timezone.utc), datetime(2026, 1, 31, tzinfo=timezone.utc)
+        db, datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 1, 31, tzinfo=UTC)
     )
     assert report.total_clients == 2
     assert report.active_clients == 1
@@ -236,7 +235,7 @@ def test_clients_report_counts_new_suspended_and_churned():
 def test_clients_report_evolution_has_no_gaps():
     db = TestingSessionLocal()
     report = get_clients_report(
-        db, datetime(2026, 1, 1, tzinfo=timezone.utc), datetime(2026, 3, 31, tzinfo=timezone.utc)
+        db, datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 3, 31, tzinfo=UTC)
     )
     assert [p.label for p in report.evolution] == ["2026-01", "2026-02", "2026-03"]
     db.close()
@@ -257,15 +256,15 @@ def test_consumption_report_top_consumers_and_peak_hours():
     db.add(ClientPlan(cliente_id=c2.id, plan_id=plan.id, estado="activo"))
     db.flush()
 
-    base = datetime(2026, 3, 1, 10, 0, tzinfo=timezone.utc)
-    peak = datetime(2026, 3, 1, 20, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 3, 1, 10, 0, tzinfo=UTC)
+    peak = datetime(2026, 3, 1, 20, 0, tzinfo=UTC)
     db.add(TrafficSample(router_id=router.id, client_id=c1.id, rx_delta_bytes=1000, tx_delta_bytes=1000, timestamp=base))
     db.add(TrafficSample(router_id=router.id, client_id=c1.id, rx_delta_bytes=5000, tx_delta_bytes=5000, timestamp=peak))
     db.add(TrafficSample(router_id=router.id, client_id=c2.id, rx_delta_bytes=100, tx_delta_bytes=100, timestamp=base))
     db.commit()
 
     report = get_consumption_report(
-        db, datetime(2026, 3, 1, tzinfo=timezone.utc), datetime(2026, 3, 2, tzinfo=timezone.utc), limit=5
+        db, datetime(2026, 3, 1, tzinfo=UTC), datetime(2026, 3, 2, tzinfo=UTC), limit=5
     )
     assert report.top_consumers[0].client_name == "Cliente Grande"
     assert report.top_consumers[0].total_bytes == 12000
@@ -297,14 +296,14 @@ def test_consumption_report_desde_rollups_coincide_con_el_crudo(monkeypatch):
     for client, minute, rx in ((c1, 0, 1000), (c1, 7, 300), (c1, 59, 40), (c2, 5, 100),
                                (c1, 600, 5000), (c2, 1200, 70)):
         db.add(TrafficSample(router_id=router.id, client_id=client.id, rx_delta_bytes=rx,
-                             tx_delta_bytes=rx, timestamp=datetime(2026, 3, 1, 0, 0, tzinfo=timezone.utc)
+                             tx_delta_bytes=rx, timestamp=datetime(2026, 3, 1, 0, 0, tzinfo=UTC)
                              + timedelta(minutes=minute)))
     db.commit()
-    date_from = datetime(2026, 3, 1, 0, 7, tzinfo=timezone.utc)
-    date_to = datetime(2026, 3, 1, 20, 0, tzinfo=timezone.utc)
+    date_from = datetime(2026, 3, 1, 0, 7, tzinfo=UTC)
+    date_to = datetime(2026, 3, 1, 20, 0, tzinfo=UTC)
 
     expected = get_consumption_report(db, date_from, date_to, limit=5)
-    traffic_rollups.run_rollup(db, datetime(2026, 3, 1, 21, 0, tzinfo=timezone.utc))
+    traffic_rollups.run_rollup(db, datetime(2026, 3, 1, 21, 0, tzinfo=UTC))
     monkeypatch.setattr(settings, "TRAFFIC_ROLLUP_READS", True)
     actual = get_consumption_report(db, date_from, date_to, limit=5)
 
@@ -326,15 +325,15 @@ def test_overdue_report_computes_days_overdue_and_totals():
     c2 = _client(db, router, "Moroso Dos", "1710000031")
     db.add(Invoice(
         client_id=c1.id, plan_id=plan.id, period="01/2026", amount=20.0,
-        due_date=datetime.now(timezone.utc) - timedelta(days=10), status="overdue",
+        due_date=datetime.now(UTC) - timedelta(days=10), status="overdue",
     ))
     db.add(Invoice(
         client_id=c2.id, plan_id=plan.id, period="02/2026", amount=30.0,
-        due_date=datetime.now(timezone.utc) - timedelta(days=3), status="overdue",
+        due_date=datetime.now(UTC) - timedelta(days=3), status="overdue",
     ))
     db.add(Invoice(
         client_id=c1.id, plan_id=plan.id, period="02/2026", amount=20.0,
-        due_date=datetime.now(timezone.utc) + timedelta(days=5), status="pending",
+        due_date=datetime.now(UTC) + timedelta(days=5), status="pending",
     ))
     db.commit()
 
@@ -404,7 +403,7 @@ def test_pdf_title_escapes_company_name():
     from app.schemas.reports import OverdueReport
     from app.services.reports.pdf_export import generate_overdue_pdf
 
-    report = OverdueReport(generated_at=datetime(2026, 12, 10, tzinfo=timezone.utc), items=[], total_clients=0,
+    report = OverdueReport(generated_at=datetime(2026, 12, 10, tzinfo=UTC), items=[], total_clients=0,
                            total_invoices=0, total_amount=0)
     pdf = generate_overdue_pdf(report, SimpleNamespace(name="Redes & Fibra <Norte>")).getvalue()
     assert pdf.startswith(b"%PDF")
@@ -427,7 +426,7 @@ def test_revenue_report_uses_payment_allocations_invoiced_and_methods():
     db.flush()
 
     c1 = _client(db, router, "Cliente Multi", "1710000100")
-    mar_1 = datetime(2026, 3, 1, 10, 0, tzinfo=timezone.utc)
+    mar_1 = datetime(2026, 3, 1, 10, 0, tzinfo=UTC)
     inv_a = Invoice(client_id=c1.id, plan_id=plan_a.id, period="03/2026", amount=25.0, issue_date=mar_1, due_date=mar_1, status="paid")
     inv_b = Invoice(client_id=c1.id, plan_id=plan_b.id, period="03/2026", amount=40.0, issue_date=mar_1, due_date=mar_1, status="paid")
     db.add_all([inv_a, inv_b])
@@ -436,7 +435,7 @@ def test_revenue_report_uses_payment_allocations_invoiced_and_methods():
     # Pago único de $70 que cubre ambas facturas ($25 + $40) y deja $5 de anticipo
     pay = ClientPayment(
         client_id=c1.id, invoice_id=inv_a.id, amount=70.0,
-        payment_date=datetime(2026, 3, 5, 12, 0, tzinfo=timezone.utc),
+        payment_date=datetime(2026, 3, 5, 12, 0, tzinfo=UTC),
         method="transfer", status="completed",
     )
     db.add(pay)
@@ -446,13 +445,13 @@ def test_revenue_report_uses_payment_allocations_invoiced_and_methods():
     # Pago en período anterior para comparar crecimiento
     db.add(ClientPayment(
         client_id=c1.id, amount=35.0,
-        payment_date=datetime(2026, 2, 10, 12, 0, tzinfo=timezone.utc),
+        payment_date=datetime(2026, 2, 10, 12, 0, tzinfo=UTC),
         method="cash", status="completed",
     ))
     db.commit()
 
     report = get_revenue_report(
-        db, "day", datetime(2026, 3, 1, tzinfo=timezone.utc), datetime(2026, 3, 31, 23, 59, tzinfo=timezone.utc)
+        db, "day", datetime(2026, 3, 1, tzinfo=UTC), datetime(2026, 3, 31, 23, 59, tzinfo=UTC)
     )
     assert report.total_amount == 70.0
     assert report.total_invoiced == 65.0
@@ -487,21 +486,21 @@ def test_clients_report_breakdowns_reactivations_and_filters():
     c2 = _client(db, router, "Radio Susp", "1710000202", active=False)
     c2.medium = "radio"
     db.flush()
-    c1.created_at = datetime(2026, 4, 2, tzinfo=timezone.utc)
-    c2.created_at = datetime(2026, 4, 3, tzinfo=timezone.utc)
+    c1.created_at = datetime(2026, 4, 2, tzinfo=UTC)
+    c2.created_at = datetime(2026, 4, 3, tzinfo=UTC)
 
     db.add(ClientPlan(cliente_id=c1.id, plan_id=plan.id, estado="activo"))
     db.add(ClientPlan(cliente_id=c2.id, plan_id=plan.id, estado="activo"))
-    db.add(ClientStatus(client_id=c1.id, router_id=router.id, online=True, checked_at=datetime.now(timezone.utc)))
+    db.add(ClientStatus(client_id=c1.id, router_id=router.id, online=True, checked_at=datetime.now(UTC)))
     db.add(SuspensionLog(
         client_id=c2.id, reason="Corte manual",
-        suspended_at=datetime(2026, 4, 10, tzinfo=timezone.utc),
-        reactivated_at=datetime(2026, 4, 12, tzinfo=timezone.utc),
+        suspended_at=datetime(2026, 4, 10, tzinfo=UTC),
+        reactivated_at=datetime(2026, 4, 12, tzinfo=UTC),
     ))
     db.commit()
 
     report = get_clients_report(
-        db, datetime(2026, 4, 1, tzinfo=timezone.utc), datetime(2026, 4, 30, tzinfo=timezone.utc)
+        db, datetime(2026, 4, 1, tzinfo=UTC), datetime(2026, 4, 30, tzinfo=UTC)
     )
     assert report.online_clients == 1
     assert report.estimated_mrr == 25.0
@@ -511,7 +510,7 @@ def test_clients_report_breakdowns_reactivations_and_filters():
     assert {m.key: m.count for m in report.by_medium} == {"fiber": 1, "radio": 1}
 
     only_fiber = get_clients_report(
-        db, datetime(2026, 4, 1, tzinfo=timezone.utc), datetime(2026, 4, 30, tzinfo=timezone.utc), medium="fiber"
+        db, datetime(2026, 4, 1, tzinfo=UTC), datetime(2026, 4, 30, tzinfo=UTC), medium="fiber"
     )
     assert only_fiber.total_clients == 1
     assert only_fiber.active_clients == 1
@@ -528,12 +527,12 @@ def test_consumption_report_local_timezone_offset_matches_rollups(monkeypatch):
     db.flush()
     c1 = _client(db, router, "Heavy", "1710000301")
     # 20:00 UTC equivale a 15:00 en UTC-5 (-300 min)
-    ts = datetime(2026, 3, 1, 20, 15, tzinfo=timezone.utc)
+    ts = datetime(2026, 3, 1, 20, 15, tzinfo=UTC)
     db.add(TrafficSample(router_id=router.id, client_id=c1.id, rx_delta_bytes=4000, tx_delta_bytes=1000, rx_rate=2_000_000, tx_rate=500_000, timestamp=ts))
     db.commit()
 
-    d_from = datetime(2026, 3, 1, 0, 0, tzinfo=timezone.utc)
-    d_to = datetime(2026, 3, 2, 0, 0, tzinfo=timezone.utc)
+    d_from = datetime(2026, 3, 1, 0, 0, tzinfo=UTC)
+    d_to = datetime(2026, 3, 2, 0, 0, tzinfo=UTC)
 
     raw_report = get_consumption_report(db, d_from, d_to, tz_offset_minutes=-300)
     assert raw_report.peak_hour == 15
@@ -543,7 +542,7 @@ def test_consumption_report_local_timezone_offset_matches_rollups(monkeypatch):
     assert raw_report.by_router[0].router_name == "R1"
     assert raw_report.daily_trend[0].date == "2026-03-01"
 
-    traffic_rollups.run_rollup(db, datetime(2026, 3, 2, 2, 0, tzinfo=timezone.utc))
+    traffic_rollups.run_rollup(db, datetime(2026, 3, 2, 2, 0, tzinfo=UTC))
     monkeypatch.setattr(settings, "TRAFFIC_ROLLUP_READS", True)
     rollup_report = get_consumption_report(db, d_from, d_to, tz_offset_minutes=-300)
     assert rollup_report.model_dump() == raw_report.model_dump()
@@ -552,6 +551,7 @@ def test_consumption_report_local_timezone_offset_matches_rollups(monkeypatch):
 
 def test_overdue_report_effective_status_aging_and_promises():
     from datetime import date
+
     from app.models.payment_promise import PaymentPromise
 
     db = TestingSessionLocal()
@@ -560,7 +560,7 @@ def test_overdue_report_effective_status_aging_and_promises():
     db.flush()
     c1 = _client(db, router, "Cliente Promesa", "1710000401", active=True)
     c2 = _client(db, router, "Cliente Antiguo", "1710000402", active=False)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     # Factura pending ya vencida (worker nocturno aún no la marcó overdue) -> debe aparecer
     db.add(Invoice(client_id=c1.id, period="11/2026", amount=25.0, due_date=now - timedelta(days=5), status="pending"))
@@ -596,6 +596,7 @@ def test_overdue_report_effective_status_aging_and_promises():
 
 def test_excel_exports_have_multiple_sheets(client: TestClient):
     from io import BytesIO
+
     from openpyxl import load_workbook
 
     headers = {"Authorization": f"Bearer {_token(client)}"}
@@ -638,7 +639,7 @@ def test_network_health_report_aggregates_uptime_quality_resources_and_outages()
     db.add(ClientPlan(cliente_id=c1.id, plan_id=plan.id, estado="activo"))
     db.add(ClientPlan(cliente_id=c2.id, plan_id=plan.id, estado="activo"))
 
-    now = datetime(2026, 5, 10, 15, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 5, 10, 15, 0, tzinfo=UTC)
     db.add(ClientStatus(client_id=c1.id, router_id=router.id, online=True, checked_at=now))
     db.add(ClientStatus(
         client_id=c2.id, router_id=router.id, online=False, mac_mismatch=True,

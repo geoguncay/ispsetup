@@ -195,7 +195,7 @@ async def refresh(payload: RefreshRequest, db: DBSession) -> TokenResponse:
             raise credentials_exception
         user_id: str = token_data.get("sub")
     except JWTError:
-        raise credentials_exception
+        raise credentials_exception from None
 
     # Verificar que el token en Redis coincida (invalida logout previo)
     stored = await sessions_client.get(f"{REFRESH_TOKEN_PREFIX}{user_id}")
@@ -463,7 +463,7 @@ def setup_admin(payload: SetupRequest, db: DBSession) -> SetupResponse:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Conflicto al crear el usuario '{admin_email}'.",
-        )
+        ) from None
 
     log_event(
         db, AuditAction.USER_CREATE,

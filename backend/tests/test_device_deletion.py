@@ -10,7 +10,10 @@ from app.models.load_balancer import LoadBalancer
 from app.models.load_balancer_port_event import LoadBalancerPortEvent
 from app.services.load_balancer import cleanup
 from tests.test_load_balancers import (  # noqa: F401  (fixtures reutilizados)
-    TestingSessionLocal, _admin_token, client, setup_db,
+    TestingSessionLocal,
+    _admin_token,
+    client,
+    setup_db,
 )
 
 

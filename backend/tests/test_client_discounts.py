@@ -2,7 +2,6 @@
 Fase 3 de docs/PLAN_INSTALACION_SERVICIOS.md: descuentos en la facturación (por promoción, manuales y de ley),
 conteo de ciclos y su reverso al anular o eliminar la factura, y cargo por reconexión.
 """
-import uuid
 from datetime import date, datetime, timedelta
 from unittest.mock import AsyncMock
 

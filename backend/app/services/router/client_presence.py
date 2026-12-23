@@ -15,9 +15,9 @@ import logging
 import re
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from collections.abc import Callable
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -142,7 +142,7 @@ def jitter(times: list[float]) -> float | None:
     """Promedio de la diferencia absoluta entre RTT consecutivos (simplificación de RFC 3550)."""
     if len(times) < 2:
         return None
-    return round(sum(abs(b - a) for a, b in zip(times, times[1:])) / (len(times) - 1), 3)
+    return round(sum(abs(b - a) for a, b in zip(times, times[1:], strict=False)) / (len(times) - 1), 3)
 
 
 def ping(api, ip: str) -> tuple[float | None, int, float | None]:

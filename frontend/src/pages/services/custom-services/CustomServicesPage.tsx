@@ -6,7 +6,7 @@
  */
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { RefreshCw, Trash2, Edit2, Package, PlusCircle, Users, Wrench, Cog } from 'lucide-react'
+import { RefreshCw, Trash2, Edit2, PlusCircle, Users, Wrench, Cog } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useForm, type Resolver } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'

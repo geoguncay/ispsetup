@@ -8,7 +8,7 @@ Salud de clientes: alertas y puntaje diario (docs/PLAN_ESTADISTICAS_CLIENTE.md, 
 """
 import logging
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
@@ -124,7 +124,7 @@ def compute_alerts(db: Session, client: Client, now: datetime, cfg: ClientHealth
 
 def record_daily(db: Session, now: datetime | None = None, client_ids: list[uuid.UUID] | None = None) -> int:
     """Puntaje de 30 días y alertas de cada cliente para el día local de `now`. Devuelve filas escritas."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     cfg = cs.load_health_config(db)
     tz = _local_timezone(db)
     day = now.astimezone(tz).date()

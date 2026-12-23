@@ -2,7 +2,7 @@
 import logging
 import math
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import func, or_, select
@@ -198,7 +198,7 @@ def _build_latency_report(
     while at_epoch <= end_epoch:
         found = by_epoch.get(at_epoch)
         bars.append({
-            "at": datetime.fromtimestamp(at_epoch, tz=timezone.utc),
+            "at": datetime.fromtimestamp(at_epoch, tz=UTC),
             "ms": found["ms"] if found else None,
             "max_ms": found["max_ms"] if found else None,
             "loss_pct": found["loss_pct"] if found else None,
@@ -254,9 +254,9 @@ def request_fresh_sample(db: Session, kind: str, sample_model: Any, id_column: A
     from app.workers.router_resources import enqueue_device_resource_sample
 
     last = db.query(sample_model.timestamp).filter(id_column == device_id).order_by(sample_model.timestamp.desc()).limit(1).scalar()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if last is not None and last.tzinfo is None:
-        last = last.replace(tzinfo=timezone.utc)
+        last = last.replace(tzinfo=UTC)
     if last is None or now - last > LIVE_SAMPLE_MAX_AGE:
         enqueue_device_resource_sample(kind, device_id)
 
@@ -271,7 +271,7 @@ def _read_device_resources(
     target: str = "1.1.1.1",
 ) -> dict:
     """Valores actuales, resumen del periodo, serie agrupada de recursos y barras de latencia."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     start = now - PERIOD_DELTA[period]
     seconds = BIN_SECONDS[period]
     bucket = traffic_rollups.bucket_expr(db, sample_model.timestamp, seconds)

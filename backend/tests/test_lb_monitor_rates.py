@@ -1,5 +1,8 @@
 """Tasas del balanceador tomadas de /interface/monitor-traffic (como MikroDash), con respaldo a contadores."""
-from app.services.router.traffic_rates import collect_monitor_rates as _collect_monitor_rates, is_active as _is_active
+from datetime import UTC
+
+from app.services.router.traffic_rates import collect_monitor_rates as _collect_monitor_rates
+from app.services.router.traffic_rates import is_active as _is_active
 from app.workers.lb_traffic import calculate_rates
 
 
@@ -52,10 +55,10 @@ class _FakeRedis:
 def test_calculate_rates_prefers_router_rates_and_keeps_counters():
     import asyncio
     import uuid
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     lb_id = uuid.uuid4()
-    now = datetime(2026, 12, 21, 12, 0, 5, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 21, 12, 0, 5, tzinfo=UTC)
     redis = _FakeRedis()
     sample = {"interface_name": "ether1", "rx_bytes": 1000, "tx_bytes": 2000,
               "rx_rate_live": 1500000, "tx_rate_live": 250000}
@@ -68,12 +71,12 @@ def test_calculate_rates_prefers_router_rates_and_keeps_counters():
 def test_router_interface_rates_use_router_rates_too():
     import asyncio
     import uuid
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from app.workers.traffic import calculate_interface_rates
 
     router_id = uuid.uuid4()
-    now = datetime(2026, 12, 21, 12, 0, 5, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 21, 12, 0, 5, tzinfo=UTC)
     sample = {"router_id": router_id, "interface_name": "ether1", "rx_bytes": 9, "tx_bytes": 9,
               "timestamp": now, "rx_rate_live": 42000, "tx_rate_live": 7000}
     out = asyncio.run(calculate_interface_rates(router_id, [sample], now, _FakeRedis()))

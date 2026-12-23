@@ -2,7 +2,7 @@
 import asyncio
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from app.core import database
@@ -25,7 +25,7 @@ SAMPLE_TIMEOUT_SECONDS = 20
 def sample_router_resources():
     """Lee CPU, memoria, disco, temperatura y sesiones/leases de cada router y balanceador activo."""
     db = database.SessionLocal()
-    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    now = datetime.now(UTC).replace(second=0, microsecond=0)
     try:
         routers = db.query(Router).filter(Router.active == True).all()  # noqa: E712
         cfg = db.query(SystemSettings).first()
@@ -48,14 +48,14 @@ def sample_router_resources():
 
         results = asyncio.run(gather())
         saved_routers = 0
-        for router, result in zip(routers, results[:len(routers)]):
+        for router, result in zip(routers, results[:len(routers)], strict=False):
             if isinstance(result, Exception) or not result:
                 continue
             db.merge(RouterResourceSample(router_id=router.id, timestamp=now, **result))
             saved_routers += 1
 
         saved_lbs = 0
-        for lb, result in zip(load_balancers, results[len(routers):]):
+        for lb, result in zip(load_balancers, results[len(routers):], strict=False):
             if isinstance(result, Exception) or not result:
                 continue
             db.merge(LoadBalancerResourceSample(load_balancer_id=lb.id, timestamp=now, **result))
@@ -80,7 +80,7 @@ def sample_router_resources():
 def sample_single_device_resources(kind: str, device_id: str) -> None:
     """Muestreo inmediato de recursos y latencia al crear o editar un router o balanceador."""
     db = database.SessionLocal()
-    now = datetime.now(timezone.utc).replace(microsecond=0)  # muestreo bajo demanda: marca exacta
+    now = datetime.now(UTC).replace(microsecond=0)  # muestreo bajo demanda: marca exacta
     try:
         uid = uuid.UUID(str(device_id))
         if kind == "load_balancer":

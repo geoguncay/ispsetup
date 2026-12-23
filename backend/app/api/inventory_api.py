@@ -2,15 +2,23 @@
 Endpoints CRUD de Inventario/Stock (InventoryItem) y Categorías (ProductCategory).
 """
 import uuid
+
 from fastapi import APIRouter, HTTPException, status
-from sqlalchemy.orm import Session
 
 from app.core.deps import AdminOrTechnician, DBSession
 from app.models.inventory import InventoryItem
-from app.models.supplier import Supplier
 from app.models.product_category import ProductCategory
-from app.schemas.inventory_schema import InventoryItemCreate, InventoryItemUpdate, InventoryItemResponse
-from app.schemas.product_category_schema import ProductCategoryCreate, ProductCategoryUpdate, ProductCategoryResponse
+from app.models.supplier import Supplier
+from app.schemas.inventory_schema import (
+    InventoryItemCreate,
+    InventoryItemResponse,
+    InventoryItemUpdate,
+)
+from app.schemas.product_category_schema import (
+    ProductCategoryCreate,
+    ProductCategoryResponse,
+    ProductCategoryUpdate,
+)
 from app.services.audit_service import AuditAction, audit_detail, changed_fields, log_event
 
 router = APIRouter(prefix="/inventory", tags=["inventory"])

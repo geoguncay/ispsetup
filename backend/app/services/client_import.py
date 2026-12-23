@@ -7,16 +7,15 @@ savepoint: una fila mala se reporta en `failures` y no detiene el resto. La sinc
 MikroTik ocurre fuera del savepoint; si falla, se encola y el cliente se conserva.
 """
 import logging
-import uuid
 from collections.abc import Callable
 from datetime import datetime
 
 from sqlalchemy.orm import Session
 
-from app.services.router.plan_params import plan_burst_kwargs
-from app.models.client import Client
 from app.core.validators import normalize_person_name
+from app.models.client import Client
 from app.schemas.client import ClientCreate
+from app.services.router.plan_params import plan_burst_kwargs
 
 _logger = logging.getLogger(__name__)
 
@@ -35,17 +34,18 @@ def import_clients(
     Esas filas se devuelven en `successes` con `"updated": True`.
     """
     from pydantic import ValidationError
-    from app.models.router import Router
-    from app.models.plan import Plan
-    from app.models.static_ip import StaticIP
-    from app.models.pppoe_secret import PPPoESecret
-    from app.models.pppoe_profile import PPPoEProfile
+
+    from app.core.security import encrypt_secret
     from app.models.client_plan import ClientPlan
     from app.models.custom_service import CustomService
-    from app.services.router.address_list import sync_ip_in_address_list, get_clean_list_name
-    from app.services.router.queue import sync_client_queue, get_clean_parent_name
-    from app.services.router.pppoe import sync_pppoe_secret_in_router, sync_pppoe_profile_in_router
-    from app.core.security import encrypt_secret
+    from app.models.plan import Plan
+    from app.models.pppoe_profile import PPPoEProfile
+    from app.models.pppoe_secret import PPPoESecret
+    from app.models.router import Router
+    from app.models.static_ip import StaticIP
+    from app.services.router.address_list import get_clean_list_name, sync_ip_in_address_list
+    from app.services.router.pppoe import sync_pppoe_profile_in_router, sync_pppoe_secret_in_router
+    from app.services.router.queue import get_clean_parent_name, sync_client_queue
     from app.services.router.sync_queue import enqueue_sync
 
     successes = []
@@ -67,7 +67,7 @@ def import_clients(
                     f"{'.'.join(str(x) for x in err['loc'])}: {err['msg'].removeprefix('Value error, ')}"
                     for err in ve.errors()
                 )
-                raise Exception(f"Datos inválidos: {_msgs}")
+                raise Exception(f"Datos inválidos: {_msgs}") from ve
             if on_duplicate == "update":
                 existing = db.query(Client).filter(Client.cedula == client_data.cedula).first()
                 if existing:

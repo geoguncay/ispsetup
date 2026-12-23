@@ -1,7 +1,6 @@
 """Resolución centralizada de nombres de recursos RouterOS por router."""
 from copy import deepcopy
 
-
 DEFAULT_RESOURCE_CONFIG = {
     "security": {
         "suspend_list": "suspendidos",

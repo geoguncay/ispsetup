@@ -6,7 +6,7 @@ ejecuta. La ejecución llama a `assign_plan` (la misma lógica que `POST /client
 sincroniza MikroTik, genera la factura de ajuste y, si algo falla, ese cliente no cambia.
 """
 import uuid
-from collections import Counter, defaultdict
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -30,7 +30,7 @@ REASON_INACTIVE = "Cliente suspendido o inactivo: usa «próximo periodo»"
 REASON_NO_TARGET = "Sin plan destino para su plan actual"
 
 
-class SelectionTooLarge(Exception):
+class SelectionTooLargeError(Exception):
     pass
 
 
@@ -75,7 +75,7 @@ def _select_clients(db: Session, spec: PlanChangeSpec) -> list[Client]:
     if cedulas is not None:
         query = query.filter(Client.cedula.in_(cedulas))
     if query.count() > MAX_PLAN_CHANGE_CLIENTS:
-        raise SelectionTooLarge(f"La selección supera {MAX_PLAN_CHANGE_CLIENTS} clientes. Aplica más filtros.")
+        raise SelectionTooLargeError(f"La selección supera {MAX_PLAN_CHANGE_CLIENTS} clientes. Aplica más filtros.")
     return query.order_by(Client.last_name, Client.first_name).all()
 
 

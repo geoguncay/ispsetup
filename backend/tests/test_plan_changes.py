@@ -17,7 +17,8 @@ from app.core.database import Base
 from app.core.deps import get_db
 from app.core.security import hash_password
 from app.main import app
-from app.models.client import Client, client_custom_services_association as client_services
+from app.models.client import Client
+from app.models.client import client_custom_services_association as client_services
 from app.models.client_plan import ClientPlan
 from app.models.custom_service import CustomService
 from app.models.plan import Plan

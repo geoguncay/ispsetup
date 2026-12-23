@@ -1,6 +1,6 @@
 """Estadísticas de un router: disponibilidad (desde los eventos de conexión) y clientes con más consumo."""
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy.orm import Session
@@ -20,7 +20,7 @@ TOP_LIMIT = 20
 
 
 def _aware(value: datetime) -> datetime:
-    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
 def availability(db: Session, router_id: uuid.UUID, start: datetime, end: datetime,
@@ -118,7 +118,7 @@ def consumption(db: Session, router_id: uuid.UUID, start: datetime, end: datetim
     slots: dict[datetime, dict[str, int]] = {}
     for bucket, rx, tx in rows:
         if unit == "hour":
-            slot = bucket.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
+            slot = bucket.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
         else:
             slot = bucket.astimezone(local).replace(hour=0, minute=0, second=0, microsecond=0)
         cur = slots.setdefault(slot, {"download_bytes": 0, "upload_bytes": 0})
@@ -131,7 +131,7 @@ def consumption(db: Session, router_id: uuid.UUID, start: datetime, end: datetim
 
 
 def router_stats(db: Session, router_id: uuid.UUID, period: str, now: datetime | None = None) -> dict:
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     start = now - PERIODS[period]
     unit = "hour" if period in ("1h", "24h") else "day"
     return {
@@ -308,7 +308,7 @@ def inactive_clients(clients: list[Client], plans: dict[uuid.UUID, Plan],
 
 
 def commercial_stats(db: Session, router_id: uuid.UUID, period: str, now: datetime | None = None) -> dict:
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     start = now - PERIODS[period]
     clients = db.query(Client).filter(Client.router_id == router_id).all()
     plans = _active_plans(db, [c.id for c in clients])

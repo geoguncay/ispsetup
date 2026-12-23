@@ -7,8 +7,8 @@ import logging
 
 from app.services.router.network_fingerprint import (
     find_management_interface as _shared_find_management_interface,
-    is_vpn_interface,
 )
+from app.services.router.network_fingerprint import is_vpn_interface
 from app.services.router.router_pool import router_pool
 
 logger = logging.getLogger(__name__)

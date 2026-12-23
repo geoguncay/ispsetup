@@ -1,6 +1,6 @@
 """Tarea Celery diaria: borra los eventos de auditoría más antiguos que la retención configurada."""
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from app.core import database
 from app.models.system_settings import SystemSettings
@@ -21,7 +21,7 @@ def purge_audit_logs():
     try:
         cfg = db.query(SystemSettings).first()
         days = cfg.maint_audit_log_retention_days if cfg else DEFAULT_RETENTION_DAYS
-        deleted = audit_service.purge_audit_logs_older_than(db, datetime.now(timezone.utc), days)
+        deleted = audit_service.purge_audit_logs_older_than(db, datetime.now(UTC), days)
         logger.info("Auditoría: %s eventos anteriores a %s días borrados", deleted, days)
     except Exception as exc:
         logger.error("Error en purge_audit_logs: %s", exc, exc_info=True)

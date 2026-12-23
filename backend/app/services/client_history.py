@@ -15,7 +15,7 @@ import logging
 import math
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, func, insert, select
 from sqlalchemy.orm import Session
@@ -194,7 +194,7 @@ def aggregate_window(db: Session, resolution: int, a: datetime, b: datetime) -> 
 
 def run_rollup(db: Session, now: datetime | None = None) -> dict[int, int]:
     """Calcula los buckets cerrados pendientes de cada resolución. Devuelve buckets procesados."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     done: dict[int, int] = {}
     for resolution in (RES_1H, RES_1D):
         key = WATERMARK_KEYS[resolution]

@@ -4,9 +4,9 @@ Schemas Pydantic v2 para Servicios adicionales (antes "Servicios personalizados"
 `category` define si el servicio se factura cada mes (`addon`, `equipment_rental`) o una sola vez
 (`one_time`); `recurring` se deriva de ella y se mantiene por compatibilidad.
 """
+import uuid
 from datetime import datetime
 from typing import Literal
-import uuid
 
 from pydantic import BaseModel, Field
 

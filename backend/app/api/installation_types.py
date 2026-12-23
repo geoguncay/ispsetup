@@ -70,7 +70,7 @@ def create_installation_type(
         db.refresh(item)
     except IntegrityError:
         db.rollback()
-        raise _conflict(payload.name)
+        raise _conflict(payload.name) from None
     log_event(
         db, AuditAction.CREATE_INSTALLATION_TYPE,
         entity_type="InstallationType", entity_id=item.id, entity_name=item.name,
@@ -95,7 +95,7 @@ def convert_legacy_services(payload: LegacyConvertInput, db: DBSession, current_
         )
     except legacy_installations.LegacyInstallationError as exc:
         db.rollback()
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     if payload.dry_run:
         db.rollback()
         return results
@@ -136,7 +136,7 @@ def update_installation_type(
     try:
         validate_installation(merged)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     before = {key: getattr(item, key, None) for key in update_data}
     for key, value in update_data.items():
         setattr(item, key, value)
@@ -145,7 +145,7 @@ def update_installation_type(
         db.refresh(item)
     except IntegrityError:
         db.rollback()
-        raise _conflict(payload.name or item.name)
+        raise _conflict(payload.name or item.name) from None
     log_event(
         db, AuditAction.UPDATE_INSTALLATION_TYPE,
         entity_type="InstallationType", entity_id=item.id, entity_name=item.name,

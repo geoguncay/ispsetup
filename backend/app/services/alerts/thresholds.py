@@ -17,18 +17,18 @@ Las notificaciones se agrupan: un mensaje por regla y ronda, no uno por entidad.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any, Callable
+from typing import Any
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.services.notifications.email import html_to_text
-
 from app.models.alert import (
     BACKUP_KIND_ROUTER,
     BACKUP_KIND_SYSTEM,
+    EXTERNAL_CHANNELS,
     RULE_AP_DOWN,
     RULE_AP_LOW_CCQ,
     RULE_AP_LOW_SIGNAL,
@@ -44,7 +44,6 @@ from app.models.alert import (
     RULE_TYPES,
     SEVERITY_CRITICAL,
     SEVERITY_WARNING,
-    EXTERNAL_CHANNELS,
     AlertEvent,
     AlertRule,
     BackupRun,
@@ -58,6 +57,7 @@ from app.models.router import Router
 from app.models.router_resource_sample import RouterResourceSample
 from app.models.traffic_sample import TrafficSample
 from app.services.alerts import events as alert_events
+from app.services.notifications.email import html_to_text
 from app.services.notifications.telegram import escape_html
 
 logger = logging.getLogger(__name__)

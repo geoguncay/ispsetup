@@ -4,7 +4,7 @@ Modelo SQLAlchemy: Supplier (Proveedores)
 import uuid
 from datetime import datetime
 
-from sqlalchemy import String, Uuid, DateTime, Text, func
+from sqlalchemy import DateTime, String, Text, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base

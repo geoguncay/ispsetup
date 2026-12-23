@@ -2,7 +2,7 @@
 Schemas Pydantic para la importación masiva de clientes desde CSV.
 """
 from pydantic import BaseModel, Field
-from app.schemas.client import ClientCreate
+
 
 class CSVRowValidation(BaseModel):
     index: int

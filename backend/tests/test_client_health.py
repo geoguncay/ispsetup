@@ -1,6 +1,6 @@
 """Salud de clientes: configuración, alertas y puntaje diario."""
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -17,7 +17,7 @@ from app.schemas.client_health import ClientHealthConfig, parse_config
 from app.services import client_health as ch
 from app.services import client_stats as cs
 
-NOW = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
 CID = uuid.UUID(int=10)
 
 

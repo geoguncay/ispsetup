@@ -17,7 +17,7 @@ Las funciones no hacen commit: lo hace quien llama.
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 from sqlalchemy.orm import Session, object_session
 
@@ -179,7 +179,7 @@ def apply_discounts(lines: list, discounts: list[ClientDiscount]) -> dict:
 
 def record_uses(db: Session, invoice: Invoice, period: str, used: dict) -> None:
     """Cuenta un ciclo de cada descuento aplicado en `invoice` y cierra los que completaron sus ciclos."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if invoice.id is None:
         invoice.id = uuid.uuid4()
     for discount, amount in used.items():
@@ -195,7 +195,7 @@ def record_uses(db: Session, invoice: Invoice, period: str, used: dict) -> None:
 
 
 def record_charges(invoice: Invoice, charges: list[ClientCharge]) -> None:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if invoice.id is None:
         invoice.id = uuid.uuid4()
     for charge in charges:
@@ -217,7 +217,7 @@ def finish_expired(db: Session, client: Client, on) -> None:
     )
     for discount in rows:
         discount.status = "finished"
-        discount.ended_at = datetime.now(timezone.utc)
+        discount.ended_at = datetime.now(UTC)
         discount.end_reason = "Llegó su fecha de fin"
 
 
@@ -226,7 +226,7 @@ def revert_invoice(db: Session, invoice: Invoice) -> None:
     Al anular o eliminar `invoice`: devuelve los ciclos de descuento que consumió (y reabre los que se
     habían cerrado por completarlos) y deja otra vez pendientes sus cargos (reconexión) y la instalación.
     """
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     uses = (
         db.query(ClientDiscountUse)
         .filter(ClientDiscountUse.invoice_id == invoice.id, ClientDiscountUse.reverted_at.is_(None))
@@ -308,7 +308,7 @@ def _has_invoices(client: Client) -> bool:
 
 def end_discount(discount: ClientDiscount, status: str, reason: str | None) -> None:
     discount.status = status
-    discount.ended_at = datetime.now(timezone.utc)
+    discount.ended_at = datetime.now(UTC)
     discount.end_reason = reason
 
 

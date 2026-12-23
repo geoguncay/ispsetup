@@ -2,7 +2,7 @@
 Servicio de auditoría: registra eventos del sistema ISP en la tabla audit_logs.
 """
 import logging
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -408,7 +408,7 @@ def log_connectivity_change(
     Al volver a línea calcula cuánto estuvo caído a partir del último evento de desconexión.
     Abre su propia sesión de BD — seguro de llamar desde Celery workers.
     """
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from sqlalchemy import desc
 
@@ -450,8 +450,8 @@ def log_connectivity_change(
             if last_down is not None and last_down.created_at is not None:
                 went_down = last_down.created_at
                 if went_down.tzinfo is None:
-                    went_down = went_down.replace(tzinfo=timezone.utc)
-                detail["downtime_seconds"] = max(0, int((datetime.now(timezone.utc) - went_down).total_seconds()))
+                    went_down = went_down.replace(tzinfo=UTC)
+                detail["downtime_seconds"] = max(0, int((datetime.now(UTC) - went_down).total_seconds()))
                 previous_reason = (last_down.detail or {}).get("reason")
                 if previous_reason:
                     detail["previous_reason"] = previous_reason

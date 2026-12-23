@@ -4,7 +4,7 @@ Consulta estado en tiempo real y cachea resultado en Redis.
 """
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from app.core.redis import (
@@ -16,7 +16,7 @@ from app.core.redis import (
 )
 from app.models.router import Router
 from app.schemas.router import RouterStatus
-from app.services.router.router_pool import RouterConnectionError, router_pool
+from app.services.router.router_pool import router_pool
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +116,7 @@ async def check_router_health(router: Router, cache=None) -> RouterStatus:
     # Los workers corren cada ciclo en un event loop nuevo (asyncio.run): deben pasar un cliente
     # propio, porque el global queda atado al primer loop y falla con "Event loop is closed".
     cache = cache if cache is not None else redis_client
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     cache_key = f"{GATEWAY_HEALTH_PREFIX}{router.id}"
 
     # Si estaba en línea, un fallo se confirma con un segundo intento antes de darlo por caído.
@@ -157,7 +157,7 @@ async def check_router_health(router: Router, cache=None) -> RouterStatus:
         if old_status == "no_internet" or internet_checked_at is None:
             inet_due = True
         else:
-            prev_ts = internet_checked_at if internet_checked_at.tzinfo else internet_checked_at.replace(tzinfo=timezone.utc)
+            prev_ts = internet_checked_at if internet_checked_at.tzinfo else internet_checked_at.replace(tzinfo=UTC)
             inet_due = (now - prev_ts).total_seconds() >= inet_interval
 
     inet_check_result = None

@@ -1,5 +1,4 @@
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts'
-import { Activity } from 'lucide-react'
 import { useTimeFormat } from '@/hooks/useDateFormat'
 
 export interface TrafficDataPoint {

@@ -137,8 +137,8 @@ def test_backup_refuses_sqlite(monkeypatch):
 
 def test_backup_task_returns_structured_result(pg, monkeypatch):
     from app.core import database
-    from app.workers.backup import run_backup
     from app.core.database import Base
+    from app.workers.backup import run_backup
     from tests.test_alerts import Session, engine_test
 
     Base.metadata.create_all(bind=engine_test)

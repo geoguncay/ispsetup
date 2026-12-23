@@ -4,7 +4,7 @@ Modelo SQLAlchemy: InventoryItem (Inventario/Stock)
 import uuid
 from datetime import datetime
 
-from sqlalchemy import ForeignKey, String, Uuid, DateTime, Integer, Float, Text, func
+from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base

@@ -36,7 +36,7 @@ def termination_preview(
     try:
         return svc.preview(db, client, at or date.today())
     except svc.TerminationError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.detail)
+        raise HTTPException(status_code=e.status_code, detail=e.detail) from e
 
 
 @router.post("/{client_id}/terminate", response_model=TerminationResponse)
@@ -57,7 +57,7 @@ def terminate_client(
         )
     except svc.TerminationError as e:
         db.rollback()
-        raise HTTPException(status_code=e.status_code, detail=e.detail)
+        raise HTTPException(status_code=e.status_code, detail=e.detail) from e
 
     if needs_cut:
         try:
@@ -66,7 +66,7 @@ def terminate_client(
             db.rollback()
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY, detail=f"No se pudo cortar el servicio en MikroTik: {e}",
-            )
+            ) from e
     db.commit()
     db.refresh(termination)
 

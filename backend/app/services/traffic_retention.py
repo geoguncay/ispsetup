@@ -14,13 +14,19 @@ Protecciones para no perder datos de forma irreversible. Una partición solo se 
 import logging
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.models.traffic_rollup import RES_1D, RES_1H, RES_5M, TrafficClientRollup, TrafficRouterRollup
+from app.models.traffic_rollup import (
+    RES_1D,
+    RES_1H,
+    RES_5M,
+    TrafficClientRollup,
+    TrafficRouterRollup,
+)
 from app.services import traffic_rollups as tr
 from app.services.partitions import TICKS_TABLE, TRAFFIC_TABLE
 
@@ -49,7 +55,7 @@ def partition_end(name: str, table: str) -> datetime | None:
         return None
     year, month = int(m.group("year")), int(m.group("month"))
     year, month = (year + 1, 1) if month == 12 else (year, month + 1)
-    return datetime(year, month, 1, tzinfo=timezone.utc)
+    return datetime(year, month, 1, tzinfo=UTC)
 
 
 def raw_retention_days() -> int:
@@ -68,7 +74,7 @@ def raw_horizon(now: datetime) -> datetime | None:
     if not days or not settings.TRAFFIC_ROLLUP_READS:
         return None
     cutoff = tr.aware(now) - timedelta(days=days)
-    return datetime(cutoff.year, cutoff.month, 1, tzinfo=timezone.utc)
+    return datetime(cutoff.year, cutoff.month, 1, tzinfo=UTC)
 
 
 def expired_partitions(names: list[str], table: str, now: datetime, days: int,
@@ -165,7 +171,7 @@ def purge_rollups(db: Session, now: datetime, report: RetentionReport) -> None:
 
 
 def run_retention(db: Session, now: datetime | None = None) -> RetentionReport:
-    now = tr.aware(now) or datetime.now(timezone.utc)
+    now = tr.aware(now) or datetime.now(UTC)
     report = RetentionReport()
     purge_raw_partitions(db, now, report)
     purge_rollups(db, now, report)

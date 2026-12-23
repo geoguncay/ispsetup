@@ -1,7 +1,7 @@
 """Agregación de conexiones del firewall para el mapa de Conexiones (sin base GeoIP real)."""
 from app.services.connections import firewall
-from app.services.connections.geo import GeoPoint
 from app.services.connections.firewall import remote_ip_of, summarize_connections
+from app.services.connections.geo import GeoPoint
 
 
 def _fake_lookup(mapping):

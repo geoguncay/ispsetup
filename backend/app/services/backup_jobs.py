@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 import os
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
@@ -97,7 +97,7 @@ def _retention(db: Session) -> int:
 
 # ── Sistema ──────────────────────────────────────────────────────────────────
 def run_system_backup(db: Session, trigger: str = "auto", now: datetime | None = None) -> BackupRun:
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     try:
         info = create_backup()
     except BackupError as exc:
@@ -146,7 +146,7 @@ def _last_ok_content(db: Session, router_id: str) -> str | None:
 
 def run_router_backup(db: Session, router: Router, trigger: str = "auto", now: datetime | None = None,
                       exporter=export_router_config) -> BackupRun:
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     router_id = str(router.id)
     try:
         text = exporter(router)
@@ -182,13 +182,13 @@ def _ran_auto_today(db: Session, kind: str, local_now: datetime, tz_name: str | 
     )
     if last is None:
         return False
-    created = last.created_at if last.created_at.tzinfo else last.created_at.replace(tzinfo=timezone.utc)
+    created = last.created_at if last.created_at.tzinfo else last.created_at.replace(tzinfo=UTC)
     return _local(created, tz_name).date() == local_now.date()
 
 
 def run_scheduled(db: Session, now: datetime | None = None, exporter=export_router_config) -> dict[str, int]:
     """Ejecuta los respaldos automáticos del día si es la hora configurada y aún no corrieron."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     cfg = db.query(SystemSettings).first()
     result = {"system": 0, "routers": 0, "errors": 0}
     if cfg is None:

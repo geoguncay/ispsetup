@@ -1,6 +1,6 @@
 """Presencia de clientes desde el router: lecturas, ping y volcado en client_statuses."""
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import create_engine
@@ -15,7 +15,7 @@ from app.models.static_ip import StaticIP
 from app.services.router import client_presence as cp
 from app.workers.client_presence import build_targets
 
-NOW = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 13, 12, 0, tzinfo=UTC)
 ROUTER_ID = uuid.UUID(int=1)
 STATIC = uuid.UUID(int=10)
 ROUTED = uuid.UUID(int=11)

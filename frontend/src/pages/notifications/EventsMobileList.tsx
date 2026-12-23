@@ -12,7 +12,6 @@ import {
 	formatClock,
 	formatDuration,
 	reviewText,
-	stepDotClass,
 } from './notificationFormat';
 
 const MAX_STEPS = 3;

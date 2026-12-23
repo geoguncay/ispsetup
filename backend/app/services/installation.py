@@ -21,7 +21,13 @@ from app.models.client_installation import ClientInstallation
 from app.models.installation_type import InstallationType
 from app.models.invoice import Invoice
 from app.models.system_settings import SystemSettings
-from app.services.billing_cycle import _set_discount, effective_price, installation_line, rate_for, resolve_due_date
+from app.services.billing_cycle import (
+    _set_discount,
+    effective_price,
+    installation_line,
+    rate_for,
+    resolve_due_date,
+)
 from app.services.billing_ledger import make_item, money, on_invoice_created
 
 

@@ -2,7 +2,7 @@
 Historial de cambios de precio y velocidad de planes y servicios, y cancelación de los programados.
 """
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, status
@@ -47,7 +47,7 @@ def cancel_plan_change(change_id: uuid.UUID, db: DBSession, current_user: AdminO
             detail="Solo se puede cancelar un cambio programado que todavía no se aplicó.",
         )
     change.status = "cancelled"
-    change.cancelled_at = datetime.now(timezone.utc)
+    change.cancelled_at = datetime.now(UTC)
     db.commit()
     db.refresh(change)
     log_event(

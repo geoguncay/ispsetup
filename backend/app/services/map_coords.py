@@ -9,7 +9,7 @@ distancias reales ni los cálculos RF/Fresnel.
 """
 from __future__ import annotations
 
-from typing import Iterable
+from collections.abc import Iterable
 
 from app.models.load_balancer import LoadBalancer
 from app.models.map_topology import MapAccessPoint

@@ -5,7 +5,7 @@ Fuente única de la lógica de `POST /clients/{id}/assign-plan` y del cambio de 
 (`app/services/bulk/change_plan.py`). No registra auditoría: lo hace quien la llama.
 """
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
 
@@ -15,8 +15,8 @@ from app.models.invoice import Invoice
 from app.models.plan import Plan
 from app.models.system_settings import SystemSettings
 from app.services.billing_cycle import (
-    compute_plan_change_proration,
     client_plan_amount,
+    compute_plan_change_proration,
     item_price,
     rate_for,
     resolve_due_date,
@@ -78,7 +78,7 @@ def assign_plan(db: Session, client: Client, new_plan: Plan, mode: str) -> PlanA
                 400, "El cliente no tiene un plan activo; usa el cambio inmediato para la primera asignación."
             )
         client.pending_plan_id = new_plan.id
-        client.pending_plan_requested_at = datetime.now(timezone.utc)
+        client.pending_plan_requested_at = datetime.now(UTC)
         db.commit()
         return PlanAssignmentResult(
             mode="next_period",
@@ -98,7 +98,7 @@ def assign_plan(db: Session, client: Client, new_plan: Plan, mode: str) -> PlanA
             f"({days_remaining} de {days_in_period} días restantes del periodo actual)"
         )
         if amount > 0 and days_remaining > 0:
-            issue_date = datetime.now(timezone.utc)
+            issue_date = datetime.now(UTC)
             adjustment_invoice = Invoice(
                 client_id=client.id,
                 plan_id=new_plan.id,
@@ -120,7 +120,7 @@ def assign_plan(db: Session, client: Client, new_plan: Plan, mode: str) -> PlanA
         apply_plan_change(db, client, new_plan)
     except Exception as e:
         db.rollback()
-        raise PlanAssignmentError(502, f"Fallo al actualizar la velocidad en MikroTik: {str(e)}")
+        raise PlanAssignmentError(502, f"Fallo al actualizar la velocidad en MikroTik: {str(e)}") from e
 
     # Un cambio inmediato reemplaza cualquier cambio diferido que hubiera quedado pendiente.
     if client.pending_plan_id:

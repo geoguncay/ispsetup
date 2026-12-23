@@ -5,6 +5,7 @@ import redis.asyncio as aioredis
 
 from app.core.config import settings
 
+
 def _client(url: str) -> aioredis.Redis:
     return aioredis.from_url(url, encoding="utf-8", decode_responses=True)
 

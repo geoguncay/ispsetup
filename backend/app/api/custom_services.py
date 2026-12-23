@@ -8,8 +8,8 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
 from app.core.deps import AdminOnly, CurrentUser, DBSession
-from app.models.custom_service import CustomService
 from app.models.client import client_custom_services_association as client_services
+from app.models.custom_service import CustomService
 from app.schemas.custom_service import (
     CustomServiceCreate,
     CustomServiceResponse,
@@ -73,7 +73,7 @@ def create_custom_service(payload: CustomServiceCreate, db: DBSession, current_u
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Ya existe un servicio con el nombre: {payload.name}",
-        )
+        ) from None
     log_event(
         db, AuditAction.CREATE_CUSTOM_SERVICE,
         entity_type="CustomService", entity_id=cs.id, entity_name=cs.name,
@@ -120,7 +120,7 @@ def update_custom_service(
             lock_until=payload.price_locked_until, user=current_user,
         )
     except plan_changes.PlanChangeError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
     before = {key: getattr(cs, key, None) for key in update_data}
     for field, value in update_data.items():
@@ -137,7 +137,7 @@ def update_custom_service(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Ya existe un servicio con el nombre: {payload.name}",
-        )
+        ) from None
 
     log_event(
         db, AuditAction.UPDATE_CUSTOM_SERVICE,

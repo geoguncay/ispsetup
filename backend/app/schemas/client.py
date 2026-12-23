@@ -4,14 +4,15 @@ Schemas Pydantic v2 para Clientes y asignación de Planes.
 import ipaddress
 import uuid
 from datetime import date, datetime
+
 from pydantic import BaseModel, Field, field_validator
 
 from app.core.validators import validate_ecuadorian_cedula
-from app.schemas.plan import PlanResponse
-from app.schemas.static_ip import StaticIPResponse
-from app.schemas.pppoe import PPPoESecretRead
-from app.schemas.custom_service import CustomServiceResponse
 from app.schemas.client_contract import InstallationInput
+from app.schemas.custom_service import CustomServiceResponse
+from app.schemas.plan import PlanResponse
+from app.schemas.pppoe import PPPoESecretRead
+from app.schemas.static_ip import StaticIPResponse
 
 
 class ClientInventoryItemCreate(BaseModel):

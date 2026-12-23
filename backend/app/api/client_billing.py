@@ -3,9 +3,9 @@ Reporte de facturación del cliente para la pestaña Facturación del perfil:
 resumen de cuenta, libro de movimientos con saldo corrido, serie mensual y aplicar saldo a favor.
 """
 import uuid
-from io import BytesIO
 from dataclasses import asdict
 from datetime import date, datetime, time
+from io import BytesIO
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
@@ -15,11 +15,11 @@ from app.core import storage
 from app.core.config import settings
 from app.core.deps import AdminOnly, AdminOrTechnician, DBSession
 from app.models.audit_log import AuditLog
+from app.models.billing_ledger import ClientCreditMovement
 from app.models.client import Client
 from app.models.client_document import ClientDocument
 from app.models.company import Company
 from app.models.invoice import Invoice
-from app.models.billing_ledger import ClientCreditMovement
 from app.models.payment import ClientPayment
 from app.models.payment_promise import PaymentPromise
 from app.models.system_settings import SystemSettings
@@ -31,6 +31,7 @@ from app.schemas.billing_report import (
     MonthlyBillingPoint,
     PaymentPromiseOut,
 )
+from app.schemas.client_document import ClientDocumentResponse
 from app.services.audit_service import AuditAction, audit_detail, log_event
 from app.services.billing_collections import (
     add_credit_note,
@@ -38,9 +39,6 @@ from app.services.billing_collections import (
     create_promise,
     void_credit,
 )
-from app.services.billing_ledger import LedgerError, apply_credit, credit_balance, money
-from app.services.billing_report import _promise_dict
-from app.schemas.client_document import ClientDocumentResponse
 from app.services.billing_documents import (
     build_statement,
     generate_invoice_pdf,
@@ -48,7 +46,14 @@ from app.services.billing_documents import (
     generate_statement_xlsx,
     invoice_number,
 )
-from app.services.billing_report import billing_monthly, billing_summary, build_ledger, filter_ledger
+from app.services.billing_ledger import LedgerError, apply_credit, credit_balance, money
+from app.services.billing_report import (
+    _promise_dict,
+    billing_monthly,
+    billing_summary,
+    build_ledger,
+    filter_ledger,
+)
 
 router = APIRouter(prefix="/clients", tags=["client-billing"])
 
@@ -323,7 +328,7 @@ def _ledger_call(fn, *args, **kwargs):
     try:
         return fn(*args, **kwargs)
     except LedgerError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.detail)
+        raise HTTPException(status_code=e.status_code, detail=e.detail) from e
 
 
 @router.post("/{client_id}/billing/credits", response_model=CreditResult, status_code=status.HTTP_201_CREATED)

@@ -1,6 +1,6 @@
 """Tareas Celery: resumen horario/diario del historial de presencia de clientes y su retención."""
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from app.core import database
 from app.services import client_history
@@ -18,7 +18,7 @@ PURGE_TASK = "app.workers.client_history.purge_client_status_history"
 def rollup_client_status():
     db = database.SessionLocal()
     try:
-        done = client_history.run_rollup(db, datetime.now(timezone.utc))
+        done = client_history.run_rollup(db, datetime.now(UTC))
         if any(done.values()):
             logger.info("Historial de presencia: buckets resumidos %s", done)
     except Exception as exc:
@@ -33,7 +33,7 @@ def rollup_client_status():
 def purge_client_status_history():
     db = database.SessionLocal()
     try:
-        raw, hourly = client_history.purge_old(db, datetime.now(timezone.utc))
+        raw, hourly = client_history.purge_old(db, datetime.now(UTC))
         logger.info("Historial de presencia: %s muestras y %s buckets horarios borrados", raw, hourly)
     except Exception as exc:
         logger.error("Error en purge_client_status_history: %s", exc, exc_info=True)
@@ -52,7 +52,7 @@ def record_client_health():
     from app.services import client_health
 
     db = database.SessionLocal()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     try:
         written = client_health.record_daily(db, now)
         logger.info("Salud de clientes: %s clientes evaluados", written)

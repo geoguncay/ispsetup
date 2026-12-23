@@ -8,7 +8,7 @@ cargo queda registrado como `waived`.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
 
@@ -76,7 +76,7 @@ def charge_on_reactivation(
         suspension_log_id=log.id if log is not None else None,
         waive_reason=waive_reason if waived else None,
         created_by_id=getattr(user, "id", None), created_by_name=getattr(user, "name", None),
-        resolved_at=datetime.now(timezone.utc) if waived else None,
+        resolved_at=datetime.now(UTC) if waived else None,
     )
     db.add(charge)
     return charge

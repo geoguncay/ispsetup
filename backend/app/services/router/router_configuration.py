@@ -6,10 +6,9 @@ from librouteros.query import Key
 
 from app.core.config import settings
 from app.models.router import Router
-from app.services.router.address_list import get_clean_list_name, get_suspend_list_name
-from app.services.router.router_resources import get_router_resource_config
+from app.services.router.address_list import get_suspend_list_name
 from app.services.router.router_pool import router_pool
-from app.services.router.queue import get_clean_parent_name
+from app.services.router.router_resources import get_router_resource_config
 
 logger = logging.getLogger(__name__)
 

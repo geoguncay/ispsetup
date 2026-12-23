@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.services.router.router_pool import router_pool
@@ -346,7 +346,7 @@ def build_network_fingerprint(
         "addresses": parsed_addresses,
         "management_interface": management_interface,
         "detected_access_type": detected_access_type,
-        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(UTC).isoformat(),
     }
 
 
@@ -467,8 +467,8 @@ def should_refresh_fingerprint(device, max_age_minutes: int = 30) -> bool:
     try:
         updated = datetime.fromisoformat(fp["updated_at"])
         if updated.tzinfo is None:
-            updated = updated.replace(tzinfo=timezone.utc)
-        return datetime.now(timezone.utc) - updated > timedelta(minutes=max_age_minutes)
+            updated = updated.replace(tzinfo=UTC)
+        return datetime.now(UTC) - updated > timedelta(minutes=max_age_minutes)
     except ValueError:
         return True
 

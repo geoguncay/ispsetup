@@ -12,23 +12,16 @@ from app.models.system_settings import SystemSettings
 from app.schemas.client_health import ClientHealthConfig, parse_config
 from app.schemas.system_settings import (
     DEFAULT_INTERNET_TARGETS,
-    CollectionSettings,
-    CollectionSettingsRead,
-    DeviceModulesSettings,
-    DeviceModulesSettingsRead,
-    SnmpSettings,
-    SnmpSettingsRead,
-    SnmpTestRequest,
-    TelegramSettings,
-    TelegramSettingsRead,
-    TelegramTestPayload,
-    TelegramTestResult,
     BackupResult,
     BillingDueDateSettingsRead,
     BillingSettings,
     BillingSettingsRead,
     CatalogSettings,
     CatalogSettingsRead,
+    CollectionSettings,
+    CollectionSettingsRead,
+    DeviceModulesSettings,
+    DeviceModulesSettingsRead,
     FiscalSettings,
     FiscalSettingsRead,
     IntegrationSettings,
@@ -43,9 +36,16 @@ from app.schemas.system_settings import (
     SecuritySettingsRead,
     SmtpSettings,
     SmtpSettingsRead,
+    SnmpSettings,
+    SnmpSettingsRead,
+    SnmpTestRequest,
     SuspensionSettings,
     SuspensionSettingsRead,
     SystemSettingsRead,
+    TelegramSettings,
+    TelegramSettingsRead,
+    TelegramTestPayload,
+    TelegramTestResult,
 )
 from app.services.audit_service import AuditAction, audit_detail, log_event
 
@@ -498,12 +498,12 @@ def run_manual_backup(db: DBSession, current_user: AdminOnly) -> BackupResult:
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
             detail="El backup sigue en curso; revisa la carpeta de respaldos en unos minutos.",
-        )
+        ) from None
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=f"No se pudo ejecutar el backup en el worker: {exc}",
-        )
+        ) from exc
     if not outcome["ok"]:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=outcome["error"])
     created_at = datetime.fromisoformat(outcome["created_at"])

@@ -1,6 +1,6 @@
 """Historial de presencia: muestras por ronda, cortes, resumen horario/diario y retención."""
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import create_engine
@@ -14,7 +14,7 @@ from app.models.traffic_rollup import RES_1D, RES_1H
 from app.services import client_history as ch
 from app.services.router import client_presence as cp
 
-T0 = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
+T0 = datetime(2026, 12, 13, 12, 0, tzinfo=UTC)
 ROUTER = uuid.UUID(int=1)
 PPP = uuid.UUID(int=10)
 STATIC = uuid.UUID(int=11)
@@ -78,7 +78,7 @@ def test_states_outages_and_router_down(db):
     assert rows[PPP]["state"] == "offline"
     outage = db.query(ClientOutage).one()
     assert outage.client_id == PPP and outage.ended_at is None
-    assert outage.started_at.replace(tzinfo=timezone.utc) == T0
+    assert outage.started_at.replace(tzinfo=UTC) == T0
 
     # Router sin respuesta: todo "unknown" y el corte sigue abierto.
     t2 = T0 + timedelta(minutes=2)
@@ -133,7 +133,7 @@ def _sample(client, ts, state, latency=None, loss=None, jitter=None):
 
 
 def test_rollup_hourly_and_daily_is_idempotent(db):
-    day = datetime(2026, 12, 12, 0, 0, tzinfo=timezone.utc)
+    day = datetime(2026, 12, 12, 0, 0, tzinfo=UTC)
     for minute in range(60):  # 10:00–10:59: 45 en línea, 15 caído; ping cada 10 min
         ts = day + timedelta(hours=10, minutes=minute)
         ping = (10.0 + minute, 0, 2.0) if minute % 10 == 0 else (None, None, None)

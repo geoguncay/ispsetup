@@ -2,6 +2,7 @@
 Endpoints CRUD de Sitios (Sites).
 """
 import uuid
+
 from fastapi import APIRouter, HTTPException, status
 
 from app.core.deps import AdminOrTechnician, DBSession

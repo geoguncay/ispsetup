@@ -162,7 +162,7 @@ def _limit_commands(config: LoadBalancerConfig) -> list[Command]:
         }
         if any(per_client):
             types = []
-            for mbps, way, classifier in zip(per_client, ("up", "down"), ("src-address", "dst-address")):
+            for mbps, way, classifier in zip(per_client, ("up", "down"), ("src-address", "dst-address"), strict=False):
                 if not mbps:
                     types.append("default-small")
                     continue

@@ -31,7 +31,9 @@ export function useRouterLiveTraffic(
           const url = new URL(apiHost)
           wsProtocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
           wsHost = url.host
-        } catch { }
+        } catch {
+          // URL inválida: se mantiene el host actual
+        }
       }
       return `${wsProtocol}//${wsHost}/api/traffic/ws/${routerId}?token=${token}`
     })()

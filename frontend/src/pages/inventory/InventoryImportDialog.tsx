@@ -57,8 +57,6 @@ const TEMPLATE_EXAMPLE_ROW = [
   'Router doble banda 2.4/5GHz con 5 puertos gigabit',
 ]
 
-const CATEGORY_OPTIONS = ['Router', 'Antena', 'ONT', 'ONU', 'Cable', 'Consumible', 'Herramienta', 'Otro']
-
 function parseCSV(text: string): ParsedRow[] {
   const lines = text.split(/\r\n|\n/).filter(l => l.trim())
   if (lines.length < 2) return []

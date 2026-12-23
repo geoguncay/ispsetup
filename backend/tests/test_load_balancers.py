@@ -3,6 +3,7 @@ Tests CRUD y de prueba de conexión para balanceadores de carga.
 """
 import uuid
 from contextlib import contextmanager
+from datetime import UTC
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -16,8 +17,8 @@ from app.core.database import Base
 from app.core.deps import get_db
 from app.core.security import hash_password
 from app.main import app
-from app.models.user import User
 from app.models.load_balancer import LoadBalancer
+from app.models.user import User
 from app.services.router.router_pool import RouterConnectionError
 
 engine_test = create_engine(
@@ -338,7 +339,7 @@ def test_unsaved_test_connection_requires_password(client: TestClient):
 
 @pytest.mark.asyncio
 async def test_load_balancer_blip_is_not_reported_offline(monkeypatch):
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from app.schemas.load_balancer import LoadBalancerStatus
     from app.services.load_balancer import health as lb_health
@@ -346,7 +347,7 @@ async def test_load_balancer_blip_is_not_reported_offline(monkeypatch):
 
     lb = LoadBalancer(id=uuid.uuid4(), name="LB", ip="10.0.0.9", api_port=8728, api_username="a", password_enc="x")
     previous = LoadBalancerStatus(
-        load_balancer_id=lb.id, status="online", ip=lb.ip, checked_at=datetime.now(timezone.utc)
+        load_balancer_id=lb.id, status="online", ip=lb.ip, checked_at=datetime.now(UTC)
     ).model_dump_json()
     cache = AsyncMock()
     cache.get = AsyncMock(return_value=previous)
@@ -369,7 +370,7 @@ async def test_load_balancer_blip_is_not_reported_offline(monkeypatch):
 
 
 def _lb_with_cached_status(cached_status):
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from app.schemas.load_balancer import LoadBalancerStatus
 
@@ -377,7 +378,7 @@ def _lb_with_cached_status(cached_status):
     cache = AsyncMock()
     cache.get = AsyncMock(
         return_value=None if cached_status is None else LoadBalancerStatus(
-            load_balancer_id=lb.id, status=cached_status, ip=lb.ip, checked_at=datetime.now(timezone.utc)
+            load_balancer_id=lb.id, status=cached_status, ip=lb.ip, checked_at=datetime.now(UTC)
         ).model_dump_json()
     )
     return lb, cache

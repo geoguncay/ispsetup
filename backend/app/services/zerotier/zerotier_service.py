@@ -6,7 +6,7 @@ stack de la plataforma: autorizar nodos, consultar estado y asignar IPs,
 todo desde la UI en vez de la consola de my.zerotier.com.
 """
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -80,7 +80,7 @@ def _to_member_schema(raw: dict) -> ZeroTierMember:
         online=_is_online(last_seen_ms),
         ip_assignments=config.get("ipAssignments") or [],
         last_seen=(
-            datetime.fromtimestamp(last_seen_ms / 1000, tz=timezone.utc) if last_seen_ms else None
+            datetime.fromtimestamp(last_seen_ms / 1000, tz=UTC) if last_seen_ms else None
         ),
         physical_address=raw.get("physicalAddress"),
         version=_format_version(config),

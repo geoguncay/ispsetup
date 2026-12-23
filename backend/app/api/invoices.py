@@ -6,7 +6,7 @@ import io
 import logging
 import re
 import uuid
-from datetime import date, datetime, time, timezone
+from datetime import UTC, date, datetime, time
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response
@@ -33,7 +33,6 @@ from app.schemas.invoice import (
     InvoiceVoid,
 )
 from app.services.audit_service import AuditAction, audit_detail, changed_fields, log_event
-from app.services.discounts import revert_invoice
 from app.services.billing_ledger import (
     UNPAID_STATUSES,
     LedgerError,
@@ -46,6 +45,7 @@ from app.services.billing_ledger import (
 from app.services.billing_ledger import (
     void_invoice as ledger_void_invoice,
 )
+from app.services.discounts import revert_invoice
 from app.workers.billing import generate_monthly_invoices
 
 PERIOD_PATTERN = r"^(0[1-9]|1[0-2])/\d{4}$"
@@ -71,7 +71,7 @@ def _tax_rate(db) -> float:
 def _strip_tz(dt: datetime) -> datetime:
     """Normaliza a naive-UTC para poder comparar sin importar si `dt` trae zona horaria o no."""
     if dt.tzinfo is not None:
-        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+        return dt.astimezone(UTC).replace(tzinfo=None)
     return dt
 
 
@@ -305,7 +305,7 @@ def list_invoices_paginated(
         site_id=site_id,
         search=search,
     )
-    status_counts = {st: 0 for st in VALID_INVOICE_STATUSES}
+    status_counts = dict.fromkeys(VALID_INVOICE_STATUSES, 0)
     for st, cnt in counts_q.with_entities(Invoice.status, func.count(Invoice.id)).group_by(Invoice.status).all():
         if st in status_counts:
             status_counts[st] = int(cnt or 0)
@@ -614,7 +614,7 @@ def void_invoice(
             db, invoice, reason=payload.reason if payload else None, user_id=current_user.id,
         )
     except LedgerError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.detail)
+        raise HTTPException(status_code=e.status_code, detail=e.detail) from e
     db.commit()
     db.refresh(invoice)
 

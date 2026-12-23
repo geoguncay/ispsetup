@@ -1,8 +1,6 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-import pytest
-
 from app.services.router.queue import (
     apply_simple_queue_structure,
     sync_client_queue,

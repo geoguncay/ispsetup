@@ -1,11 +1,10 @@
+from unittest.mock import AsyncMock
+
 import pytest
-import uuid
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
-
-from unittest.mock import AsyncMock
 
 from app.core import database as db_module
 from app.core.database import Base
@@ -13,7 +12,6 @@ from app.core.deps import get_db
 from app.core.security import hash_password
 from app.main import app
 from app.models.user import User
-from app.models.custom_service import CustomService
 
 engine_test = create_engine(
     "sqlite://",

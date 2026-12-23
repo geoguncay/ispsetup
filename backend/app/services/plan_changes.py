@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from dateutil.relativedelta import relativedelta
@@ -75,7 +75,7 @@ def diff_values(target, update_data: dict, fields) -> tuple[dict, dict]:
 
 def lock_datetime(day: date) -> datetime:
     # Mediodía UTC: al leerlo en la zona local (UTC-5) sigue siendo el mismo día.
-    return datetime(day.year, day.month, day.day, 12, tzinfo=timezone.utc)
+    return datetime(day.year, day.month, day.day, 12, tzinfo=UTC)
 
 
 def default_lock_until(today: date | None = None) -> date:
@@ -244,7 +244,7 @@ def new_change(
         effective_at=effective_at, price_locked_until=lock_until,
         affected_count=affected, locked_count=locked, errors=[],
         created_by_id=getattr(user, "id", None), created_by_name=getattr(user, "name", None),
-        applied_at=datetime.now(timezone.utc) if status == "applied" else None,
+        applied_at=datetime.now(UTC) if status == "applied" else None,
     )
 
 
@@ -299,7 +299,7 @@ def run_change(db: Session, change_id) -> PlanChange | None:
         change = db.get(PlanChange, change_id)
         change.status = "failed"
         change.errors = [str(exc)]
-    change.applied_at = datetime.now(timezone.utc)
+    change.applied_at = datetime.now(UTC)
     db.commit()
 
     if was_scheduled:

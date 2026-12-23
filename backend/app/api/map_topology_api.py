@@ -161,7 +161,7 @@ async def get_topology_snapshot(db: DBSession, _: AdminOrTechnician) -> Topology
 
     lb_items: list[SnapshotLoadBalancer] = []
     lb_ids: set[uuid.UUID] = set()
-    for lb, cached in zip(load_balancers, lb_statuses):
+    for lb, cached in zip(load_balancers, lb_statuses, strict=False):
         lb_ids.add(lb.id)
         st = cached.status if cached else "unknown"
         wan_links = lb.wan_links if isinstance(lb.wan_links, list) else []
@@ -216,7 +216,7 @@ async def get_topology_snapshot(db: DBSession, _: AdminOrTechnician) -> Topology
 
     router_items: list[SnapshotRouter] = []
     router_ids: set[uuid.UUID] = set()
-    for r, cached in zip(routers, router_statuses):
+    for r, cached in zip(routers, router_statuses, strict=False):
         router_ids.add(r.id)
         st = cached.status if cached else "unknown"
         r_coords = device_coords.get(f"router:{r.id}")
@@ -402,32 +402,32 @@ async def get_topology_snapshot(db: DBSession, _: AdminOrTechnician) -> Topology
     ap_has_upstream: set[uuid.UUID] = set()
     links_out: list[SnapshotLink] = []
 
-    for l in stored_links:
-        if l.source_type not in valid_ids or l.target_type not in valid_ids:
+    for link in stored_links:
+        if link.source_type not in valid_ids or link.target_type not in valid_ids:
             continue
-        if l.source_id not in valid_ids[l.source_type] or l.target_id not in valid_ids[l.target_type]:
+        if link.source_id not in valid_ids[link.source_type] or link.target_id not in valid_ids[link.target_type]:
             continue
-        pk = _pair_key(l.source_type, l.source_id, l.target_type, l.target_id)
+        pk = _pair_key(link.source_type, link.source_id, link.target_type, link.target_id)
         seen_pairs.add(pk)
-        if l.source_type == "client":
-            linked_clients.add(l.source_id)
-        if l.target_type == "client":
-            linked_clients.add(l.target_id)
-        if l.target_type == "ap" and l.source_type in ("router", "load_balancer", "ap"):
-            ap_has_upstream.add(l.target_id)
-        if l.kind == "ptp" and l.source_type == "ap" and l.target_type == "ap":
-            ap_has_upstream.add(l.target_id)
+        if link.source_type == "client":
+            linked_clients.add(link.source_id)
+        if link.target_type == "client":
+            linked_clients.add(link.target_id)
+        if link.target_type == "ap" and link.source_type in ("router", "load_balancer", "ap"):
+            ap_has_upstream.add(link.target_id)
+        if link.kind == "ptp" and link.source_type == "ap" and link.target_type == "ap":
+            ap_has_upstream.add(link.target_id)
         links_out.append(
             SnapshotLink(
-                id=str(l.id),
-                kind=l.kind if l.kind in ("ptp", "ap", "uplink", "fiber", "ethernet") else "ap",
-                source_type=l.source_type,
-                source_id=l.source_id,
-                target_type=l.target_type,
-                target_id=l.target_id,
-                label=l.label,
+                id=str(link.id),
+                kind=link.kind if link.kind in ("ptp", "ap", "uplink", "fiber", "ethernet") else "ap",
+                source_type=link.source_type,
+                source_id=link.source_id,
+                target_type=link.target_type,
+                target_id=link.target_id,
+                label=link.label,
                 derived=False,
-                metadata_json=l.metadata_json,
+                metadata_json=link.metadata_json,
             )
         )
 
@@ -995,8 +995,8 @@ async def get_terrain_elevation(payload: ElevationRequest, _: AdminOrTechnician)
         batch_outputs = await asyncio.gather(
             *(asyncio.to_thread(_fetch_open_meteo_batch, [pts[idx] for idx in b]) for b in batches)
         )
-        for batch_idxs, elevs in zip(batches, batch_outputs):
-            for idx, elev in zip(batch_idxs, elevs):
+        for batch_idxs, elevs in zip(batches, batch_outputs, strict=False):
+            for idx, elev in zip(batch_idxs, elevs, strict=False):
                 results[idx] = elev
                 fetched_pairs[keys[idx]] = f"{elev:.2f}"
     except Exception:

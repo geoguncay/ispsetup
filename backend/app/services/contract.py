@@ -15,7 +15,6 @@ enteros, redondeando hacia arriba. Fuera de la permanencia el cargo es 0.
 from __future__ import annotations
 
 import calendar
-import math
 from dataclasses import dataclass, field
 from datetime import date, datetime
 

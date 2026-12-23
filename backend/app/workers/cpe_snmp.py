@@ -5,7 +5,7 @@ Beat la dispara cada minuto; la ronda solo corre si pasó el intervalo de Ajuste
 """
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from app.core import database
 from app.services.snmp import store
@@ -22,7 +22,7 @@ TASK_NAME = "app.workers.cpe_snmp.poll_cpe_snmp"
 @single_instance(TASK_NAME)
 def poll_cpe_snmp():
     db = database.SessionLocal()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     try:
         config = store.load_config(db)
         if config is None or not store.is_due(store.last_round_at(db), config.interval_minutes, now):

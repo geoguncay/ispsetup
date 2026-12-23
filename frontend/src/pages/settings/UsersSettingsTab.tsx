@@ -204,7 +204,7 @@ export function UsersSettingsTab({ setStatusMessage }: { setStatusMessage: Statu
       await api.delete(`/users/${id}`)
       setStatusMessage({ type: 'success', text: 'Operador eliminado exitosamente.' })
       refetchUsers()
-    } catch (e: any) {
+    } catch {
       setStatusMessage({ type: 'error', text: 'Error al eliminar usuario.' })
     }
   }
@@ -214,7 +214,7 @@ export function UsersSettingsTab({ setStatusMessage }: { setStatusMessage: Statu
       await api.put(`/users/${u.id}`, { active: !u.active })
       setStatusMessage({ type: 'success', text: `Estado del usuario actualizado.` })
       refetchUsers()
-    } catch (e: any) {
+    } catch {
       setStatusMessage({ type: 'error', text: 'Fallo al actualizar estado.' })
     }
   }

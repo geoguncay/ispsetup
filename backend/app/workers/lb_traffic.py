@@ -9,7 +9,7 @@ import asyncio
 import json
 import logging
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.orm import Session
 
@@ -20,10 +20,12 @@ from app.models.load_balancer_interface_sample import LoadBalancerInterfaceSampl
 from app.models.load_balancer_port_event import LoadBalancerPortEvent
 from app.models.system_settings import SystemSettings
 from app.services.load_balancer.stats import purge_old_data, rollup_load_balancer
+from app.services.partitions import LB_TABLE
+from app.services.partitions import ensure_partition_exists as _ensure_partition
 from app.services.router.router_pool import router_pool
-from app.services.router.traffic_rates import collect_monitor_rates, is_active as _is_active
+from app.services.router.traffic_rates import collect_monitor_rates
+from app.services.router.traffic_rates import is_active as _is_active
 from app.workers.celery_app import celery_app
-from app.services.partitions import LB_TABLE, ensure_partition_exists as _ensure_partition
 from app.workers.locks import single_instance
 
 logger = logging.getLogger(__name__)
@@ -227,7 +229,7 @@ def poll_lb_interfaces():
        WebSocket de tráfico en vivo).
     """
     db = database.SessionLocal()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     try:
         cfg = db.query(SystemSettings).first()
@@ -254,7 +256,7 @@ def poll_lb_interfaces():
                 results = await asyncio.gather(*tasks, return_exceptions=True)
 
                 db_records = []
-                for lb, result in zip(load_balancers, results):
+                for lb, result in zip(load_balancers, results, strict=False):
                     if isinstance(result, Exception):
                         if isinstance(result, asyncio.TimeoutError):
                             logger.warning(
@@ -343,7 +345,7 @@ def rollup_lb_samples():
     detalle vencido. Si el resumen de uno falla, su detalle no se borra.
     """
     db = database.SessionLocal()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     try:
         for (load_balancer_id,) in db.query(LoadBalancer.id).all():
             try:

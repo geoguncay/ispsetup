@@ -2,17 +2,15 @@
 import uuid
 from unittest.mock import patch
 
-import pytest
-
+from app.core.validators import validate_ecuadorian_cedula
+from app.models.client import Client
+from app.models.router import Router
 from tests.test_clients import (  # noqa: F401  (fixtures reutilizadas)
     TestingSessionLocal,
     client,
     mock_router_services,
     setup_db,
 )
-from app.models.client import Client
-from app.models.router import Router
-from app.core.validators import validate_ecuadorian_cedula
 
 VALID_CEDULA = "1710034065"
 
@@ -78,6 +76,7 @@ def test_commit_reports_bad_row_without_rejecting_batch(client):
 
 def test_parse_xlsx_keeps_numeric_text_and_blank_rows(client):
     import io
+
     from openpyxl import Workbook
 
     wb = Workbook()
@@ -272,6 +271,7 @@ def test_export_csv_basic_roundtrips_importer_headers(client):
 
 def test_export_xlsx_full_keeps_text_and_adds_columns(client):
     import io
+
     from openpyxl import load_workbook
 
     _seed_exported_client(client)
@@ -370,6 +370,7 @@ def _seed_two_clients(client, p1):
 
 def _run_job(job_id, *, fail_for=None):
     import uuid as _uuid
+
     from app.workers.client_import import process_import_job
 
     def fake_queue(**kw):
@@ -553,6 +554,7 @@ class _RouterOps:
 
 def _run_migration_job(job_id, ops):
     import uuid as _uuid
+
     from app.workers.client_import import process_import_job
     db = TestingSessionLocal()
     try:
@@ -588,9 +590,10 @@ def test_router_migration_preview_detects_conflicts_and_requires_admin(client):
     origin = _seed_static_and_pppoe(client, p1)
     dest = _second_router()
     # el destino ya usa esa IP y ese usuario PPPoE
+    import uuid as _u
+
     from app.models.pppoe_secret import PPPoESecret
     from app.models.static_ip import StaticIP
-    import uuid as _u
     dest_uuid = _u.UUID(dest)
     db = TestingSessionLocal()
     other = Client(full_name="Otro", last_name="Otro", first_name="X", cedula="0000000001", address="Av. 123456",
@@ -751,6 +754,7 @@ def _full_setup(client):
 
 def _run_any_job(job_id):
     import uuid as _uuid
+
     from app.workers.client_import import process_import_job
     db = TestingSessionLocal()
     try:

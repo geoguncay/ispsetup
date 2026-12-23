@@ -263,7 +263,7 @@ class SnmpClient:
             async with semaphore:
                 try:
                     return await asyncio.wait_for(self.read(ip), limit)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     return CpeReading(reachable=False, error="Tiempo de espera agotado")
 
         readings = await asyncio.gather(*[one(ip) for ip in ips])

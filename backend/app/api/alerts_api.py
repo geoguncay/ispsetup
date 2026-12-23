@@ -3,7 +3,7 @@ Alertas: historial de eventos (activas / resueltas), reglas de umbral y canales 
 """
 import math
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import func, or_
@@ -24,8 +24,6 @@ from app.models.alert import (
 from app.models.router import Router
 from app.models.system_settings import SystemSettings
 from app.schemas.alert import (
-    AlertTimeline,
-    AlertTimelineBucket,
     AlertChannelsRead,
     AlertChannelsUpdate,
     AlertChannelTest,
@@ -41,6 +39,8 @@ from app.schemas.alert import (
     AlertRuleRead,
     AlertRuleUpdate,
     AlertSummary,
+    AlertTimeline,
+    AlertTimelineBucket,
     DigestSettings,
     DigestSettingsRead,
     NotificationPreferencesRead,
@@ -61,7 +61,7 @@ router = APIRouter(prefix="/alerts", tags=["alerts"])
 
 # ── Eventos ──────────────────────────────────────────────────────────────────
 def _as_utc(ts: datetime) -> datetime:
-    return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+    return ts if ts.tzinfo else ts.replace(tzinfo=UTC)
 
 
 def _read_threshold(user) -> datetime:
@@ -110,7 +110,7 @@ def get_feed(
 @router.post("/feed/read", response_model=AlertFeedPage)
 def mark_feed_read(db: DBSession, current_user: CurrentUser) -> AlertFeedPage:
     """Abrir las notificaciones las marca como leídas (contador de la campana incluido)."""
-    current_user.notifications_read_at = datetime.now(timezone.utc)
+    current_user.notifications_read_at = datetime.now(UTC)
     db.commit()
     return AlertFeedPage(items=[], total=0, page=1, page_size=1, unread_count=0)
 
@@ -184,7 +184,7 @@ def list_events(
 
 
 def _epoch_seconds(ts: datetime) -> float:
-    return (ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)).timestamp()
+    return (ts if ts.tzinfo else ts.replace(tzinfo=UTC)).timestamp()
 
 
 @router.get("/timeline", response_model=AlertTimeline)
@@ -199,12 +199,12 @@ def alerts_timeline(
     Los intervalos quedan alineados a la cuadrícula del reloj (p. ej. 22:00, 22:30) para que
     el rango que se muestra coincida con los eventos de cada intervalo.
     """
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     width_s = hours * 3600 / buckets
     # La cuadrícula termina en el primer límite de intervalo a partir de ahora, así cubre todo el periodo.
     grid_end_s = math.ceil(now.timestamp() / width_s) * width_s
     grid_s = grid_end_s - buckets * width_s
-    start = datetime.fromtimestamp(grid_s, tz=timezone.utc)
+    start = datetime.fromtimestamp(grid_s, tz=UTC)
     width = timedelta(seconds=width_s)
     counts = [{"critical": 0, "warning": 0, "info": 0} for _ in range(buckets)]
     rows = db.query(AlertEvent.started_at, AlertEvent.severity).filter(AlertEvent.started_at >= start).all()
@@ -253,7 +253,7 @@ def alerts_summary(db: DBSession, _: AdminOrTechnician) -> AlertSummary:
     ).scalar() or 0
     recovered_24h = db.query(func.count(AlertEvent.id)).filter(
         AlertEvent.resolved_at.isnot(None),
-        AlertEvent.resolved_at >= datetime.now(timezone.utc) - timedelta(hours=24),
+        AlertEvent.resolved_at >= datetime.now(UTC) - timedelta(hours=24),
     ).scalar() or 0
     return AlertSummary(
         active=active,
@@ -292,7 +292,7 @@ def acknowledge_event(event_id: uuid.UUID, db: DBSession, current_user: AdminOrT
     """"Tomar" la alerta: el técnico se hace cargo (pasa a revisión en curso)."""
     event = _get_event(db, event_id)
     if event.acknowledged_at is None or event.acknowledged_by != current_user.name:
-        event.acknowledged_at = datetime.now(timezone.utc)
+        event.acknowledged_at = datetime.now(UTC)
         event.acknowledged_by = current_user.name
         if event.review_status == REVIEW_PENDING:
             event.review_status = REVIEW_IN_PROGRESS
@@ -324,7 +324,7 @@ def review_event(event_id: uuid.UUID, payload: AlertReviewPayload, db: DBSession
                  current_user: AdminOrTechnician) -> AlertEventDetail:
     """Cierra la revisión técnica con un comentario (o la reabre). No cambia el estado de la alerta."""
     event = _get_event(db, event_id)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if payload.status == "reviewed":
         event.review_status = REVIEW_DONE
         event.reviewed_at = now
@@ -428,7 +428,7 @@ def delete_rule(rule_id: uuid.UUID, db: DBSession, current_user: AdminOnly) -> N
     rule = db.get(AlertRule, rule_id)
     if not rule:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Regla no encontrada")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     db.query(AlertEvent).filter(AlertEvent.rule_id == rule.id, AlertEvent.resolved_at.is_(None)).update(
         {AlertEvent.resolved_at: now, AlertEvent.last_seen_at: now}, synchronize_session=False)
     name = rule.name
@@ -512,7 +512,7 @@ def test_digest(db: DBSession, _: AdminOnly) -> AlertChannelTestResult:
     cfg = _settings(db)
     if not cfg.digest_channels:
         return AlertChannelTestResult(success=False, message="Elige al menos un canal para el resumen.")
-    send_digest(db, datetime.now(timezone.utc), force=True)
+    send_digest(db, datetime.now(UTC), force=True)
     return AlertChannelTestResult(success=True, message="Resumen encolado; llegará en unos segundos.")
 
 

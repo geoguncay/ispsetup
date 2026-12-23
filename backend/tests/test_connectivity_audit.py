@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import create_engine
@@ -56,7 +56,7 @@ def test_online_event_reports_how_long_it_was_down():
     db.add(AuditLog(
         action=AuditAction.GATEWAY_OFFLINE, entity_type="Router", entity_id="r1", entity_name="RB",
         detail={"summary": "x", "reason": "offline"},
-        created_at=datetime.now(timezone.utc) - timedelta(minutes=5),
+        created_at=datetime.now(UTC) - timedelta(minutes=5),
     ))
     db.commit()
     db.close()
@@ -84,7 +84,7 @@ def test_load_balancer_downtime_is_measured_only_against_its_own_outages():
         db.add(AuditLog(
             action=action, entity_type=entity_type, entity_id=entity_id, entity_name="x",
             detail={"summary": "x", "reason": "tunnel_down" if entity_type == "LoadBalancer" else "offline"},
-            created_at=datetime.now(timezone.utc) - timedelta(minutes=2 if entity_type == "LoadBalancer" else 60),
+            created_at=datetime.now(UTC) - timedelta(minutes=2 if entity_type == "LoadBalancer" else 60),
         ))
     db.commit()
     db.close()

@@ -3,7 +3,7 @@
  */
 import { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
-import { X, Loader2, Receipt, Calendar, User, CreditCard, AlertCircle, CheckCircle2, RefreshCw } from 'lucide-react'
+import { X, Loader2, Receipt, User, AlertCircle, CheckCircle2, RefreshCw } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { getBillingDueDateSettings } from '@/services/systemSettings'

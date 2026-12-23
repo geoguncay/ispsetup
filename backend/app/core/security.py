@@ -3,12 +3,12 @@ Utilidades de seguridad: hash de contraseñas, JWT y cifrado Fernet.
 Nota: usa bcrypt directamente (>=4.0) en lugar de passlib para compatibilidad
 con bcrypt 5.x que eliminó `__about__.__version__` y cambió límites internos.
 """
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import bcrypt
 from cryptography.fernet import Fernet
-from jose import JWTError, jwt
+from jose import jwt
 
 from app.core.config import settings
 
@@ -29,7 +29,7 @@ def verify_password(plain: str, hashed: str) -> bool:
 # ── JWT ───────────────────────────────────────────────────────────────────────
 def create_access_token(data: dict[str, Any], expires_delta: timedelta | None = None) -> str:
     to_encode = data.copy()
-    expire = datetime.now(timezone.utc) + (
+    expire = datetime.now(UTC) + (
         expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     )
     to_encode.update({"exp": expire, "type": "access"})
@@ -37,7 +37,7 @@ def create_access_token(data: dict[str, Any], expires_delta: timedelta | None = 
 
 
 def create_refresh_token(user_id: str) -> str:
-    expire = datetime.now(timezone.utc) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
+    expire = datetime.now(UTC) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
     return jwt.encode(
         {"sub": user_id, "exp": expire, "type": "refresh"},
         settings.SECRET_KEY,

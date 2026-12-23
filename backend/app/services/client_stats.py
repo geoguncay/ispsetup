@@ -15,7 +15,7 @@ Los conteos de estado son rondas del worker de presencia (≈ minutos).
 import uuid
 from collections import Counter, defaultdict
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, or_, select
@@ -98,7 +98,7 @@ def month_bounds(month: str, tz: ZoneInfo) -> tuple[datetime, datetime]:
     except (TypeError, ValueError) as exc:
         raise ValueError("Mes no válido: use AAAA-MM") from exc
     end = datetime(year + mon // 12, mon % 12 + 1, 1, tzinfo=tz)
-    return start.astimezone(timezone.utc), end.astimezone(timezone.utc)
+    return start.astimezone(UTC), end.astimezone(UTC)
 
 
 def _pct(part: float, total: float) -> float | None:
@@ -537,7 +537,7 @@ def health_level(score: float) -> str:
 
 def client_stats(db: Session, client: Client, period: Period, now: datetime | None = None,
                  cfg: ClientHealthConfig | None = None, tz: ZoneInfo | None = None) -> dict:
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     cfg = cfg or load_health_config(db)
     tz = tz or _local_timezone(db)
     plan = current_plan_of(db, client)

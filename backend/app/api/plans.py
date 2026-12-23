@@ -6,15 +6,15 @@ import uuid
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy.exc import IntegrityError
 
-from app.services.router.plan_params import validate_burst
 from app.core.deps import AdminOnly, CurrentUser, DBSession
-from app.models.plan import Plan
 from app.models.client_plan import ClientPlan
 from app.models.installation_type import InstallationType
+from app.models.plan import Plan
 from app.schemas.plan import PlanCreate, PlanResponse, PlanUpdate
 from app.schemas.plan_change import ChangePreviewRequest, ChangePreviewResponse
 from app.services import plan_changes
 from app.services.audit_service import AuditAction, audit_detail, changed_fields, log_event
+from app.services.router.plan_params import validate_burst
 
 router = APIRouter(prefix="/plans", tags=["plans"])
 
@@ -47,7 +47,7 @@ def create_plan(payload: PlanCreate, db: DBSession, current_user: AdminOnly) -> 
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Ya existe un plan con el nombre: {payload.name}",
-        )
+        ) from None
     log_event(
         db, AuditAction.CREATE_PLAN,
         entity_type="Plan", entity_id=p.id, entity_name=p.name,
@@ -108,7 +108,7 @@ def update_plan(
             lock_until=payload.price_locked_until, user=current_user,
         )
     except plan_changes.PlanChangeError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
     before = {key: getattr(p, key, None) for key in update_data}
     plan_changes.apply_catalog(p, update_data)
@@ -123,7 +123,7 @@ def update_plan(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Ya existe un plan con el nombre: {payload.name}",
-        )
+        ) from None
     changes = changed_fields(before, {key: getattr(p, key, None) for key in update_data})
     # MikroTik (IP fija y PPPoE) se actualiza en segundo plano cuando el cambio toca la red.
     if applied_now is not None and applied_now.status == "applying":

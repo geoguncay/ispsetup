@@ -4,7 +4,6 @@ Endpoints del dashboard principal: resumen agregado, tendencia de ingresos y act
 Los bloques financieros son exclusivos de admin; el resto de roles recibe `finance = null`.
 """
 import asyncio
-from datetime import datetime
 
 from fastapi import APIRouter, Query
 
@@ -27,7 +26,7 @@ router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 async def _statuses(items: list, fetch) -> dict[str, str]:
     """{id: status} leyendo el health check cacheado; sin caché → 'unknown'."""
     cached = await asyncio.gather(*(fetch(str(i.id)) for i in items))
-    return {str(i.id): (c.status if c else "unknown") for i, c in zip(items, cached)}
+    return {str(i.id): (c.status if c else "unknown") for i, c in zip(items, cached, strict=False)}
 
 
 @router.get("/summary", response_model=DashboardSummary)

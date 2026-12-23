@@ -6,11 +6,17 @@ los canales pedidos y devuelve el error de cada uno (None = enviado). No lanza e
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from app.core.security import decrypt_secret
-from app.models.alert import CHANNEL_EMAIL, CHANNEL_IN_APP, CHANNEL_TELEGRAM, CHANNEL_WEBHOOK, EXTERNAL_CHANNELS
+from app.models.alert import (
+    CHANNEL_EMAIL,
+    CHANNEL_IN_APP,
+    CHANNEL_TELEGRAM,
+    CHANNEL_WEBHOOK,
+    EXTERNAL_CHANNELS,
+)
 from app.models.system_settings import SystemSettings
 from app.services.notifications.email import html_to_text, parse_recipients, send_email
 from app.services.notifications.telegram import send_telegram_message
@@ -84,7 +90,7 @@ def send_via_channel(
             **payload,
             "title": subject,
             "text": html_to_text(html_text),
-            "sent_at": datetime.now(timezone.utc).isoformat(),
+            "sent_at": datetime.now(UTC).isoformat(),
         }
         send_webhook(cfg.webhook_url, body, secret=_decrypt(cfg.webhook_secret_encrypted))
     elif channel == CHANNEL_IN_APP:

@@ -7,18 +7,50 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from sqlalchemy import text
 
-
-from app.api import client_billing
-from app.api import auth, routers_api, load_balancers_api, access_points_api, users, company, clients, plans, traffic_api, custom_services, installation_types, promotions, plan_changes, client_discounts, client_contract, client_termination, sites_api, invoices, payments, suppliers_api, inventory_api, system_settings_api, audit_logs_api, zerotier_api, reports_api, map_topology_api, connections_map_api, dashboard_api, alerts_api, backups_api, diagnostics_api, speedtest
+from app.api import (
+    access_points_api,
+    alerts_api,
+    audit_logs_api,
+    auth,
+    backups_api,
+    client_billing,
+    client_contract,
+    client_discounts,
+    client_termination,
+    clients,
+    company,
+    connections_map_api,
+    custom_services,
+    dashboard_api,
+    diagnostics_api,
+    installation_types,
+    inventory_api,
+    invoices,
+    load_balancers_api,
+    map_topology_api,
+    payments,
+    plan_changes,
+    plans,
+    promotions,
+    reports_api,
+    routers_api,
+    sites_api,
+    speedtest,
+    suppliers_api,
+    system_settings_api,
+    traffic_api,
+    users,
+    zerotier_api,
+)
 from app.core.config import settings
-from app.core.logging_config import configure_logging
 from app.core.database import engine
+from app.core.logging_config import configure_logging
 from app.core.metrics import build_registry
 from app.core.migrations import schema_is_current
 from app.core.redis import redis_client
