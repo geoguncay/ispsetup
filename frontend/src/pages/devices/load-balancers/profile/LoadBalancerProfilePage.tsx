@@ -1,3 +1,4 @@
+import { apiDetail } from '@/lib/apiError'
 /**
  * LoadBalancerProfilePage — Ficha del balanceador: conexión y ubicación,
  * balanceo configurado (solo lectura; se cambia con el asistente), estadísticas, tráfico, topología e historial.
@@ -78,8 +79,8 @@ export function LoadBalancerProfilePage() {
       queryClient.invalidateQueries({ queryKey: ['load-balancers'] })
       navigate('/load-balancers')
     },
-    onError: (err: any) => {
-      setDeleteError(err?.response?.data?.detail || 'Error al eliminar el balanceador')
+    onError: (err: unknown) => {
+      setDeleteError(apiDetail(err) || 'Error al eliminar el balanceador')
     },
   })
 

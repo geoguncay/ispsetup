@@ -1,9 +1,10 @@
+import type { ClientResponse } from '@/types/api'
 import { User, CreditCard, Wifi } from 'lucide-react'
 import { useDateFormat } from '@/hooks/useDateFormat'
 import { formatDate } from '@/lib/utils'
 
 /** Tarjetas de datos personales, plan y facturación, y conectividad. */
-export function ClientInfoGroups({ client }: { client: any }) {
+export function ClientInfoGroups({ client }: { client: ClientResponse }) {
   const dateFormat = useDateFormat()
 
   return (

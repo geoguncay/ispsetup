@@ -1,3 +1,4 @@
+import { apiDetail, errorMessage } from '@/lib/apiError'
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useForm } from 'react-hook-form'
@@ -149,8 +150,8 @@ export function UsersSettingsTab({ setStatusMessage }: { setStatusMessage: Statu
       setEditingUser(null)
       refetchUsers()
     },
-    onError: (err: any) => {
-      const msg = err.response?.data?.detail || err.message || 'Error al guardar usuario'
+    onError: (err: unknown) => {
+      const msg = apiDetail(err) || errorMessage(err) || 'Error al guardar usuario'
       setStatusMessage({ type: 'error', text: msg })
     }
   })

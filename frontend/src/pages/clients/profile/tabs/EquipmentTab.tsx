@@ -1,10 +1,11 @@
+import type { ClientResponse } from '@/types/api'
 import { Package } from 'lucide-react'
 import { useDateFormat } from '@/hooks/useDateFormat'
 import { formatDate } from '@/lib/utils'
 import { EquipmentSnmpPanel } from '../EquipmentSnmpPanel'
 
 /** Equipos del inventario asignados al cliente (ONU, antena, router, etc.). */
-export function EquipmentTab({ client }: { client: any }) {
+export function EquipmentTab({ client }: { client: ClientResponse }) {
   const dateFormat = useDateFormat()
   const items: any[] = client.inventory_items ?? []
 

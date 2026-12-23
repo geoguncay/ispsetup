@@ -1,3 +1,4 @@
+import type { ClientResponse } from '@/types/api'
 import { useEffect, useRef, type MutableRefObject } from 'react'
 import type { AddToast } from './types'
 
@@ -7,7 +8,7 @@ import type { AddToast } from './types'
  * marcan `suppressAutoToastRef` para evitar el aviso duplicado.
  */
 export function useClientStateChangeToasts(
-  client: any,
+  client: ClientResponse,
   addToast: AddToast,
   suppressAutoToastRef: MutableRefObject<boolean>,
 ) {

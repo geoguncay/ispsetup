@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckCircle2, XCircle, AlertCircle, X } from 'lucide-react'
 
 export type ToastType = 'success' | 'error' | 'warning'
@@ -34,10 +34,16 @@ export function Toast({ message, type = 'success', duration = 4000, onClose }: T
 
   const Icon = ICONS[type]
 
-  const dismiss = () => {
+  // Siempre llama al onClose más reciente, sin reiniciar los timers cuando cambia su identidad.
+  const onCloseRef = useRef(onClose)
+  useEffect(() => {
+    onCloseRef.current = onClose
+  }, [onClose])
+
+  const dismiss = useCallback(() => {
     setLeaving(true)
-    setTimeout(onClose, 300)
-  }
+    setTimeout(() => onCloseRef.current(), 300)
+  }, [])
 
   useEffect(() => {
     // Entrada con pequeño delay para que el CSS transition se aplique
@@ -47,7 +53,7 @@ export function Toast({ message, type = 'success', duration = 4000, onClose }: T
       clearTimeout(showTimer)
       clearTimeout(hideTimer)
     }
-  }, [duration])
+  }, [duration, dismiss])
 
   return (
     <div

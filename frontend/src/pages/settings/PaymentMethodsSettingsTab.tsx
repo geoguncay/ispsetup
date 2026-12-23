@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CreditCard, Plus, Check, X, Edit2, Trash2, Loader2 } from 'lucide-react'
 import { getSystemSettings, updateCatalogs, type CatalogSettings, type PaymentMethodItem } from '@/services/systemSettings'
 import { saveButtonClass } from '@/lib/utils'
+import { useDepsChanged } from '@/lib/useDepsChanged'
 
 type StatusSetter = (msg: { type: 'success' | 'error'; text: string } | null) => void
 
@@ -34,13 +35,19 @@ function PaymentMethodsSettingsForm({
     },
   })
 
+  // El catálogo recibido se copia al estado local durante el render.
+  const methodsChanged = useDepsChanged([data.payment_methods])
+  if (methodsChanged) {
+    const loaded = data.payment_methods
+    setPaymentMethods(loaded && loaded.length > 0
+      ? loaded.map((p) => (SYSTEM_VALUES.includes(p.value) ? { ...p, isSystem: true } : p))
+      : DEFAULT_PAYMENT_METHODS)
+  }
+
+  // Sin catálogo en el servidor se guardan los predeterminados: es una llamada, no estado.
   useEffect(() => {
     const loaded = data.payment_methods
-    if (loaded && loaded.length > 0) {
-      const withSystemFlag = loaded.map((p) => (SYSTEM_VALUES.includes(p.value) ? { ...p, isSystem: true } : p))
-      setPaymentMethods(withSystemFlag)
-    } else {
-      setPaymentMethods(DEFAULT_PAYMENT_METHODS)
+    if (!(loaded && loaded.length > 0)) {
       mutation.mutate({ payment_methods: DEFAULT_PAYMENT_METHODS })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

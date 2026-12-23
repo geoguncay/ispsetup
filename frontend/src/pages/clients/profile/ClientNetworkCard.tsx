@@ -1,3 +1,4 @@
+import type { ClientResponse } from '@/types/api'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Wifi, Eye, EyeOff, AlertTriangle, Radio } from 'lucide-react'
@@ -79,7 +80,7 @@ function ConnectionRows({ status, expectedMac, registeredIp }: { status: ClientC
 }
 
 /** Conectividad y red: medio, router, sitio y credenciales (la contraseña PPPoE se oculta por defecto). */
-export function ClientNetworkCard({ client }: { client: any }) {
+export function ClientNetworkCard({ client }: { client: ClientResponse }) {
   const [showPassword, setShowPassword] = useState(false)
   const password: string | undefined = client.pppoe_secret?.ppp_password
 

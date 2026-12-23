@@ -1,3 +1,4 @@
+import type { NamedFormFields } from '@/lib/formFields'
 /**
  * Ajustes de Facturación y Cobros — contenedor de la categoría "Facturación y Cobros" en SettingsPage.
  * Agrupa Facturación (impuesto y numeración + generación y vencimiento), Suspensión, Cobranza y Método de Pago.
@@ -61,7 +62,7 @@ function FiscalSettingsForm({
         ref={formRef}
         onSubmit={(e) => {
           e.preventDefault()
-          const target = e.currentTarget as any
+          const target = e.currentTarget as NamedFormFields
           mutation.mutate({
             fiscal_tax_rate: parseFloat(target.taxRate.value),
             fiscal_tax_name: target.taxName.value,

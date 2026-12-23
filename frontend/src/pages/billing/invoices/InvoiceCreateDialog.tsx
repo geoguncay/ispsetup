@@ -1,13 +1,15 @@
+import { apiDetail, errorMessage } from '@/lib/apiError'
 /**
  * InvoiceCreateDialog — Modal premium para emitir facturas manuales a clientes.
  */
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { X, Loader2, Receipt, User, AlertCircle, CheckCircle2, RefreshCw } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { getBillingDueDateSettings } from '@/services/systemSettings'
 import { computeSuggestedDueDate, formatDateInput, resolveDueTimeSuffix } from '@/lib/dueDate'
+import { useDepsChanged } from '@/lib/useDepsChanged'
 
 interface InvoiceCreateDialogProps {
   isOpen: boolean
@@ -66,32 +68,31 @@ export function InvoiceCreateDialog({
   const todayStr = formatDateInput(new Date())
 
   // Cargar mes/año actual por defecto y resetear estados
-  useEffect(() => {
-    if (isOpen) {
-      setErrorMsg(null)
-      setGenSuccessMsg(null)
-      setGenerating(false)
-      setActiveTab(initialTab)
-      setSelectedPlanId('')
-      setBaseSelection('')
-      setAmount('')
-      setConcept('')
-      setDueDateTouched(false)
+  const syncOnOpen = useDepsChanged([isOpen, initialTab, preselectedClientId, preselectedClientName])
+  if (syncOnOpen && isOpen) {
+    setErrorMsg(null)
+    setGenSuccessMsg(null)
+    setGenerating(false)
+    setActiveTab(initialTab)
+    setSelectedPlanId('')
+    setBaseSelection('')
+    setAmount('')
+    setConcept('')
+    setDueDateTouched(false)
 
-      const today = new Date()
-      const mm = String(today.getMonth() + 1).padStart(2, '0')
-      const yyyy = today.getFullYear()
-      setPeriod(`${mm}/${yyyy}`)
+    const today = new Date()
+    const mm = String(today.getMonth() + 1).padStart(2, '0')
+    const yyyy = today.getFullYear()
+    setPeriod(`${mm}/${yyyy}`)
 
-      if (preselectedClientId) {
-        setClientId(preselectedClientId)
-        setClientSearch(preselectedClientName || '')
-      } else {
-        setClientId('')
-        setClientSearch('')
-      }
+    if (preselectedClientId) {
+      setClientId(preselectedClientId)
+      setClientSearch(preselectedClientName || '')
+    } else {
+      setClientId('')
+      setClientSearch('')
     }
-  }, [isOpen, initialTab, preselectedClientId, preselectedClientName])
+  }
 
   // Reglas de vencimiento configuradas en Ajustes > Facturación (mismas que usa la facturación automática)
   const { data: dueDateSettings } = useQuery({
@@ -112,15 +113,15 @@ export function InvoiceCreateDialog({
   })
 
   // Sugiere el vencimiento (config real de Ajustes) mientras el usuario no lo haya editado a mano.
-  useEffect(() => {
-    if (!isOpen || dueDateTouched) return
+  const syncDueDate = useDepsChanged([isOpen, dueDateTouched, dueDateSettings, selectedClientDetail])
+  if (syncDueDate && isOpen && !dueDateTouched) {
     const suggested = computeSuggestedDueDate(
       new Date(),
       selectedClientDetail?.billing_period_start_day ?? null,
       dueDateSettings
     )
     setDueDate(formatDateInput(suggested))
-  }, [isOpen, dueDateTouched, dueDateSettings, selectedClientDetail])
+  }
 
   // Obtener Planes
   const { data: plans = [] } = useQuery<FormPlan[]>({
@@ -206,8 +207,8 @@ export function InvoiceCreateDialog({
       if (onSuccess) onSuccess()
       onClose()
     },
-    onError: (err: any) => {
-      const msg = err.response?.data?.detail ?? err.message ?? 'Fallo al registrar la factura'
+    onError: (err: unknown) => {
+      const msg = apiDetail(err) ?? errorMessage(err) ?? 'Fallo al registrar la factura'
       setErrorMsg(msg)
     }
   })
@@ -232,9 +233,9 @@ export function InvoiceCreateDialog({
         onClose()
       }, 3000)
     },
-    onError: (err: any) => {
+    onError: (err: unknown) => {
       setGenerating(false)
-      setErrorMsg(err.response?.data?.detail ?? 'Error al disparar facturación mensual')
+      setErrorMsg(apiDetail(err) ?? 'Error al disparar facturación mensual')
     }
   })
 

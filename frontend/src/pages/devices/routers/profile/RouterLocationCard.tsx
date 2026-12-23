@@ -1,3 +1,4 @@
+import type { RouterRead } from '@/types/api'
 import { useNavigate } from 'react-router-dom'
 import { MapPin, Server } from 'lucide-react'
 import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet'
@@ -20,7 +21,7 @@ const routerIcon = L.icon({
 })
 
 interface RouterLocationCardProps {
-  router: any
+  router: RouterRead
   allClients: Client[]
   isAdmin: boolean
   onEditLocation: () => void

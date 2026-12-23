@@ -1,3 +1,4 @@
+import type { RouterRead } from '@/types/api'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Search, Download, Users } from 'lucide-react'
@@ -10,7 +11,7 @@ const CLIENTS_PER_PAGE = 10
 
 interface ClientsTabProps {
   routerId: string | undefined
-  router: any
+  router: RouterRead
   isAdmin: boolean
   onImportClick: () => void
   /** Ranking en vivo del canal de tráfico (respaldo del tráfico actual cuando no hay cola). */

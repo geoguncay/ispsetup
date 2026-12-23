@@ -1,3 +1,4 @@
+import { apiDetail } from '@/lib/apiError'
 /**
  * LoadBalancerFormDialog — Modal para crear y editar balanceadores de carga,
  * con test de conexión y mapa interactivo (clonado de RouterFormDialog).
@@ -316,8 +317,8 @@ export function LoadBalancerFormDialog({
         setMapFlyTarget([newSite.latitude, newSite.longitude])
       }
     },
-    onError: (err: any) => {
-      setSiteError(err.response?.data?.detail ?? 'Error al crear el sitio')
+    onError: (err: unknown) => {
+      setSiteError(apiDetail(err) ?? 'Error al crear el sitio')
     },
   })
 

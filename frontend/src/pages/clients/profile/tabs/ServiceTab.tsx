@@ -1,3 +1,4 @@
+import type { ClientResponse } from '@/types/api'
 import { ClientPlanCard } from '../ClientPlanCard'
 import { ClientNetworkCard } from '../ClientNetworkCard'
 import { ClientPppoeSessionCard } from '../ClientPppoeSessionCard'
@@ -5,7 +6,7 @@ import type { AddToast } from '../types'
 
 interface ServiceTabProps {
   clientId: string | undefined
-  client: any
+  client: ClientResponse
   addToast: AddToast
   activeSession: any
   isDisconnecting: boolean

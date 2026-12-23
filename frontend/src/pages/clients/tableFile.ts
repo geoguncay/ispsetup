@@ -1,3 +1,4 @@
+import { apiDetail, errorMessage } from '@/lib/apiError'
 import api from '@/services/api'
 
 // Parser CSV (RFC 4180): comillas, comillas escapadas (""), saltos de línea dentro de campos,
@@ -54,8 +55,8 @@ export async function readTableFile(file: File): Promise<TableData> {
       if (!parsed.length) throw new Error('El archivo seleccionado está vacío.')
       return { headers: parsed[0], rows: parsed.slice(1) }
     }
-  } catch (err: any) {
-    throw new Error(err?.response?.data?.detail ?? err?.message ?? 'No se pudo leer el archivo. Verifica que no esté dañado.')
+  } catch (err: unknown) {
+    throw new Error(apiDetail(err) ?? errorMessage(err) ?? 'No se pudo leer el archivo. Verifica que no esté dañado.')
   }
   throw new Error('Formato no admitido. Sube un archivo .csv o .xlsx.')
 }

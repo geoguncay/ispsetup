@@ -1,3 +1,4 @@
+import axios from 'axios'
 /**
  * ClientExportPanel — «Exportar clientes» dentro de Gestión masiva.
  * Descarga Excel o CSV con los filtros de la lista. El archivo "completo" usa los mismos
@@ -74,10 +75,14 @@ export function ClientExportPanel({ onClose, onBack }: ClientExportPanelProps) {
       link.click()
       document.body.removeChild(link)
       URL.revokeObjectURL(url)
-    } catch (err: any) {
+    } catch (err: unknown) {
       // Con responseType blob, el cuerpo del error también llega como Blob
       let detailMsg: string | undefined
-      try { detailMsg = JSON.parse(await err.response?.data?.text?.())?.detail } catch { /* sin detalle */ }
+      try {
+        const body = axios.isAxiosError(err) ? (err.response?.data as Blob | undefined) : undefined
+        const parsed = JSON.parse(await body?.text() ?? '') as { detail?: unknown }
+        detailMsg = typeof parsed.detail === 'string' ? parsed.detail : undefined
+      } catch { /* sin detalle */ }
       setErrorMsg(detailMsg ?? 'No se pudo generar la exportación.')
     } finally {
       setBusy(false)

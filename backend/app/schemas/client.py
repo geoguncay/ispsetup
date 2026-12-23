@@ -3,6 +3,7 @@ Schemas Pydantic v2 para Clientes y asignación de Planes.
 """
 import ipaddress
 import uuid
+from typing import Literal
 from datetime import date, datetime
 
 from pydantic import BaseModel, Field, field_validator
@@ -259,7 +260,7 @@ class ClientConnectionStatus(BaseModel):
     online: bool
     # Sin datos recientes (el router no responde o el worker no corre): no fiarse de `online`.
     stale: bool = False
-    source: str | None = None          # "ppp" | "arp" | "ping"
+    source: Literal["ppp", "arp", "ping"] | None = None
     ip_detected: str | None = None
     mac_detected: str | None = None
     mac_mismatch: bool = False

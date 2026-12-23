@@ -10,6 +10,7 @@ import { Wifi, Eye, EyeOff, Loader2 } from 'lucide-react'
 import { useAuthStore } from '@/stores/authStore'
 import { getLogoUrl } from '@/lib/utils'
 import { usePageBranding } from '@/hooks/usePageBranding'
+import { useDepsChanged } from '@/lib/useDepsChanged'
 import axios from 'axios'
 
 const BASE_URL = '/api'
@@ -41,8 +42,11 @@ function LiveTrafficBars({ compact = false }: { compact?: boolean }) {
   const barCount = compact ? 36 : BASE_BAR_PROFILE.length
   const [heights, setHeights] = useState<number[]>(() => BASE_BAR_PROFILE.slice(0, barCount))
 
+  // Al cambiar el número de barras se reinicia el perfil (ajuste durante el render).
+  const resetBars = useDepsChanged([barCount])
+  if (resetBars) setHeights(BASE_BAR_PROFILE.slice(0, barCount))
+
   useEffect(() => {
-    setHeights(BASE_BAR_PROFILE.slice(0, barCount))
     if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       return
     }

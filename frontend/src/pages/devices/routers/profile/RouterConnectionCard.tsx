@@ -1,10 +1,11 @@
+import type { RouterRead } from '@/types/api'
 import { Server, Network, Settings2, Sliders } from 'lucide-react'
 import { formatUptime } from '@/lib/utils'
 import { AccessTypeBadge } from '@/pages/devices/shared/NetworkIdentityPanel'
 import { SECURITY_MODE_LABELS, TRAFFIC_ACCOUNTING_LABELS, SPEED_CONTROL_LABELS } from './labels'
 
 interface RouterConnectionCardProps {
-  router: any
+  router: RouterRead
   isAdmin?: boolean
   onOpenSettings?: () => void
   onEditTopology?: () => void

@@ -1,7 +1,7 @@
 /**
  * SettingsPage — Página exclusiva para configuraciones globales (Routers, Datos de la Empresa, Facturación, Suspensión, Métodos de Pago, Usuarios y Notificaciones).
  */
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { SlidersHorizontal, Building, Router, Receipt, Shield, Bell, Plug, Cog, ClipboardList, Menu, X } from 'lucide-react'
 import { useAuthStore } from '@/stores/authStore'
@@ -16,6 +16,7 @@ import { Notifications } from '@/pages/settings/Notifications'
 import { IntegrationsTab } from '@/pages/settings/IntegrationsTab'
 import { SystemSettingsTab } from '@/pages/settings/SystemSettingsTab'
 import { LogsSettingsTab } from '@/pages/settings/LogsSettingsTab'
+import { useDepsChanged } from '@/lib/useDepsChanged'
 
 type TabType = 'company' | 'billing_collections' | 'router' | 'security_access' | 'notifications_alerts' | 'integrations' | 'system' | 'logs'
 type NavItem = { id: TabType; icon: React.ComponentType<{ className?: string }>; label: string }
@@ -62,11 +63,10 @@ export function SettingsPage() {
     NAV_ITEMS.some((i) => i.id === tabParam) ? (tabParam as TabType) : 'company',
   )
 
-  useEffect(() => {
-    if (tabParam && NAV_ITEMS.some((i) => i.id === tabParam)) {
-      setActiveTab(tabParam as TabType)
-    }
-  }, [tabParam])
+  const syncTab = useDepsChanged([tabParam])
+  if (syncTab && tabParam && NAV_ITEMS.some((i) => i.id === tabParam)) {
+    setActiveTab(tabParam as TabType)
+  }
   const [navOpen, setNavOpen] = useState(false)
   const { toasts, addToast, removeToast } = useToast()
 

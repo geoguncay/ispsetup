@@ -1,3 +1,4 @@
+import type { ClientResponse } from '@/types/api'
 import { MapPin } from 'lucide-react'
 import { MapContainer, TileLayer, Marker } from 'react-leaflet'
 import L from 'leaflet'
@@ -17,7 +18,7 @@ const customMarkerIcon = L.icon({
 })
 
 /** Mapa con la geolocalización GPS del cliente. */
-export function ClientLocationCard({ client }: { client: any }) {
+export function ClientLocationCard({ client }: { client: ClientResponse }) {
   return (
           <div className="glass-card p-5 space-y-3">
             <div className="flex items-center justify-between">

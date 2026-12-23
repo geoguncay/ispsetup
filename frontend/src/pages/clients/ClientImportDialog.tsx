@@ -1,3 +1,4 @@
+import { apiDetail, errorMessage, hasHttpResponse } from '@/lib/apiError'
 /**
  * ClientImportDialog — Asistente de importación de clientes en 3 pasos:
  *   1. Subir (CSV o Excel)  ·  2. Revisar (todo en una pantalla)  ·  3. Resultado
@@ -7,6 +8,7 @@
  * La validación contra el servidor es automática y se repite al cambiar cualquier opción.
  */
 import { useState, useEffect, useMemo, useRef } from 'react'
+import { useDepsChanged } from '@/lib/useDepsChanged'
 import { createPortal } from 'react-dom'
 import {
   X, Loader2, Upload, FileSpreadsheet, ArrowRight, AlertTriangle, CheckCircle,
@@ -198,8 +200,9 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess, embedded = fals
     return () => { openRef.current = false }
   }, [isOpen])
 
-  useEffect(() => {
-    if (!isOpen) return
+  // Al abrir el diálogo se limpian los datos del intento anterior (ajuste durante el render).
+  const syncOnOpen = useDepsChanged([isOpen])
+  if (syncOnOpen && isOpen) {
     setProgress(null)
     setStep(1)
     setFileName('')
@@ -222,15 +225,19 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess, embedded = fals
     setValidating(false)
     setImportResult(null)
     setErrorMsg(null)
+  }
+
+  useEffect(() => {
+    if (!isOpen) return
     autoFilteredRef.current = false
   }, [isOpen])
 
-  // Un solo router: se preselecciona
-  useEffect(() => {
-    if (!isOpen || selectedRouterId) return
+  // Un solo router: se preselecciona (ajuste durante el render).
+  const routerDeps = useDepsChanged([isOpen, dbMikroTiks, selectedRouterId, fixedRouterId])
+  if (routerDeps && isOpen && !selectedRouterId) {
     if (fixedRouterId) setSelectedRouterId(fixedRouterId)
     else if (dbMikroTiks.length === 1) setSelectedRouterId(dbMikroTiks[0].id)
-  }, [isOpen, dbMikroTiks, selectedRouterId, fixedRouterId])
+  }
 
   const selectedRouter = dbMikroTiks.find(r => r.id === selectedRouterId) ?? null
   const routerHasCoords = !!(selectedRouter?.latitude != null && selectedRouter?.longitude != null)
@@ -288,8 +295,8 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess, embedded = fals
       setUploading(true)
       const table = await readTableFile(file)
       loadTable(file.name, table.headers, table.rows)
-    } catch (err: any) {
-      setErrorMsg(err.message)
+    } catch (err: unknown) {
+      setErrorMsg(errorMessage(err) ?? 'Error inesperado.')
     } finally {
       setUploading(false)
     }
@@ -337,16 +344,22 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess, embedded = fals
   }, [csvRows, columnMapping, overrides, planMappings, dbPlans, selectedRouterId, defaultMedium])
   const unspecifiedMediumCount = payloadRows.filter(r => r.medio === 'unspecified').length
 
-  // Validación automática (con debounce) cada vez que cambian los datos
-  useEffect(() => {
-    if (step !== 2) return
+  // Validación automática (con debounce) cada vez que cambian los datos.
+  // El reinicio y el indicador de "validando" se ajustan durante el render; el efecto programa la consulta.
+  const validationDeps = useDepsChanged([step, payloadRows, selectedRouterId, missingRequired.length, onDuplicate])
+  if (validationDeps && step === 2) {
     if (!selectedRouterId || missingRequired.length > 0 || payloadRows.length === 0) {
       setValidation(null)
       setValidating(false)
-      return
+    } else {
+      setValidating(true)
     }
+  }
+
+  useEffect(() => {
+    if (step !== 2) return
+    if (!selectedRouterId || missingRequired.length > 0 || payloadRows.length === 0) return
     const seq = ++validationSeq.current
-    setValidating(true)
     const timer = setTimeout(async () => {
       try {
         const { data } = await api.post(`/clients/import/validate?on_duplicate=${onDuplicate}`, payloadRows, { timeout: 120_000 })
@@ -357,9 +370,9 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess, embedded = fals
           autoFilteredRef.current = true
           setFilter('errors')
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
         if (seq !== validationSeq.current) return
-        setErrorMsg(err.response?.data?.detail ?? 'Error al validar los datos con el servidor.')
+        setErrorMsg(apiDetail(err) ?? 'Error al validar los datos con el servidor.')
       } finally {
         if (seq === validationSeq.current) setValidating(false)
       }
@@ -398,8 +411,8 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess, embedded = fals
       setPlanMappings(m => ({ ...m, [draft.name]: data.id }))
       setCreatingPlan(null)
       setErrorMsg(null)
-    } catch (err: any) {
-      setErrorMsg(err.response?.data?.detail ?? 'No se pudo crear el plan. Verifica que tengas permisos para crear planes.')
+    } catch (err: unknown) {
+      setErrorMsg(apiDetail(err) ?? 'No se pudo crear el plan. Verifica que tengas permisos para crear planes.')
     } finally {
       setPlanBusy(false)
     }
@@ -458,8 +471,8 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess, embedded = fals
           setProgress({ processed: data.processed, total: data.total })
           if (data.status === 'done') return data
           if (data.status === 'failed') throw new Error(data.error || 'La importación falló en el servidor.')
-        } catch (err: any) {
-          if (err?.response || err?.message?.startsWith('La importación falló')) throw err
+        } catch (err: unknown) {
+          if (hasHttpResponse(err) || errorMessage(err)?.startsWith('La importación falló')) throw err
           if (++networkFailures >= 5) throw new Error('Se perdió la conexión con el servidor. La importación continúa en segundo plano; recarga la lista de clientes para verificar.')
         }
       }
@@ -474,9 +487,9 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess, embedded = fals
       setStep(3)
       onSuccess?.()
     },
-    onError: (err: any) => {
-      if (err?.message === 'closed') return
-      setErrorMsg(err.response?.data?.detail ?? err.message ?? 'Ocurrió un error al procesar la importación.')
+    onError: (err: unknown) => {
+      if (errorMessage(err) === 'closed') return
+      setErrorMsg(apiDetail(err) ?? errorMessage(err) ?? 'Ocurrió un error al procesar la importación.')
     },
   })
 

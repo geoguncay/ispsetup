@@ -1,3 +1,4 @@
+import type { RouterRead } from '@/types/api'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import api from '@/services/api'
@@ -12,7 +13,7 @@ import { RouterOutagesCard } from '../statistics/RouterOutagesCard'
 
 interface StatsTabProps {
   routerId: string | undefined
-  router: any
+  router: RouterRead
   allClients: Client[]
   pollingPaused: boolean
 }

@@ -1,13 +1,15 @@
+import { apiDetail } from '@/lib/apiError'
 /**
  * InvoiceEditDialog — Modal para editar una factura pendiente o vencida
  * (monto, periodo, vencimiento y concepto). No aplica a facturas pagadas o anuladas.
  */
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { X, Loader2, Pencil } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { formatDateInput } from '@/lib/dueDate'
+import { useDepsChanged } from '@/lib/useDepsChanged'
 
 interface InvoiceEditDialogProps {
   isOpen: boolean
@@ -32,15 +34,14 @@ export function InvoiceEditDialog({ isOpen, onClose, invoice, onSuccess }: Invoi
   const [concept, setConcept] = useState('')
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
-  useEffect(() => {
-    if (isOpen && invoice) {
-      setAmount(String(invoice.amount))
-      setPeriod(invoice.period)
-      setDueDate(formatDateInput(new Date(invoice.due_date)))
-      setConcept(invoice.concept || '')
-      setErrorMsg(null)
-    }
-  }, [isOpen, invoice])
+  const syncEditFields = useDepsChanged([isOpen, invoice])
+  if (syncEditFields && isOpen && invoice) {
+    setAmount(String(invoice.amount))
+    setPeriod(invoice.period)
+    setDueDate(formatDateInput(new Date(invoice.due_date)))
+    setConcept(invoice.concept || '')
+    setErrorMsg(null)
+  }
 
   const issueDateStr = invoice ? formatDateInput(new Date(invoice.issue_date)) : undefined
 
@@ -60,8 +61,8 @@ export function InvoiceEditDialog({ isOpen, onClose, invoice, onSuccess }: Invoi
       if (onSuccess) onSuccess()
       onClose()
     },
-    onError: (err: any) => {
-      setErrorMsg(err?.response?.data?.detail || 'Error al editar la factura')
+    onError: (err: unknown) => {
+      setErrorMsg(apiDetail(err) || 'Error al editar la factura')
     }
   })
 

@@ -1,3 +1,4 @@
+import type { NamedFormFields } from '@/lib/formFields'
 /**
  * Ajustes de Sistema — contenedor de la pestaña "Suspensión" en SettingsPage.
  */
@@ -10,6 +11,7 @@ import {
 } from '@/services/systemSettings'
 import { saveButtonClass } from '@/lib/utils'
 import { useFormDirty } from '@/hooks/useFormDirty'
+import { useDepsChanged } from '@/lib/useDepsChanged'
 
 type StatusSetter = (msg: { type: 'success' | 'error'; text: string } | null) => void
 
@@ -47,11 +49,15 @@ function SuspensionSettingsForm({
     },
   })
 
+  // Los motivos recibidos se copian al estado local durante el render.
+  const reasonsChanged = useDepsChanged([data.suspension_reasons])
+  if (reasonsChanged) {
+    setReasons(data.suspension_reasons && data.suspension_reasons.length > 0 ? data.suspension_reasons : DEFAULT_REASONS)
+  }
+
+  // Sin motivos en el servidor se guardan los predeterminados: es una llamada, no estado.
   useEffect(() => {
-    if (data.suspension_reasons && data.suspension_reasons.length > 0) {
-      setReasons(data.suspension_reasons)
-    } else {
-      setReasons(DEFAULT_REASONS)
+    if (!(data.suspension_reasons && data.suspension_reasons.length > 0)) {
       mutation.mutate({ suspension_reasons: DEFAULT_REASONS })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -79,12 +85,17 @@ function SuspensionSettingsForm({
     setStatusMessage({ type: 'success', text: 'Motivo eliminado.' })
   }
 
+  // Las fechas de corte recibidas se copian al estado local durante el render.
+  const cutoffChanged = useDepsChanged([catalogs.cutoff_dates])
+  if (cutoffChanged) {
+    const loaded = catalogs.cutoff_dates
+    setCutoffDates(loaded && loaded.length > 0 ? loaded : DEFAULT_CUTOFF_DATES)
+  }
+
+  // Sin fechas de corte en el servidor se guardan las predeterminadas: es una llamada, no estado.
   useEffect(() => {
     const loaded = catalogs.cutoff_dates
-    if (loaded && loaded.length > 0) {
-      setCutoffDates(loaded)
-    } else {
-      setCutoffDates(DEFAULT_CUTOFF_DATES)
+    if (!(loaded && loaded.length > 0)) {
       catalogsMutation.mutate({ cutoff_dates: DEFAULT_CUTOFF_DATES })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -196,7 +207,7 @@ function SuspensionSettingsForm({
             ref={formRef}
             onSubmit={(e) => {
               e.preventDefault()
-              const target = e.currentTarget as any
+              const target = e.currentTarget as NamedFormFields
               mutation.mutate(
                 {
                   suspension_automatic: target.suspensionAutomatic.checked,

@@ -1,3 +1,4 @@
+import { apiDetail } from '@/lib/apiError'
 import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -89,8 +90,8 @@ export function CompanySettingsTab({ setStatusMessage }: { setStatusMessage: Sta
       queryClient.invalidateQueries({ queryKey: ['company'] })
     },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    onError: (err: any) => {
-      const errMsg = err?.response?.data?.detail || 'Error al actualizar los datos de la empresa'
+    onError: (err: unknown) => {
+      const errMsg = apiDetail(err) || 'Error al actualizar los datos de la empresa'
       setStatusMessage({ type: 'error', text: errMsg })
     },
   })
@@ -123,9 +124,8 @@ export function CompanySettingsTab({ setStatusMessage }: { setStatusMessage: Sta
       setValueCompany('logo_url', data.logo_url, { shouldDirty: true })
       queryClient.invalidateQueries({ queryKey: ['company'] })
       setStatusMessage({ type: 'success', text: 'Logo de la empresa subido correctamente' })
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } catch (err: any) {
-      const errMsg = err?.response?.data?.detail || 'Error al subir el logo'
+    } catch (err: unknown) {
+      const errMsg = apiDetail(err) || 'Error al subir el logo'
       setStatusMessage({ type: 'error', text: errMsg })
     } finally {
       setUploadingLogo(false)
@@ -155,9 +155,8 @@ export function CompanySettingsTab({ setStatusMessage }: { setStatusMessage: Sta
       setValueCompany('login_bg_url', data.login_bg_url, { shouldDirty: true })
       queryClient.invalidateQueries({ queryKey: ['company'] })
       setStatusMessage({ type: 'success', text: 'Fondo de inicio de sesión subido correctamente' })
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } catch (err: any) {
-      setStatusMessage({ type: 'error', text: err?.response?.data?.detail || 'Error al subir el fondo' })
+    } catch (err: unknown) {
+      setStatusMessage({ type: 'error', text: apiDetail(err) || 'Error al subir el fondo' })
     } finally {
       setUploadingLoginBg(false)
       e.target.value = ''

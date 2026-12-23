@@ -1,3 +1,4 @@
+import type { NamedFormFields } from '@/lib/formFields'
 /**
  * Ajustes de Integraciones — contenedor de la categoría "Integraciones" en SettingsPage.
  * Agrupa ZeroTier y Pasarela de Pago.
@@ -52,7 +53,7 @@ function IntegrationSettingsForm({
           ref={formRef}
           onSubmit={(e) => {
             e.preventDefault()
-            const target = e.currentTarget as any
+            const target = e.currentTarget as NamedFormFields
             mutation.mutate({
               pg_api_key: target.pgApiKey.value || null,
               pg_api_secret: target.pgApiSecret.value || undefined,

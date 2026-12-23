@@ -5,7 +5,7 @@
  * (ISPSETUP en campana, Telegram, Correo, Webhook), ajustar umbrales/tiempos cuando aplique y
  * decidir si avisar también al recuperarse.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Bell, CheckCircle2, Cpu, Database, Gauge, Loader2, Mail, Radio, RotateCcw, Save, Send,
@@ -24,6 +24,7 @@ import {
   type NotificationEventPreference,
 } from '@/services/alerts'
 import { cn, saveButtonClass } from '@/lib/utils'
+import { useDepsChanged } from '@/lib/useDepsChanged'
 
 type StatusSetter = (msg: { type: 'success' | 'error'; text: string } | null) => void
 
@@ -108,12 +109,11 @@ export function NotificationMatrixPanel({
   const [inAppEnabled, setInAppEnabled] = useState(true)
   const [draftEvents, setDraftEvents] = useState<NotificationEventPreference[]>([])
 
-  useEffect(() => {
-    if (data) {
-      setInAppEnabled(data.in_app_enabled)
-      setDraftEvents(data.events.map((e) => ({ ...e, channels: [...e.channels] })))
-    }
-  }, [data])
+  const syncFromData = useDepsChanged([data])
+  if (syncFromData && data) {
+    setInAppEnabled(data.in_app_enabled)
+    setDraftEvents(data.events.map((e) => ({ ...e, channels: [...e.channels] })))
+  }
 
   const isDirty = useMemo(() => {
     if (!data) return false

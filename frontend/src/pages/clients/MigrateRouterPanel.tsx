@@ -1,9 +1,11 @@
+import { apiDetail, errorMessage, hasHttpResponse } from '@/lib/apiError'
 /**
  * MigrateRouterPanel — «Migrar de router» dentro de Gestión masiva (solo administradores).
  * Simulación con conflictos antes de ejecutar; la migración corre en segundo plano
  * (crea en el destino, mueve en la base y recién entonces quita del origen) y se puede revertir.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useDepsChanged } from '@/lib/useDepsChanged'
 import { useQuery } from '@tanstack/react-query'
 import { X, ArrowLeftRight, Loader2, AlertTriangle, CheckCircle, Download, Upload } from 'lucide-react'
 import api from '@/services/api'
@@ -117,21 +119,27 @@ export function MigrateRouterPanel({ onClose, onBack, onSuccess }: MigrateRouter
     return rows.length ? { ...base, ip_mode: 'file' as const, ip_rows: rows } : null
   }, [fromId, toId, planId, status, accessMethod, search, ipMode, fileTable, cedulaCol, ipCol])
 
-  useEffect(() => {
+  // El reinicio se hace durante el render; el efecto solo programa la consulta.
+  const specChanged = useDepsChanged([spec, job])
+  if (specChanged) {
     setUnderstood(false)
-    if (!spec || job) { setPreview(null); setPreviewing(false); return }
+    if (!spec || job) { setPreview(null); setPreviewing(false) }
+    else setPreviewing(true)
+  }
+
+  useEffect(() => {
+    if (!spec || job) return
     const seq = ++previewSeq.current
-    setPreviewing(true)
     const timer = setTimeout(async () => {
       try {
         const { data } = await api.post('/clients/bulk/router-migration/preview', spec, { timeout: 120_000 })
         if (seq !== previewSeq.current) return
         setPreview(data)
         setErrorMsg(null)
-      } catch (err: any) {
+      } catch (err: unknown) {
         if (seq !== previewSeq.current) return
         setPreview(null)
-        setErrorMsg(err.response?.data?.detail ?? 'No se pudo calcular la simulación.')
+        setErrorMsg(apiDetail(err) ?? 'No se pudo calcular la simulación.')
       } finally {
         if (seq === previewSeq.current) setPreviewing(false)
       }
@@ -149,8 +157,8 @@ export function MigrateRouterPanel({ onClose, onBack, onSuccess }: MigrateRouter
       setFileTable(table)
       setCedulaCol(find(['cedula', 'ruc', 'identificacion', 'cedula/ruc']))
       setIpCol(find(['ip_nueva', 'ip nueva', 'nueva ip', 'ip_destino', 'ip destino', 'ip']))
-    } catch (err: any) {
-      setErrorMsg(err.message)
+    } catch (err: unknown) {
+      setErrorMsg(errorMessage(err) ?? 'Error inesperado.')
     }
   }
 
@@ -164,8 +172,8 @@ export function MigrateRouterPanel({ onClose, onBack, onSuccess }: MigrateRouter
         if (!alive.current) return
         setJob(data)
         if (data.status === 'done' || data.status === 'failed') { onSuccess?.(); return }
-      } catch (err: any) {
-        if (err?.response || ++networkFailures >= 5) {
+      } catch (err: unknown) {
+        if (hasHttpResponse(err) || ++networkFailures >= 5) {
           setErrorMsg('Se perdió el seguimiento. La operación continúa en el servidor: revísala en «Actividad reciente».')
           return
         }
@@ -181,8 +189,8 @@ export function MigrateRouterPanel({ onClose, onBack, onSuccess }: MigrateRouter
       setJob(data)
       setConfirmRevert(false)
       void pollJob(data.id)
-    } catch (err: any) {
-      setErrorMsg(err.response?.data?.detail ?? 'No se pudo iniciar la operación.')
+    } catch (err: unknown) {
+      setErrorMsg(apiDetail(err) ?? 'No se pudo iniciar la operación.')
     } finally {
       setStarting(false)
     }

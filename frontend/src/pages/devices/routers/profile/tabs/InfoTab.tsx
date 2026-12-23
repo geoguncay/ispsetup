@@ -1,3 +1,4 @@
+import type { RouterRead } from '@/types/api'
 import { RouterConnectionCard } from '../RouterConnectionCard'
 import { RouterLocationCard } from '../RouterLocationCard'
 import { OverviewCards } from '../device/OverviewCards'
@@ -8,7 +9,7 @@ import type { RouterProfileTab, Client } from '../types'
 
 interface InfoTabProps {
   routerId: string
-  router: any
+  router: RouterRead
   pollingPaused: boolean
   onSelectTab: (tab: RouterProfileTab) => void
   allClients: Client[]

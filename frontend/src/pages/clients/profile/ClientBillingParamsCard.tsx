@@ -1,3 +1,4 @@
+import type { ClientResponse } from '@/types/api'
 import { CreditCard, Info } from 'lucide-react'
 import { useDateFormat } from '@/hooks/useDateFormat'
 import { formatDate } from '@/lib/utils'
@@ -15,7 +16,7 @@ function Label({ text, help }: { text: string; help: string }) {
 }
 
 /** Parámetros de facturación del cliente, con una ayuda (al pasar el cursor) de qué hace cada uno. */
-export function ClientBillingParamsCard({ client }: { client: any }) {
+export function ClientBillingParamsCard({ client }: { client: ClientResponse }) {
   const dateFormat = useDateFormat()
 
   return (

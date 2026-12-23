@@ -1,3 +1,4 @@
+import { apiDetail } from '@/lib/apiError'
 /**
  * ProvidersPage — Gestión de proveedores.
  */
@@ -86,8 +87,8 @@ export function ProvidersPage() {
       queryClient.invalidateQueries({ queryKey: ['suppliers'] })
       setFormOpen(false)
     },
-    onError: (err: any) => {
-      setErrorMsg(err.response?.data?.detail ?? 'Error al guardar el proveedor')
+    onError: (err: unknown) => {
+      setErrorMsg(apiDetail(err) ?? 'Error al guardar el proveedor')
     }
   })
 

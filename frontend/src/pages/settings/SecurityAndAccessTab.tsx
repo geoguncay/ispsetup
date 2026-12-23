@@ -1,3 +1,4 @@
+import type { NamedFormFields } from '@/lib/formFields'
 /**
  * Ajustes de Seguridad y Accesos — contenedor de la categoría "Seguridad y Accesos" en SettingsPage.
  * Agrupa Seguridad (políticas de operadores) y Operadores como sub-pestañas internas.
@@ -56,7 +57,7 @@ function SecuritySettingsForm({
         ref={formRef}
         onSubmit={(e) => {
           e.preventDefault()
-          const target = e.currentTarget as any
+          const target = e.currentTarget as NamedFormFields
           const ipList = (target.ipWhitelist.value as string)
             .split(',')
             .map((v: string) => v.trim())

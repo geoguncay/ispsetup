@@ -12,10 +12,7 @@ export function useLbLiveInterfaces(id: string | undefined, paused: boolean): bo
   const [connected, setConnected] = useState(false)
 
   useEffect(() => {
-    if (!id || paused) {
-      setConnected(false)
-      return
-    }
+    if (!id || paused) return
 
     const wsUrl = (() => {
       const token = localStorage.getItem('access_token') || ''
@@ -54,5 +51,6 @@ export function useLbLiveInterfaces(id: string | undefined, paused: boolean): bo
     }
   }, [id, paused, queryClient])
 
-  return connected
+  // Sin id o pausado no hay canal: se deriva en vez de resetear el estado dentro del efecto.
+  return connected && !!id && !paused
 }

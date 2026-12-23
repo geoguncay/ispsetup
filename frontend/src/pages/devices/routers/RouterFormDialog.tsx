@@ -1,3 +1,4 @@
+import { apiDetail } from '@/lib/apiError'
 /**
  * RouterFormDialog — Modal para crear y editar routers con test de conexión y mapa interactivo.
  */
@@ -393,8 +394,8 @@ export function RouterFormDialog({ open, onClose, router, initialTab = 'device',
         setMapFlyTarget([newSite.latitude, newSite.longitude])
       }
     },
-    onError: (err: any) => {
-      setSiteError(err.response?.data?.detail ?? 'Error al crear el sitio')
+    onError: (err: unknown) => {
+      setSiteError(apiDetail(err) ?? 'Error al crear el sitio')
     },
   })
 

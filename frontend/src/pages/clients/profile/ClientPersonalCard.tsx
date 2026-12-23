@@ -1,10 +1,11 @@
+import type { ClientResponse } from '@/types/api'
 import { User } from 'lucide-react'
 import { useDateFormat } from '@/hooks/useDateFormat'
 import { formatDate } from '@/lib/utils'
 import { InfoRow } from './InfoRow'
 
 /** Datos personales y de contacto del cliente. */
-export function ClientPersonalCard({ client }: { client: any }) {
+export function ClientPersonalCard({ client }: { client: ClientResponse }) {
   const dateFormat = useDateFormat()
 
   return (

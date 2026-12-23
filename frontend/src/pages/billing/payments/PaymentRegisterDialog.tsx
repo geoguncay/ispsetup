@@ -1,14 +1,16 @@
+import { apiDetail } from '@/lib/apiError'
 /**
  * PaymentRegisterDialog — Modal para registrar cobros manuales: de una factura (total o parcial)
  * o como abono a cuenta del cliente (`account`), que el backend reparte entre sus facturas abiertas
  * o deja como saldo a favor.
  */
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { X, Loader2, DollarSign, FileText, CheckCircle } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { usePaymentMethods } from '@/hooks/usePaymentMethods'
+import { useDepsChanged } from '@/lib/useDepsChanged'
 
 interface PaymentRegisterDialogProps {
   isOpen: boolean
@@ -52,17 +54,16 @@ export function PaymentRegisterDialog({
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   // Sincronizar monto por defecto cuando se abre con una factura
-  useEffect(() => {
-    if (isOpen && (invoice || account)) {
-      setAmount(invoice
-        ? String(invoice.balance_due ?? invoice.amount)
-        : account && account.openBalance > 0 ? account.openBalance.toFixed(2) : '')
-      setPaymentDate(new Date().toISOString().split('T')[0])
-      setMethod(methods[0]?.value ?? 'cash')
-      setNotes('')
-      setErrorMsg(null)
-    }
-  }, [invoice, account, isOpen, methods])
+  const syncDefaultAmount = useDepsChanged([invoice, account, isOpen, methods])
+  if (syncDefaultAmount && isOpen && (invoice || account)) {
+    setAmount(invoice
+      ? String(invoice.balance_due ?? invoice.amount)
+      : account && account.openBalance > 0 ? account.openBalance.toFixed(2) : '')
+    setPaymentDate(new Date().toISOString().split('T')[0])
+    setMethod(methods[0]?.value ?? 'cash')
+    setNotes('')
+    setErrorMsg(null)
+  }
 
   const registerMutation = useMutation({
     mutationFn: async () => {
@@ -91,8 +92,8 @@ export function PaymentRegisterDialog({
       if (onSuccess) onSuccess(data)
       onClose()
     },
-    onError: (err: any) => {
-      const msg = err.response?.data?.detail ?? 'Fallo al registrar el pago'
+    onError: (err: unknown) => {
+      const msg = apiDetail(err) ?? 'Fallo al registrar el pago'
       setErrorMsg(msg)
     }
   })

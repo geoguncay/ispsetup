@@ -1,11 +1,13 @@
+import { apiDetail } from '@/lib/apiError'
 /**
  * InventoryFormDialog — Modal para crear y editar artículos de inventario.
  */
-import React, { useState, useEffect } from 'react'
+import React, { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { X, Loader2, Save, Package, Edit2, Plus, Check } from 'lucide-react'
 import api from '@/services/api'
+import { useDepsChanged } from '@/lib/useDepsChanged'
 
 interface Supplier {
   id: string
@@ -81,37 +83,36 @@ export function InventoryFormDialog({ isOpen, onClose, item, onSuccess }: Invent
   })
 
   // Synchronize state when modal opens or editing item changes
-  useEffect(() => {
-    if (isOpen) {
-      setErrorMsg(null)
-      setCategoryInput('')
-      setEditingCategoryId(null)
-      setCategoryEditName('')
-      if (item) {
-        setName(item.name)
-        setCode(item.code)
-        setQuantity(item.quantity.toString())
-        setMinimoAlerta(item.min_alert.toString())
-        setPrecioCompra(item.purchase_price.toString())
-        setPrecioVenta(item.sale_price.toString())
-        setDescription(item.description || '')
-        setCategory(item.category || '')
-        setModel(item.model || '')
-        setProveedorId(item.supplier_id || '')
-      } else {
-        setName('')
-        setCode('')
-        setQuantity('0')
-        setMinimoAlerta('5')
-        setPrecioCompra('0.00')
-        setPrecioVenta('0.00')
-        setDescription('')
-        setCategory('')
-        setModel('')
-        setProveedorId('')
-      }
+  const syncOnOpen = useDepsChanged([isOpen, item])
+  if (syncOnOpen && isOpen) {
+    setErrorMsg(null)
+    setCategoryInput('')
+    setEditingCategoryId(null)
+    setCategoryEditName('')
+    if (item) {
+      setName(item.name)
+      setCode(item.code)
+      setQuantity(item.quantity.toString())
+      setMinimoAlerta(item.min_alert.toString())
+      setPrecioCompra(item.purchase_price.toString())
+      setPrecioVenta(item.sale_price.toString())
+      setDescription(item.description || '')
+      setCategory(item.category || '')
+      setModel(item.model || '')
+      setProveedorId(item.supplier_id || '')
+    } else {
+      setName('')
+      setCode('')
+      setQuantity('0')
+      setMinimoAlerta('5')
+      setPrecioCompra('0.00')
+      setPrecioVenta('0.00')
+      setDescription('')
+      setCategory('')
+      setModel('')
+      setProveedorId('')
     }
-  }, [isOpen, item])
+  }
 
   // Create category mutation
   const createCategoryMutation = useMutation({
@@ -124,8 +125,8 @@ export function InventoryFormDialog({ isOpen, onClose, item, onSuccess }: Invent
       setCategory(newCat.name)
       setCategoryInput('')
     },
-    onError: (err: any) => {
-      setErrorMsg(err.response?.data?.detail ?? 'Error al crear la categoría')
+    onError: (err: unknown) => {
+      setErrorMsg(apiDetail(err) ?? 'Error al crear la categoría')
     },
   })
 
@@ -141,8 +142,8 @@ export function InventoryFormDialog({ isOpen, onClose, item, onSuccess }: Invent
       setEditingCategoryId(null)
       setCategoryEditName('')
     },
-    onError: (err: any) => {
-      setErrorMsg(err.response?.data?.detail ?? 'Error al renombrar la categoría')
+    onError: (err: unknown) => {
+      setErrorMsg(apiDetail(err) ?? 'Error al renombrar la categoría')
     },
   })
 
@@ -171,8 +172,8 @@ export function InventoryFormDialog({ isOpen, onClose, item, onSuccess }: Invent
       onSuccess()
       onClose()
     },
-    onError: (err: any) => {
-      setErrorMsg(err.response?.data?.detail ?? 'Error al guardar el producto')
+    onError: (err: unknown) => {
+      setErrorMsg(apiDetail(err) ?? 'Error al guardar el producto')
     },
   })
 

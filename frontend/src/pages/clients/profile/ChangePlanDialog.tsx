@@ -1,3 +1,5 @@
+import type { ClientResponse } from '@/types/api'
+import { apiDetail } from '@/lib/apiError'
 import React, { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -10,7 +12,7 @@ import type { AddToast } from './types'
 
 interface ChangePlanDialogProps {
   clientId: string | undefined
-  client: any
+  client: ClientResponse
   addToast: AddToast
   onClose: () => void
 }
@@ -56,8 +58,8 @@ export function ChangePlanDialog({ clientId: id, client, addToast, onClose }: Ch
       onClose()
       addToast(data?.message || 'Plan actualizado correctamente.', 'success')
     },
-    onError: (err: any) => {
-      const msg = err?.response?.data?.detail || 'Error al cambiar de plan'
+    onError: (err: unknown) => {
+      const msg = apiDetail(err) || 'Error al cambiar de plan'
       setErrorMessage(msg)
     }
   })

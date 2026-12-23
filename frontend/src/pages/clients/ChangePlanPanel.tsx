@@ -1,3 +1,4 @@
+import { apiDetail, errorMessage, hasHttpResponse } from '@/lib/apiError'
 /**
  * ChangePlanPanel — «Cambiar de plan» dentro de Gestión masiva.
  * Selección por filtros o por archivo (cédula, plan), destino (un plan, plan por plan o el del
@@ -5,6 +6,7 @@
  * misma lógica que la ejecución; el trabajo corre en segundo plano con progreso y reintento.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useDepsChanged } from '@/lib/useDepsChanged'
 import { useQuery } from '@tanstack/react-query'
 import { X, Gauge, Loader2, AlertTriangle, CheckCircle, Download, Upload } from 'lucide-react'
 import api from '@/services/api'
@@ -113,21 +115,27 @@ export function ChangePlanPanel({ onClose, onBack, onSuccess }: ChangePlanPanelP
   }, [source, routerId, currentPlanId, status, accessMethod, search, targetKind, singlePlan, planMap, fileTable, cedulaCol, planCol, apply])
 
   // Vista previa automática, con debounce, cada vez que cambia algo
-  useEffect(() => {
+  // El reinicio se hace durante el render; el efecto solo programa la consulta.
+  const specChanged = useDepsChanged([spec, job])
+  if (specChanged) {
     setConfirming(false)
-    if (!spec || job) { setPreview(null); setPreviewing(false); return }
+    if (!spec || job) { setPreview(null); setPreviewing(false) }
+    else setPreviewing(true)
+  }
+
+  useEffect(() => {
+    if (!spec || job) return
     const seq = ++previewSeq.current
-    setPreviewing(true)
     const timer = setTimeout(async () => {
       try {
         const { data } = await api.post('/clients/bulk/plan-change/preview', spec, { timeout: 120_000 })
         if (seq !== previewSeq.current) return
         setPreview(data)
         setErrorMsg(null)
-      } catch (err: any) {
+      } catch (err: unknown) {
         if (seq !== previewSeq.current) return
         setPreview(null)
-        setErrorMsg(err.response?.data?.detail ?? 'No se pudo calcular la vista previa.')
+        setErrorMsg(apiDetail(err) ?? 'No se pudo calcular la vista previa.')
       } finally {
         if (seq === previewSeq.current) setPreviewing(false)
       }
@@ -145,8 +153,8 @@ export function ChangePlanPanel({ onClose, onBack, onSuccess }: ChangePlanPanelP
       setFileTable(table)
       setCedulaCol(find(['cedula', 'ruc', 'identificacion', 'cedula/ruc']))
       setPlanCol(find(['plan', 'plan nuevo', 'plan_nuevo', 'nuevo plan', 'plan destino']))
-    } catch (err: any) {
-      setErrorMsg(err.message)
+    } catch (err: unknown) {
+      setErrorMsg(errorMessage(err) ?? 'Error inesperado.')
     }
   }
 
@@ -160,8 +168,8 @@ export function ChangePlanPanel({ onClose, onBack, onSuccess }: ChangePlanPanelP
         if (!alive.current) return
         setJob(data)
         if (data.status === 'done' || data.status === 'failed') { onSuccess?.(); return }
-      } catch (err: any) {
-        if (err?.response || ++networkFailures >= 5) {
+      } catch (err: unknown) {
+        if (hasHttpResponse(err) || ++networkFailures >= 5) {
           setErrorMsg('Se perdió el seguimiento. La operación continúa en el servidor: revísala en «Actividad reciente».')
           return
         }
@@ -177,8 +185,8 @@ export function ChangePlanPanel({ onClose, onBack, onSuccess }: ChangePlanPanelP
       setJob(data)
       setConfirming(false)
       void pollJob(data.id)
-    } catch (err: any) {
-      setErrorMsg(err.response?.data?.detail ?? 'No se pudo iniciar el cambio de plan.')
+    } catch (err: unknown) {
+      setErrorMsg(apiDetail(err) ?? 'No se pudo iniciar el cambio de plan.')
     } finally {
       setStarting(false)
     }

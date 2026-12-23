@@ -1,3 +1,4 @@
+import type { NamedFormFields } from '@/lib/formFields'
 /**
  * IspsetupSettingsSection — tarjeta "Servidor ISPSETUP" dentro de la categoría
  * "Integraciones" de Ajustes. Configura la IP alcanzable desde los routers
@@ -36,7 +37,7 @@ function SettingsForm({
       ref={formRef}
       onSubmit={(e) => {
         e.preventDefault()
-        const target = e.currentTarget as any
+        const target = e.currentTarget as NamedFormFields
         mutation.mutate({ ispsetup_server_ip: target.ispsetupServerIp.value || null })
       }}
       onChange={checkDirty}

@@ -1,3 +1,4 @@
+import { apiDetail } from '@/lib/apiError'
 import { useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { FileText, Download, Trash2, UploadCloud, Loader2, RefreshCw } from 'lucide-react'
@@ -53,8 +54,8 @@ export function DocumentsTab({ clientId: id, addToast }: DocumentsTabProps) {
       refresh()
       addToast(`Documento "${doc.filename}" subido correctamente.`, 'success')
     },
-    onError: (err: any) => {
-      addToast(err?.response?.data?.detail || 'No se pudo subir el documento', 'error')
+    onError: (err: unknown) => {
+      addToast(apiDetail(err) || 'No se pudo subir el documento', 'error')
     },
     onSettled: () => {
       if (inputRef.current) inputRef.current.value = ''
@@ -70,9 +71,9 @@ export function DocumentsTab({ clientId: id, addToast }: DocumentsTabProps) {
       refresh()
       addToast('Documento eliminado.', 'success')
     },
-    onError: (err: any) => {
+    onError: (err: unknown) => {
       setConfirmDeleteId(null)
-      addToast(err?.response?.data?.detail || 'No se pudo eliminar el documento', 'error')
+      addToast(apiDetail(err) || 'No se pudo eliminar el documento', 'error')
     },
   })
 

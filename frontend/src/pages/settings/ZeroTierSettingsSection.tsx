@@ -1,3 +1,4 @@
+import type { NamedFormFields } from '@/lib/formFields'
 /**
  * ZeroTierSettingsSection — tarjeta de integración ZeroTier dentro de la
  * categoría "Integraciones" de Ajustes. Permite configurar el
@@ -53,7 +54,7 @@ function SettingsForm({
       ref={formRef}
       onSubmit={(e) => {
         e.preventDefault()
-        const target = e.currentTarget as any
+        const target = e.currentTarget as NamedFormFields
         mutation.mutate({
           zt_network_id: target.ztNetworkId.value || null,
           zt_api_token: target.ztApiToken.value || undefined,

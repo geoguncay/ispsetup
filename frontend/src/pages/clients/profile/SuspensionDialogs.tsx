@@ -1,10 +1,11 @@
+import type { ClientResponse } from '@/types/api'
 import { createPortal } from 'react-dom'
 import { X, Ban, CalendarClock, Loader2 } from 'lucide-react'
 import { toDatetimeLocalValue } from '@/lib/utils'
 import type { ClientSuspension } from './useClientSuspension'
 
 interface SuspensionDialogsProps {
-  client: any
+  client: ClientResponse
   suspension: ClientSuspension
 }
 

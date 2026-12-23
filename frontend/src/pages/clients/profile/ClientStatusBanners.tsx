@@ -1,9 +1,10 @@
+import type { ClientResponse } from '@/types/api'
 import { XCircle, CalendarClock } from 'lucide-react'
 import { useDateFormat, useTimeFormat } from '@/hooks/useDateFormat'
 import { formatDate, formatTime } from '@/lib/utils'
 
 interface ClientStatusBannersProps {
-  client: any
+  client: ClientResponse
   /** Suspensión activa (la más reciente sin fecha de reactivación). */
   activeSuspension: any
   isReactivating: boolean

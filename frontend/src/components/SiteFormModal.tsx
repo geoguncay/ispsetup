@@ -1,3 +1,4 @@
+import { apiDetail } from '@/lib/apiError'
 /**
  * SiteFormModal — Modal para crear y editar sitios con mapa interactivo.
  */
@@ -9,6 +10,7 @@ import { MapContainer, TileLayer, Marker, useMapEvents, useMap } from 'react-lea
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import api from '@/services/api'
+import { useDepsChanged } from '@/lib/useDepsChanged'
 
 const markerSvg = `data:image/svg+xml;utf8,${encodeURIComponent(`
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="%2310b981" width="36" height="36">
@@ -87,14 +89,13 @@ export function SiteFormModal({ open, onClose, site, onSaved }: SiteFormModalPro
       ? [latNum, lngNum]
       : DEFAULT_CENTER
 
-  useEffect(() => {
-    if (open) {
-      setName(site?.name ?? '')
-      setLat(site?.latitude != null ? String(site.latitude) : '')
-      setLng(site?.longitude != null ? String(site.longitude) : '')
-      setError(null)
-    }
-  }, [open, site])
+  const syncFields = useDepsChanged([open, site])
+  if (syncFields && open) {
+    setName(site?.name ?? '')
+    setLat(site?.latitude != null ? String(site.latitude) : '')
+    setLng(site?.longitude != null ? String(site.longitude) : '')
+    setError(null)
+  }
 
   const handleGetLocation = useCallback(() => {
     if (navigator.geolocation) {
@@ -119,7 +120,7 @@ export function SiteFormModal({ open, onClose, site, onSaved }: SiteFormModalPro
       onSaved?.(false)
       onClose()
     },
-    onError: (err: any) => setError(err.response?.data?.detail ?? 'Error al crear el sitio'),
+    onError: (err: unknown) => setError(apiDetail(err) ?? 'Error al crear el sitio'),
   })
 
   const updateMutation = useMutation({
@@ -132,7 +133,7 @@ export function SiteFormModal({ open, onClose, site, onSaved }: SiteFormModalPro
       onSaved?.(true)
       onClose()
     },
-    onError: (err: any) => setError(err.response?.data?.detail ?? 'Error al actualizar el sitio'),
+    onError: (err: unknown) => setError(apiDetail(err) ?? 'Error al actualizar el sitio'),
   })
 
   const isPending = createMutation.isPending || updateMutation.isPending

@@ -1,3 +1,4 @@
+import type { ClientResponse } from '@/types/api'
 import { useQuery } from '@tanstack/react-query'
 import { Wallet, CalendarClock, Activity, Wifi } from 'lucide-react'
 import type { ComponentType } from 'react'
@@ -48,7 +49,7 @@ function Kpi({ icon: Icon, label, value, hint, detail, tone = 'default', onClick
 
 interface ClientKpiStripProps {
   clientId: string | undefined
-  client: any
+  client: ClientResponse
   /** Sesión PPPoE activa (undefined si no hay). */
   activeSession: any
   onSelectTab: (tab: ClientProfileTab) => void

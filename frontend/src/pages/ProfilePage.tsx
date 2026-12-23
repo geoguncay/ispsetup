@@ -1,3 +1,4 @@
+import { apiDetail } from '@/lib/apiError'
 /**
  * ProfilePage — Configuración de perfil de usuario personal.
  */
@@ -113,8 +114,8 @@ export function ProfilePage() {
       })
     },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    onError: (err: any) => {
-      const errMsg = err?.response?.data?.detail || 'Error al actualizar el perfil'
+    onError: (err: unknown) => {
+      const errMsg = apiDetail(err) || 'Error al actualizar el perfil'
       setStatusMessage({ type: 'error', text: errMsg })
     },
   })

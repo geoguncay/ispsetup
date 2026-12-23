@@ -1,25 +1,11 @@
+import type { components } from '@/types/api.generated'
 /**
  * Estado de conexión de un cliente visto desde su router (worker `client_presence`, cada 60 s):
  * sesión PPPoE activa, tabla ARP, leases DHCP y ping desde el MikroTik.
  */
 
-export interface ClientConnectionStatus {
-  online: boolean
-  /** Sin datos recientes (router sin respuesta o worker detenido). */
-  stale: boolean
-  source: 'ppp' | 'arp' | 'ping' | null
-  ip_detected: string | null
-  mac_detected: string | null
-  mac_mismatch: boolean
-  latency_ms: number | null
-  packet_loss: number | null
-  /** Variación media entre pings consecutivos (ms). */
-  jitter_ms: number | null
-  last_seen_at: string | null
-  last_ping_at: string | null
-  offline_since: string | null
-  checked_at: string
-}
+/** Estado de conexión: el tipo sale del schema del backend. */
+export type ClientConnectionStatus = components['schemas']['ClientConnectionStatus']
 
 export type ConnectionState = 'online' | 'offline' | 'unknown'
 

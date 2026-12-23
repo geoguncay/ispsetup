@@ -4,7 +4,7 @@
  * segundo plano). Hoy está activa la importación rápida; el resto se habilita por fases
  * (ver docs/PLAN_NUEVA_IMPORTACION.md).
  */
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -151,9 +151,12 @@ export function BulkManagementDialog({ isOpen, onClose, onSuccess }: BulkManagem
   const isAdmin = useAuthStore(s => s.user?.role) === 'admin'
   const [view, setView] = useState<'home' | 'import_quick' | 'export' | 'change_plan' | 'migrate_router' | 'import_full'>('home')
 
-  useEffect(() => {
+  // Al abrir el diálogo vuelve a la vista de inicio (ajuste de estado durante el render).
+  const [prevIsOpen, setPrevIsOpen] = useState(isOpen)
+  if (isOpen !== prevIsOpen) {
+    setPrevIsOpen(isOpen)
     if (isOpen) setView('home')
-  }, [isOpen])
+  }
 
   const { data: jobs = [], isLoading } = useQuery<BulkJob[]>({
     queryKey: ['bulk-jobs'],

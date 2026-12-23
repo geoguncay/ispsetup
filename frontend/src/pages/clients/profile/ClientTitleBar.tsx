@@ -1,6 +1,7 @@
+import type { ClientResponse } from '@/types/api'
 import { CheckCircle2, XCircle, CalendarClock, ArrowLeft, Edit2, UserX } from 'lucide-react'
 interface ClientTitleBarProps {
-  client: any
+  client: ClientResponse
   allowDeferral: boolean
   isSuspending: boolean
   isReactivating: boolean

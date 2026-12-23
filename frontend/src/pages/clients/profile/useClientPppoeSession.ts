@@ -1,9 +1,11 @@
+import type { ClientResponse } from '@/types/api'
+import { apiDetail } from '@/lib/apiError'
 import { useQuery, useMutation } from '@tanstack/react-query'
 import api from '@/services/api'
 import type { AddToast } from './types'
 
 /** Sesión PPPoE activa del cliente (solo si es PPPoE) y acción para desconectarla. */
-export function useClientPppoeSession(client: any, pollingPaused: boolean, addToast: AddToast) {
+export function useClientPppoeSession(client: ClientResponse, pollingPaused: boolean, addToast: AddToast) {
   const { data: pppoeSessions = [], refetch: refetchSessions } = useQuery<any[]>({
     queryKey: ['router-pppoe-sessions', client?.router_id],
     queryFn: async () => {
@@ -30,8 +32,8 @@ export function useClientPppoeSession(client: any, pollingPaused: boolean, addTo
       refetchSessions()
       addToast('Sesión PPPoE desconectada correctamente.', 'success')
     },
-    onError: (err: any) => {
-      const msg = err?.response?.data?.detail || 'Error al desconectar la sesión activa'
+    onError: (err: unknown) => {
+      const msg = apiDetail(err) || 'Error al desconectar la sesión activa'
       addToast(msg, 'error')
     }
   })

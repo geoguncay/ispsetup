@@ -1,3 +1,4 @@
+import { apiDetail } from '@/lib/apiError'
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -27,8 +28,8 @@ export function CreateTicketDialog({ clientId: id, addToast, onClose }: CreateTi
       onClose()
       addToast('Ticket registrado correctamente.', 'success')
     },
-    onError: (err: any) => {
-      const msg = err?.response?.data?.detail || 'Error al registrar ticket'
+    onError: (err: unknown) => {
+      const msg = apiDetail(err) || 'Error al registrar ticket'
       addToast(msg, 'error')
     }
   })

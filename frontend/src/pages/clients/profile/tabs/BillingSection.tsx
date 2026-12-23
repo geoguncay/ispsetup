@@ -1,3 +1,4 @@
+import type { ClientResponse } from '@/types/api'
 import { useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { PaymentRegisterDialog } from '@/pages/billing/payments/PaymentRegisterDialog'
@@ -26,7 +27,7 @@ import type { AddToast } from '../types'
 
 interface BillingSectionProps {
   clientId: string | undefined
-  client: any
+  client: ClientResponse
   addToast: AddToast
   onNewInvoice: () => void
   onClientChanged: () => void

@@ -1,3 +1,4 @@
+import { apiDetail } from '@/lib/apiError'
 /**
  * ClientProfilePage — Ficha del cliente, historial de planes, acciones de red y mapa de ubicación GPS.
  */
@@ -97,8 +98,8 @@ export function ClientProfilePage() {
         state: { toast: { type: 'success', message: `Cliente "${client?.full_name}" eliminado correctamente.` } }
       })
     },
-    onError: (err: any) => {
-      setDeleteError(err?.response?.data?.detail || 'Error al eliminar el cliente de la base de datos')
+    onError: (err: unknown) => {
+      setDeleteError(apiDetail(err) || 'Error al eliminar el cliente de la base de datos')
     }
   })
 

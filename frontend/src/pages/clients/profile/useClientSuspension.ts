@@ -1,7 +1,8 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useRef } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import type { AddToast } from './types'
+import { useDepsChanged } from '@/lib/useDepsChanged'
 
 /**
  * Flujo de suspensión del cliente: suspender, aplazar, reactivar, programar o
@@ -27,27 +28,25 @@ export function useClientSuspension(id: string | undefined, addToast: AddToast) 
   // Las acciones manuales marcan esta ref para no duplicar el toast de cambio automático.
   const suppressAutoToastRef = useRef(false)
 
-  useEffect(() => {
-    if (suspendOpen || deferOpen) {
-      const saved = localStorage.getItem('isp_suspension_reasons_list')
-      const defaults = ['Falta de pago', 'Solicitud del cliente', 'Mantenimiento', 'Incumplimiento de contrato']
-      if (saved) {
-        try { setSuspensionReasons(JSON.parse(saved)) } catch { setSuspensionReasons(defaults) }
-      } else {
-        setSuspensionReasons(defaults)
-      }
-      setSuspensionReason('')
-      setDeferDate('')
-      setSuspendUntilMode('indefinido')
-      setSuspendUntilDate('')
+  const syncSuspendForm = useDepsChanged([suspendOpen, deferOpen])
+  if (syncSuspendForm && suspendOpen || deferOpen) {
+    const saved = localStorage.getItem('isp_suspension_reasons_list')
+    const defaults = ['Falta de pago', 'Solicitud del cliente', 'Mantenimiento', 'Incumplimiento de contrato']
+    if (saved) {
+      try { setSuspensionReasons(JSON.parse(saved)) } catch { setSuspensionReasons(defaults) }
+    } else {
+      setSuspensionReasons(defaults)
     }
-  }, [suspendOpen, deferOpen])
+    setSuspensionReason('')
+    setDeferDate('')
+    setSuspendUntilMode('indefinido')
+    setSuspendUntilDate('')
+  }
 
-  useEffect(() => {
-    if (deferReactivationOpen) {
-      setDeferReactivationDate('')
-    }
-  }, [deferReactivationOpen])
+  const syncDeferDate = useDepsChanged([deferReactivationOpen])
+  if (syncDeferDate && deferReactivationOpen) {
+    setDeferReactivationDate('')
+  }
 
   // Mutación para suspender cliente
   const suspendClientMutation = useMutation({

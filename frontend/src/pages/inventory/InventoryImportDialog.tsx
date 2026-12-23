@@ -1,3 +1,4 @@
+import { apiDetail } from '@/lib/apiError'
 /**
  * InventoryImportDialog — Modal para importar artículos de inventario desde un archivo CSV.
  * Incluye descarga de plantilla CSV, vista previa de datos, y ejecución de importación.
@@ -193,8 +194,8 @@ export function InventoryImportDialog({ isOpen, onClose, onSuccess }: InventoryI
         onSuccess()
       }
     },
-    onError: (err: any) => {
-      alert(err.response?.data?.detail ?? 'Error al importar inventario')
+    onError: (err: unknown) => {
+      alert(apiDetail(err) ?? 'Error al importar inventario')
     }
   })
 

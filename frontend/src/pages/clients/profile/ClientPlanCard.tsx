@@ -1,3 +1,5 @@
+import type { ClientResponse } from '@/types/api'
+import { apiDetail } from '@/lib/apiError'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Wifi, X } from 'lucide-react'
 import api from '@/services/api'
@@ -5,7 +7,7 @@ import type { AddToast } from './types'
 
 interface ClientPlanCardProps {
   clientId: string | undefined
-  client: any
+  client: ClientResponse
   addToast: AddToast
   onChangePlan: () => void
 }
@@ -24,8 +26,8 @@ export function ClientPlanCard({ clientId: id, client, addToast, onChangePlan }:
       queryClient.invalidateQueries({ queryKey: ['clients'] })
       addToast('Cambio de plan programado cancelado.', 'success')
     },
-    onError: (err: any) => {
-      addToast(err?.response?.data?.detail || 'Error al cancelar el cambio programado', 'error')
+    onError: (err: unknown) => {
+      addToast(apiDetail(err) || 'Error al cancelar el cambio programado', 'error')
     }
   })
 

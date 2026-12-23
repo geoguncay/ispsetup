@@ -1,3 +1,4 @@
+import type { NamedFormFields } from '@/lib/formFields'
 /**
  * Ajustes de Sistema — contenedor de la categoría "Sistema" en SettingsPage.
  * Agrupa Localización y Mantenimiento/Backup como sub-pestañas internas.
@@ -63,7 +64,7 @@ function LocalizationSettingsForm({
         ref={formRef}
         onSubmit={(e) => {
           e.preventDefault()
-          const target = e.currentTarget as any
+          const target = e.currentTarget as NamedFormFields
           mutation.mutate({
             loc_timezone: target.timezone.value,
             loc_locale: target.locale.value,
@@ -168,7 +169,7 @@ function MaintenanceSettingsForm({
           ref={formRef}
           onSubmit={(e) => {
             e.preventDefault()
-            const target = e.currentTarget as any
+            const target = e.currentTarget as NamedFormFields
             mutation.mutate({
               maint_audit_log_retention_days: parseInt(target.auditLogRetentionDays.value, 10),
               maint_maintenance_mode: target.maintenanceMode.checked,

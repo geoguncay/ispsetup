@@ -1,3 +1,4 @@
+import { apiDetail } from '@/lib/apiError'
 /**
  * RouterProfilePage — Ficha del router, listado de clientes asociados, ubicación geográfica y configuración del router.
  */
@@ -81,8 +82,8 @@ export function RouterProfilePage() {
       queryClient.invalidateQueries({ queryKey: ['routers'] })
       navigate('/routers')
     },
-    onError: (err: any) => {
-      const msg = err?.response?.data?.detail || 'Error al eliminar el router'
+    onError: (err: unknown) => {
+      const msg = apiDetail(err) || 'Error al eliminar el router'
       alert(msg)
     }
   })

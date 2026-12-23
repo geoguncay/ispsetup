@@ -1,10 +1,12 @@
+import type { RouterRead } from '@/types/api'
+import { apiDetail } from '@/lib/apiError'
 import { useQuery, useMutation } from '@tanstack/react-query'
 import { Loader2, RefreshCw, AlertCircle } from 'lucide-react'
 import api from '@/services/api'
 
 interface PppoeTabProps {
   routerId: string | undefined
-  router: any
+  router: RouterRead
   isAdmin: boolean
   /** Pausa el polling mientras hay un modal abierto en la página. */
   pollingPaused: boolean
@@ -30,8 +32,8 @@ export function PppoeTab({ routerId: id, router, isAdmin, pollingPaused, onProfi
     onSuccess: () => {
       refetchSessions()
     },
-    onError: (err: any) => {
-      const msg = err?.response?.data?.detail || 'Error al desconectar la sesión'
+    onError: (err: unknown) => {
+      const msg = apiDetail(err) || 'Error al desconectar la sesión'
       alert(msg)
     }
   })
@@ -44,8 +46,8 @@ export function PppoeTab({ routerId: id, router, isAdmin, pollingPaused, onProfi
       onProfilesSynced()
       alert('Perfiles PPPoE sincronizados correctamente.')
     },
-    onError: (err: any) => {
-      const msg = err?.response?.data?.detail || 'Error al sincronizar perfiles PPPoE'
+    onError: (err: unknown) => {
+      const msg = apiDetail(err) || 'Error al sincronizar perfiles PPPoE'
       alert(msg)
     }
   })

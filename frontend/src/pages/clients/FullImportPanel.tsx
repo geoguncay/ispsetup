@@ -1,9 +1,11 @@
+import { apiDetail, errorMessage, hasHttpResponse } from '@/lib/apiError'
 /**
  * FullImportPanel — «Importación completa» dentro de Gestión masiva (solo administradores).
  * Lee un archivo de la exportación completa (tal cual o editado), muestra «Antes → Después» por cliente
  * y aplica solo los grupos de cambios que el usuario autoriza. Nunca borra clientes.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useDepsChanged } from '@/lib/useDepsChanged'
 import { X, FileSpreadsheet, Loader2, AlertTriangle, CheckCircle, Download, Upload } from 'lucide-react'
 import api from '@/services/api'
 import { downloadCsv } from './csvDownload'
@@ -68,20 +70,26 @@ export function FullImportPanel({ onClose, onBack, onSuccess }: FullImportPanelP
 
   const rows = useMemo(() => table?.rows.map(r => Object.fromEntries(table.headers.map((h, i) => [h, r[i] ?? '']))) ?? [], [table])
 
-  useEffect(() => {
+  // El reinicio se hace durante el render; el efecto solo programa la consulta.
+  const rowsChanged = useDepsChanged([rows, groups, planApply, job])
+  if (rowsChanged) {
     setUnderstood(false)
-    if (!rows.length || job) { setPreview(null); setPreviewing(false); return }
+    if (!rows.length || job) { setPreview(null); setPreviewing(false) }
+    else setPreviewing(true)
+  }
+
+  useEffect(() => {
+    if (!rows.length || job) return
     const n = ++seq.current
-    setPreviewing(true)
     const t = setTimeout(async () => {
       try {
         const { data } = await api.post('/clients/bulk/full-import/preview', { rows, groups, plan_apply: planApply }, { timeout: 180_000 })
         if (n !== seq.current) return
         setPreview(data); setErrorMsg(null)
-      } catch (err: any) {
+      } catch (err: unknown) {
         if (n !== seq.current) return
         setPreview(null)
-        setErrorMsg(typeof err.response?.data?.detail === 'string' ? err.response.data.detail : 'No se pudo comparar el archivo.')
+        setErrorMsg(typeof apiDetail(err) === 'string' ? apiDetail(err) : 'No se pudo comparar el archivo.')
       } finally {
         if (n === seq.current) setPreviewing(false)
       }
@@ -95,7 +103,7 @@ export function FullImportPanel({ onClose, onBack, onSuccess }: FullImportPanelP
       const t = await readTableFile(file)
       if (!t.rows.length) { setErrorMsg('El archivo solo tiene encabezados.'); return }
       setFileName(file.name); setTable(t)
-    } catch (err: any) { setErrorMsg(err.message) }
+    } catch (err: unknown) { setErrorMsg(errorMessage(err) ?? 'Error inesperado.') }
   }
 
   const toggle = (g: Group) => setGroups(cur => cur.includes(g) ? cur.filter(x => x !== g) : [...cur, g])
@@ -110,8 +118,8 @@ export function FullImportPanel({ onClose, onBack, onSuccess }: FullImportPanelP
         if (!alive.current) return
         setJob(data)
         if (data.status === 'done' || data.status === 'failed') { onSuccess?.(); return }
-      } catch (err: any) {
-        if (err?.response || ++fails >= 5) { setErrorMsg('Se perdió el seguimiento. La operación continúa en el servidor: revísala en «Actividad reciente».'); return }
+      } catch (err: unknown) {
+        if (hasHttpResponse(err) || ++fails >= 5) { setErrorMsg('Se perdió el seguimiento. La operación continúa en el servidor: revísala en «Actividad reciente».'); return }
       }
     }
   }
@@ -121,8 +129,8 @@ export function FullImportPanel({ onClose, onBack, onSuccess }: FullImportPanelP
     try {
       const { data } = await api.post<Job>('/clients/bulk/full-import/jobs', { rows, groups, plan_apply: planApply }, { timeout: 180_000 })
       setJob(data); void poll(data.id)
-    } catch (err: any) {
-      setErrorMsg(typeof err.response?.data?.detail === 'string' ? err.response.data.detail : 'No se pudo iniciar la importación.')
+    } catch (err: unknown) {
+      setErrorMsg(typeof apiDetail(err) === 'string' ? apiDetail(err) : 'No se pudo iniciar la importación.')
     } finally { setStarting(false) }
   }
 

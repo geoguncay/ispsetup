@@ -1,3 +1,4 @@
+import type { RouterRead } from '@/types/api'
 import { useQuery } from '@tanstack/react-query'
 import { Activity, Cpu, RefreshCw, Users } from 'lucide-react'
 import api from '@/services/api'
@@ -9,7 +10,7 @@ import type { CommercialStats, RouterResources, RouterStats } from '../statistic
 
 interface OverviewCardsProps {
   routerId: string
-  router: any
+  router: RouterRead
   pollingPaused: boolean
   onSelectTab: (tab: RouterProfileTab) => void
 }

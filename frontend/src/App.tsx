@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useAuthStore } from '@/stores/authStore'
+import { useDepsChanged } from '@/lib/useDepsChanged'
 import { ProtectedRoute } from '@/components/ProtectedRoute'
 import { AppLayout } from '@/components/AppLayout'
 import { LoginPage } from '@/pages/LoginPage'
@@ -66,16 +67,17 @@ const queryClient = new QueryClient({
 
 
 function AppContent() {
-  const { fetchMe, isAuthenticated } = useAuthStore()
+  const { isAuthenticated } = useAuthStore()
   const location = useLocation()
   // null = consultando; true = sin usuarios (primer arranque)
   const [needsSetup, setNeedsSetup] = useState<boolean | null>(isAuthenticated ? false : null)
 
+  // Al cambiar la sesión, el estado de primer arranque se ajusta durante el render.
+  const authChanged = useDepsChanged([isAuthenticated])
+  if (authChanged && isAuthenticated) setNeedsSetup(false)
+
   useEffect(() => {
-    if (isAuthenticated) {
-      setNeedsSetup(false)
-      return
-    }
+    if (isAuthenticated) return
     axios
       .get<{ needs_setup: boolean }>('/api/auth/setup-status')
       .then(({ data }) => setNeedsSetup(data.needs_setup))
@@ -83,9 +85,11 @@ function AppContent() {
   }, [isAuthenticated])
 
   useEffect(() => {
-    // Carga el perfil del usuario si hay token al iniciar la app
-    if (isAuthenticated) {
-      fetchMe()
+    // Carga el perfil del usuario si hay token al iniciar la app (solo al montar).
+    // Se lee el store aquí, no desde el render, para no re-ejecutar al iniciar sesión.
+    const { isAuthenticated: hasSession, fetchMe: loadProfile } = useAuthStore.getState()
+    if (hasSession) {
+      loadProfile()
     }
   }, [])
 
