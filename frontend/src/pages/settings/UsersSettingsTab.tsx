@@ -1,6 +1,5 @@
 import { apiDetail, errorMessage } from '@/lib/apiError'
 import { useEffect, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -12,6 +11,7 @@ import {
 import api from '@/services/api'
 import { useAuthStore } from '@/stores/authStore'
 import { saveButtonClass } from '@/lib/utils'
+import { Overlay } from '@/components/ui/Overlay'
 
 type StatusSetter = (msg: { type: 'success' | 'error'; text: string } | null) => void
 
@@ -316,9 +316,8 @@ export function UsersSettingsTab({ setStatusMessage }: { setStatusMessage: Statu
       )}
 
       {/* ── Modal Dialog: Crear / Editar Usuario ──────────────────────────────── */}
-      {isUserModalOpen && createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overflow-y-auto">
-          <div className="glass-card w-full max-w-2xl shadow-2xl relative flex flex-col max-h-[90vh]">
+      {isUserModalOpen && (
+          <Overlay overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overflow-y-auto" panelClassName="glass-card w-full max-w-2xl shadow-2xl relative flex flex-col max-h-[90vh]">
             {/* Header */}
             <div className="flex items-center justify-between p-5 border-b border-border">
               <h3 className="text-lg font-bold text-foreground flex items-center gap-2">
@@ -484,9 +483,7 @@ export function UsersSettingsTab({ setStatusMessage }: { setStatusMessage: Statu
                 </button>
               </div>
             </form>
-          </div>
-        </div>,
-        document.body
+        </Overlay>
       )}
     </div>
   )

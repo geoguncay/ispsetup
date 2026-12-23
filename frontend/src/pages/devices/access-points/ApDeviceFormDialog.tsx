@@ -2,7 +2,6 @@
  * ApDeviceFormDialog — Crear un AP PtMP o editar un AP/estación existente.
  */
 import { useState } from 'react'
-import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, CheckCircle2, Loader2, MapPin, Radio, Sparkles, Trash2, X } from 'lucide-react'
 import api from '@/services/api'
@@ -19,6 +18,7 @@ import {
 import type { SiteItem } from '@/components/SiteFormModal'
 import type { NodeRef } from '@/pages/maps/mapTypes'
 import { SingleApLocationMap } from './ApLocationMapPicker'
+import { Overlay } from '@/components/ui/Overlay'
 
 interface RouterLite {
   id: string
@@ -254,9 +254,8 @@ function ApDeviceFormDialogContent({
 
   const otherAps = allAps.filter((a) => a.id !== ap?.id)
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-      <div className="glass-card flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden border border-border/50 animate-fade-in">
+  return (
+      <Overlay overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" panelClassName="glass-card flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden border border-border/50 animate-fade-in">
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-border p-5">
           <div className="flex items-center gap-2.5">
@@ -686,8 +685,6 @@ function ApDeviceFormDialogContent({
             </button>
           </div>
         </form>
-      </div>
-    </div>,
-    document.body,
+    </Overlay>
   )
 }

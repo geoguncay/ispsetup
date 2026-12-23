@@ -2,9 +2,8 @@
  * Router — Gestión de routers con estado en tiempo real.
  */
 import { useState } from 'react'
-import { createPortal } from 'react-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { RefreshCw, Wifi, Server, Clock, Download, X, Loader2, PlusCircle } from 'lucide-react'
+import { RefreshCw, Wifi, Server, Clock, Download, Loader2, PlusCircle } from 'lucide-react'
 import api from '@/services/api'
 import { RouterStatusBadge } from '@/pages/devices/shared/RouterStatusBadge'
 import { RouterFormDialog } from '@/pages/devices/routers/RouterFormDialog'
@@ -12,6 +11,7 @@ import { DeactivateDeviceDialog } from '@/pages/devices/shared/DeactivateDeviceD
 import { useAuthStore } from '@/stores/authStore'
 import { useNavigate } from 'react-router-dom'
 import { formatUptime } from '@/lib/utils'
+import { Modal } from '@/components/ui/Modal'
 
 interface Router {
   id: string
@@ -300,22 +300,14 @@ export function Router() {
       />
 
       {/* Modal Importar Clientes de Address-list */}
-      {importingRouter && createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-          <div className="glass-card w-full max-w-md mx-4 animate-fade-in border border-border/50">
-            <div className="flex items-center justify-between p-5 border-b border-border">
-              <h2 className="text-lg font-semibold text-foreground flex items-center gap-2">
-                <Download className="w-5 h-5 text-brand-400" />
-                Importar desde Address-list
-              </h2>
-              <button
-                type="button"
-                onClick={() => setImportingRouter(null)}
-                className="text-muted-foreground hover:text-foreground transition-colors"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+      {importingRouter && (
+        <Modal
+          title={<><Download className="w-5 h-5 text-brand-400" />Importar desde Address-list</>}
+          titleClassName="text-lg font-semibold text-foreground flex items-center gap-2"
+          onClose={() => setImportingRouter(null)}
+          overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+          panelClassName="glass-card w-full max-w-md mx-4 animate-fade-in border border-border/50"
+        >
 
             <form onSubmit={handleImportSubmit} className="p-5 space-y-4">
               <p className="text-xs text-muted-foreground leading-relaxed">
@@ -388,9 +380,7 @@ export function Router() {
                 </button>
               </div>
             </form>
-          </div>
-        </div>,
-        document.body
+        </Modal>
       )}
     </div>
   )

@@ -2,7 +2,6 @@
  * PtpDeviceFormDialog — Crear un enlace PtP completo (AP emisor + Estación receptora) de una vez.
  */
 import { useState } from 'react'
-import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, ArrowLeftRight, CheckCircle2, Loader2, MapPin, Sparkles, X } from 'lucide-react'
 import api from '@/services/api'
@@ -16,6 +15,7 @@ import {
 import type { SiteItem } from '@/components/SiteFormModal'
 import type { NodeRef } from '@/pages/maps/mapTypes'
 import { PtpLocationMap } from './ApLocationMapPicker'
+import { Overlay } from '@/components/ui/Overlay'
 
 interface RouterLite {
   id: string
@@ -251,9 +251,8 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], onSuccess }: Props) 
     },
   })
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-      <div className="glass-card flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden border border-border/50 animate-fade-in">
+  return (
+      <Overlay overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" panelClassName="glass-card flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden border border-border/50 animate-fade-in">
         <div className="flex shrink-0 items-center justify-between border-b border-border p-5">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-amber-500/15 border border-amber-500/30 flex items-center justify-center">
@@ -569,8 +568,6 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], onSuccess }: Props) 
             </button>
           </div>
         </form>
-      </div>
-    </div>,
-    document.body,
+    </Overlay>
   )
 }

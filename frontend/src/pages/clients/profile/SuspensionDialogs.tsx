@@ -1,8 +1,8 @@
 import type { ClientResponse } from '@/types/api'
-import { createPortal } from 'react-dom'
 import { X, Ban, CalendarClock, Loader2 } from 'lucide-react'
 import { toDatetimeLocalValue } from '@/lib/utils'
 import type { ClientSuspension } from './useClientSuspension'
+import { Overlay } from '@/components/ui/Overlay'
 
 interface SuspensionDialogsProps {
   client: ClientResponse
@@ -27,9 +27,8 @@ export function SuspensionDialogs({ client, suspension }: SuspensionDialogsProps
   return (
     <>
       {/* Modal Confirmar Cancelación de Suspensión Programada */}
-      {confirmCancelDeferOpen && createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-          <div className="glass-card p-6 w-full max-w-sm mx-4 animate-fade-in border border-amber-500/20">
+      {confirmCancelDeferOpen && (
+          <Overlay panelClassName="glass-card p-6 w-full max-w-sm mx-4 animate-fade-in border border-amber-500/20">
             <div className="flex items-center gap-2.5 text-amber-400 mb-3">
               <CalendarClock className="w-6 h-6" />
               <h3 className="text-lg font-semibold">¿Cancelar la suspensión programada?</h3>
@@ -57,15 +56,12 @@ export function SuspensionDialogs({ client, suspension }: SuspensionDialogsProps
                 {cancelDeferMutation.isPending ? 'Cancelando...' : 'Sí, cancelar'}
               </button>
             </div>
-          </div>
-        </div>,
-        document.body
+        </Overlay>
       )}
 
       {/* Modal Confirmar Cancelación de Reactivación Programada */}
-      {confirmCancelReactivationOpen && createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-          <div className="glass-card p-6 w-full max-w-sm mx-4 animate-fade-in border border-amber-500/20">
+      {confirmCancelReactivationOpen && (
+          <Overlay panelClassName="glass-card p-6 w-full max-w-sm mx-4 animate-fade-in border border-amber-500/20">
             <div className="flex items-center gap-2.5 text-amber-400 mb-3">
               <CalendarClock className="w-6 h-6" />
               <h3 className="text-lg font-semibold">¿Cancelar la reactivación programada?</h3>
@@ -93,15 +89,12 @@ export function SuspensionDialogs({ client, suspension }: SuspensionDialogsProps
                 {cancelScheduledReactivationMutation.isPending ? 'Cancelando...' : 'Sí, cancelar'}
               </button>
             </div>
-          </div>
-        </div>,
-        document.body
+        </Overlay>
       )}
 
       {/* Modal Suspender Servicio */}
-      {suspendOpen && createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-          <div className="glass-card w-full max-w-sm mx-4 animate-fade-in border border-rose-500/20">
+      {suspendOpen && (
+          <Overlay panelClassName="glass-card w-full max-w-sm mx-4 animate-fade-in border border-rose-500/20">
             {/* Header */}
             <div className="flex items-center justify-between p-5 border-b border-border">
               <div className="flex items-center gap-2.5 text-rose-400">
@@ -232,15 +225,12 @@ export function SuspensionDialogs({ client, suspension }: SuspensionDialogsProps
                 </button>
               </div>
             </form>
-          </div>
-        </div>,
-        document.body
+        </Overlay>
       )}
 
       {/* Modal Aplazar Suspensión */}
-      {deferOpen && createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-          <div className="glass-card w-full max-w-sm mx-4 animate-fade-in border border-amber-500/20">
+      {deferOpen && (
+          <Overlay panelClassName="glass-card w-full max-w-sm mx-4 animate-fade-in border border-amber-500/20">
             {/* Header */}
             <div className="flex items-center justify-between p-5 border-b border-border">
               <div className="flex items-center gap-2.5 text-amber-400">
@@ -326,15 +316,12 @@ export function SuspensionDialogs({ client, suspension }: SuspensionDialogsProps
                 </button>
               </div>
             </form>
-          </div>
-        </div>,
-        document.body
+        </Overlay>
       )}
 
       {/* Modal Aplazar Reactivación (cliente ya suspendido) */}
-      {deferReactivationOpen && createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-          <div className="glass-card w-full max-w-sm mx-4 animate-fade-in border border-amber-500/20">
+      {deferReactivationOpen && (
+          <Overlay panelClassName="glass-card w-full max-w-sm mx-4 animate-fade-in border border-amber-500/20">
             {/* Header */}
             <div className="flex items-center justify-between p-5 border-b border-border">
               <div className="flex items-center gap-2.5 text-amber-400">
@@ -398,9 +385,7 @@ export function SuspensionDialogs({ client, suspension }: SuspensionDialogsProps
                 </button>
               </div>
             </form>
-          </div>
-        </div>,
-        document.body
+        </Overlay>
       )}
     </>
   )

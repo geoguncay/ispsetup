@@ -2,13 +2,13 @@
  * ExportModal — Exporta el Mapa Geográfico, Lienzo de Topología o Vista Dividida a PNG, SVG, PDF corporativo o KMZ (Google Earth / QGIS).
  */
 import { useMemo, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { toPng, toSvg } from 'html-to-image'
 import { jsPDF } from 'jspdf'
 import { Download, FileCode2, FileImage, FileText, Globe, Loader2, X } from 'lucide-react'
 import type { SnapshotSite, ViewMode } from '../types'
 import type { FilteredTopology } from '../utils/filterSnapshot'
 import { countKmzExportable, generateKmzBlob, type KmzExportOptions } from '../utils/kmzExport'
+import { Overlay } from '@/components/ui/Overlay'
 
 interface Props {
   open: boolean
@@ -234,9 +234,8 @@ export function ExportModal({
 
   const disableDownload = exporting || (format === 'kmz' && kmzCounts.totalPlacemarks === 0)
 
-  return createPortal(
-    <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/65 backdrop-blur-sm p-4">
-      <div className="glass-card w-full max-w-lg max-h-[90vh] flex flex-col animate-fade-in overflow-hidden">
+  return (
+      <Overlay overlayClassName="fixed inset-0 z-[1000] flex items-center justify-center bg-black/65 backdrop-blur-sm p-4" panelClassName="glass-card w-full max-w-lg max-h-[90vh] flex flex-col animate-fade-in overflow-hidden">
         <div className="flex items-center justify-between border-b border-border p-5 shrink-0">
           <div className="flex items-center gap-2">
             <Download className="h-5 w-5 text-brand-400" />
@@ -480,8 +479,6 @@ export function ExportModal({
             </button>
           </div>
         </div>
-      </div>
-    </div>,
-    document.body,
+    </Overlay>
   )
 }

@@ -1,5 +1,5 @@
-import { createPortal } from 'react-dom'
 import { AlertCircle } from 'lucide-react'
+import { Overlay } from '@/components/ui/Overlay'
 
 interface DisconnectSessionDialogProps {
   username: string | undefined
@@ -10,9 +10,8 @@ interface DisconnectSessionDialogProps {
 
 /** Confirmación para cerrar la sesión PPPoE activa. Se monta solo mientras está abierto. */
 export function DisconnectSessionDialog({ username, isPending, onCancel, onConfirm }: DisconnectSessionDialogProps) {
-  return createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-          <div className="glass-card p-6 w-full max-w-sm mx-4 animate-fade-in border border-rose-500/20">
+  return (
+    <Overlay panelClassName="glass-card p-6 w-full max-w-sm mx-4 animate-fade-in border border-rose-500/20">
             <div className="flex items-center gap-2.5 text-rose-400 mb-3">
               <AlertCircle className="w-6 h-6" />
               <h3 className="text-lg font-semibold">¿Desconectar sesión activa?</h3>
@@ -37,8 +36,6 @@ export function DisconnectSessionDialog({ username, isPending, onCancel, onConfi
                 {isPending ? 'Desconectando...' : 'Sí, desconectar'}
               </button>
             </div>
-          </div>
-        </div>,
-    document.body
+    </Overlay>
   )
 }

@@ -1,10 +1,10 @@
 import { apiDetail } from '@/lib/apiError'
 import { useState } from 'react'
-import { createPortal } from 'react-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { MessageSquare, X, Loader2 } from 'lucide-react'
+import { MessageSquare, Loader2 } from 'lucide-react'
 import api from '@/services/api'
 import type { AddToast } from './types'
+import { Modal } from '@/components/ui/Modal'
 
 interface CreateTicketDialogProps {
   clientId: string | undefined
@@ -34,22 +34,14 @@ export function CreateTicketDialog({ clientId: id, addToast, onClose }: CreateTi
     }
   })
 
-  return createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-          <div className="glass-card w-full max-w-sm mx-4 animate-fade-in">
-            <div className="flex items-center justify-between p-5 border-b border-border">
-              <h2 className="text-lg font-semibold text-foreground flex items-center gap-2">
-                <MessageSquare className="w-5 h-5 text-brand-400" />
-                Registrar Ticket de Soporte
-              </h2>
-              <button
-                type="button"
-                onClick={onClose}
-                className="text-muted-foreground hover:text-foreground transition-colors"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+  return (
+    <Modal
+      title={<><MessageSquare className="w-5 h-5 text-brand-400" />Registrar Ticket de Soporte</>}
+      titleClassName="text-lg font-semibold text-foreground flex items-center gap-2"
+      onClose={onClose}
+      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+      panelClassName="glass-card w-full max-w-sm mx-4 animate-fade-in"
+    >
 
             <form
               onSubmit={(e) => {
@@ -118,8 +110,6 @@ export function CreateTicketDialog({ clientId: id, addToast, onClose }: CreateTi
                 </button>
               </div>
             </form>
-          </div>
-        </div>,
-    document.body
+    </Modal>
   )
 }

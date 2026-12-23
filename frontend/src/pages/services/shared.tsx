@@ -3,31 +3,10 @@
  * adicionales): modal, confirmación de borrado, campo con etiqueta, insignias y filtros.
  */
 import type { InputHTMLAttributes, ReactNode } from 'react'
-import { createPortal } from 'react-dom'
-import { X, Loader2 } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
+import { Overlay } from '@/components/ui/Overlay'
 
-export function Modal({ title, onClose, children, size = 'lg' }: {
-  title: ReactNode
-  onClose: () => void
-  children: ReactNode
-  size?: 'md' | 'lg' | 'xl'
-}) {
-  const width = size === 'md' ? 'max-w-lg' : size === 'lg' ? 'max-w-2xl' : 'max-w-4xl'
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm overflow-y-auto py-10">
-      <div className={`glass-card w-full ${width} mx-4 animate-fade-in my-auto`}>
-        <div className="flex items-center justify-between p-5 border-b border-border">
-          <h2 className="text-lg font-semibold text-foreground">{title}</h2>
-          <button type="button" onClick={onClose} className="text-muted-foreground hover:text-foreground transition-colors" aria-label="Cerrar">
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-        {children}
-      </div>
-    </div>,
-    document.body,
-  )
-}
+export { Modal } from '@/components/ui/Modal'
 
 export function ConfirmDelete({ title, message, error, pending, onCancel, onConfirm }: {
   title: string
@@ -37,9 +16,8 @@ export function ConfirmDelete({ title, message, error, pending, onCancel, onConf
   onCancel: () => void
   onConfirm: () => void
 }) {
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-      <div className="glass-card p-6 w-full max-w-sm mx-4 animate-fade-in">
+  return (
+    <Overlay panelClassName="glass-card p-6 w-full max-w-sm mx-4 animate-fade-in">
         <h3 className="text-lg font-semibold text-foreground mb-2">{title}</h3>
         <p className="text-muted-foreground text-sm mb-4">{message}</p>
         {error && (
@@ -53,28 +31,11 @@ export function ConfirmDelete({ title, message, error, pending, onCancel, onConf
             {pending ? 'Eliminando...' : 'Eliminar'}
           </button>
         </div>
-      </div>
-    </div>,
-    document.body,
+    </Overlay>
   )
 }
 
-export function Field({ label, error, hint, children, className = '' }: {
-  label: ReactNode
-  error?: string
-  hint?: ReactNode
-  children: ReactNode
-  className?: string
-}) {
-  return (
-    <div className={className}>
-      <label className="block text-xs font-medium text-foreground mb-1.5">{label}</label>
-      {children}
-      {hint && !error && <p className="text-[10px] text-muted-foreground mt-1">{hint}</p>}
-      {error && <p className="text-xs text-destructive mt-1">{error}</p>}
-    </div>
-  )
-}
+export { FormField as Field } from '@/components/ui/FormField'
 
 export function Checkbox({ label, hint, ...props }: { label: ReactNode; hint?: ReactNode } & InputHTMLAttributes<HTMLInputElement>) {
   return (

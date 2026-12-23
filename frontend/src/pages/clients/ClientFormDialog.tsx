@@ -3,7 +3,6 @@
  * La lógica vive en form/useClientForm.ts y cada paso en form/steps/.
  */
 import { useState } from 'react'
-import { createPortal } from 'react-dom'
 import { X, Loader2, User, Wifi, Package, Layers, CreditCard, CheckCircle2 } from 'lucide-react'
 import type { ComponentType } from 'react'
 import { useClientForm } from './form/useClientForm'
@@ -14,6 +13,7 @@ import { StepConnection } from './form/steps/StepConnection'
 import { StepEquipment } from './form/steps/StepEquipment'
 import { StepPlan } from './form/steps/StepPlan'
 import { StepBilling } from './form/steps/StepBilling'
+import { Overlay } from '@/components/ui/Overlay'
 
 interface ClientFormDialogProps {
   open: boolean
@@ -43,9 +43,8 @@ export function ClientFormDialog({ open, onClose, client, onSuccess }: ClientFor
 
   if (!open) return null
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-      <div className="glass-card relative w-full max-w-6xl mx-4 animate-fade-in h-5/6 flex flex-col overflow-hidden">
+  return (
+      <Overlay panelClassName="glass-card relative w-full max-w-6xl mx-4 animate-fade-in h-5/6 flex flex-col overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between p-5 border-b border-border shrink-0">
           <h2 className="text-lg font-semibold text-foreground">
@@ -164,8 +163,6 @@ export function ClientFormDialog({ open, onClose, client, onSuccess }: ClientFor
             </div>
           </div>
         )}
-      </div>
-    </div>,
-    document.body
+    </Overlay>
   )
 }

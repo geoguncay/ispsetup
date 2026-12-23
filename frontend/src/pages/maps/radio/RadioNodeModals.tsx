@@ -1,8 +1,8 @@
 /** Modales para agregar un AP o un enlace PtP (AP + antena estación) al mapa de radio. */
 import { useState } from 'react'
-import { createPortal } from 'react-dom'
 import { X, Radio, ArrowLeftRight } from 'lucide-react'
 import type { MapAccessPoint, MapRouter, NodeRef } from '../mapTypes'
+import { Overlay } from '@/components/ui/Overlay'
 
 type Pos = { lat: number; lng: number }
 
@@ -25,9 +25,8 @@ function ModalShell({ title, icon: Icon, onClose, onSubmit, onDelete, saving, er
   error: string | null
   children: React.ReactNode
 }) {
-  return createPortal(
-    <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/60 backdrop-blur-sm">
-      <div className="glass-card w-full max-w-lg mx-4 animate-fade-in max-h-[90vh] overflow-y-auto">
+  return (
+      <Overlay overlayClassName="fixed inset-0 z-[1000] flex items-center justify-center bg-black/60 backdrop-blur-sm" panelClassName="glass-card w-full max-w-lg mx-4 animate-fade-in max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between p-5 border-b border-border">
           <div className="flex items-center gap-2">
             <Icon className="w-5 h-5 text-brand-400" />
@@ -61,9 +60,7 @@ function ModalShell({ title, icon: Icon, onClose, onSubmit, onDelete, saving, er
             </button>
           </div>
         </form>
-      </div>
-    </div>,
-    document.body,
+    </Overlay>
   )
 }
 

@@ -1,4 +1,4 @@
-import { createPortal } from 'react-dom'
+import { Overlay } from '@/components/ui/Overlay'
 
 interface DeactivateDeviceDialogProps {
   open: boolean
@@ -13,9 +13,8 @@ interface DeactivateDeviceDialogProps {
 export function DeactivateDeviceDialog({ open, kind, error, isPending, onCancel, onConfirm }: DeactivateDeviceDialogProps) {
   if (!open) return null
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-      <div role="dialog" aria-label={`Eliminar ${kind}`} className="glass-card p-6 w-full max-w-sm mx-4 animate-fade-in">
+  return (
+    <Overlay panelClassName="glass-card p-6 w-full max-w-sm mx-4 animate-fade-in" panelProps={{ role: 'dialog', 'aria-label': `Eliminar ${kind}` }}>
         <h3 className="text-lg font-semibold text-foreground mb-2">¿Eliminar {kind}?</h3>
         <p className="text-muted-foreground text-sm mb-4">
           El {kind} quedará desactivado, para eliminar definitivamente dirigir a Ajustes.
@@ -31,8 +30,6 @@ export function DeactivateDeviceDialog({ open, kind, error, isPending, onCancel,
             {isPending ? 'Eliminando...' : 'Eliminar'}
           </button>
         </div>
-      </div>
-    </div>,
-    document.body
+    </Overlay>
   )
 }

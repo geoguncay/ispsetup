@@ -1,21 +1,18 @@
 import { useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { createPortal } from 'react-dom'
 import { CalendarClock, HandCoins, ReceiptText, X } from 'lucide-react'
 import { errorText, money } from './types'
+import { Overlay } from '@/components/ui/Overlay'
 
 export function Shell({ title, icon, onClose, children }: { title: string; icon: ReactNode; onClose: () => void; children: ReactNode }) {
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" role="dialog" aria-modal="true">
-      <div className="glass-card mx-4 w-full max-w-md animate-fade-in p-6">
+  return (
+      <Overlay overlayProps={{ 'role': 'dialog', 'aria-modal': 'true' }} panelClassName="glass-card mx-4 w-full max-w-md animate-fade-in p-6">
         <div className="mb-4 flex items-center justify-between">
           <h3 className="flex items-center gap-2 text-lg font-semibold text-foreground">{icon}{title}</h3>
           <button onClick={onClose} aria-label="Cerrar" className="rounded p-1 text-muted-foreground hover:text-foreground"><X className="h-4 w-4" /></button>
         </div>
         {children}
-      </div>
-    </div>,
-    document.body,
+    </Overlay>
   )
 }
 

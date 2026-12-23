@@ -1,7 +1,7 @@
 /** Eliminación desde Ajustes: qué hacer con la configuración del equipo y con los datos guardados. */
 import { useState } from 'react'
-import { createPortal } from 'react-dom'
 import { Database, Loader2, Server, Trash2, X } from 'lucide-react'
+import { Overlay } from '@/components/ui/Overlay'
 
 export type DeviceKind = 'router' | 'balanceador' | 'ap'
 
@@ -59,9 +59,8 @@ export function DeviceDeleteDialog({ kind, name, active, pending, error, onClose
     return `${TEXTS[kind].cleanup} ${TEXTS[kind].history}`
   }
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-      <div role="dialog" aria-label={`Eliminar ${kind}`} className="glass-card flex max-h-full w-full max-w-2xl animate-fade-in flex-col overflow-hidden border border-border/50">
+  return (
+      <Overlay overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" panelClassName="glass-card flex max-h-full w-full max-w-2xl animate-fade-in flex-col overflow-hidden border border-border/50" panelProps={{ 'role': 'dialog', 'aria-label': `Eliminar ${kind}` }}>
         <div className="flex shrink-0 items-center justify-between border-b border-border p-5">
           <div>
             <h3 className="text-lg font-semibold text-foreground">Eliminar {kind}</h3>
@@ -135,8 +134,6 @@ export function DeviceDeleteDialog({ kind, name, active, pending, error, onClose
             {pending ? 'Eliminando…' : deletesHistory ? 'Eliminar definitivamente' : choice === 'remove_routeros' ? 'Eliminar configuración' : 'Desactivar'}
           </button>
         </div>
-      </div>
-    </div>,
-    document.body
+    </Overlay>
   )
 }

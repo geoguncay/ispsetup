@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { createPortal } from 'react-dom'
+import { Overlay } from '@/components/ui/Overlay'
 
 export interface BillingConfirmRequest {
   title: string
@@ -43,9 +43,8 @@ function ConfirmBody({ request, onClose, onDone }: Props & { request: BillingCon
     }
   }
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" role="dialog" aria-modal="true">
-      <div className="glass-card mx-4 w-full max-w-sm animate-fade-in p-6">
+  return (
+    <Overlay overlayProps={{ role: 'dialog', 'aria-modal': true }} panelClassName="glass-card mx-4 w-full max-w-sm animate-fade-in p-6">
         <h3 className="mb-2 text-lg font-semibold text-foreground">{request.title}</h3>
         <p className="mb-4 text-sm text-muted-foreground">{request.message}</p>
         {request.withReason && (
@@ -67,8 +66,6 @@ function ConfirmBody({ request, onClose, onDone }: Props & { request: BillingCon
             {pending ? 'Procesando…' : request.confirmLabel}
           </button>
         </div>
-      </div>
-    </div>,
-    document.body,
+    </Overlay>
   )
 }

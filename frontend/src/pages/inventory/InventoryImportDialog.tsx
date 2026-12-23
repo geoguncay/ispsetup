@@ -4,13 +4,13 @@ import { apiDetail } from '@/lib/apiError'
  * Incluye descarga de plantilla CSV, vista previa de datos, y ejecución de importación.
  */
 import { useState, useRef, useCallback } from 'react'
-import { createPortal } from 'react-dom'
 import { useMutation } from '@tanstack/react-query'
 import {
-  X, Upload, Download, FileSpreadsheet, Loader2,
+  Upload, Download, FileSpreadsheet, Loader2,
   CheckCircle2, AlertTriangle, XCircle, FileText, Trash2
 } from 'lucide-react'
 import api from '@/services/api'
+import { Modal } from '@/components/ui/Modal'
 
 interface InventoryImportDialogProps {
   isOpen: boolean
@@ -201,22 +201,16 @@ export function InventoryImportDialog({ isOpen, onClose, onSuccess }: InventoryI
 
   if (!isOpen) return null
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overflow-y-auto">
-      <div className="glass-card w-full max-w-4xl shadow-2xl relative flex flex-col max-h-[90vh]">
-        {/* Header */}
-        <div className="flex items-center justify-between p-5 border-b border-border">
-          <h3 className="text-lg font-bold text-foreground flex items-center gap-2">
-            <FileSpreadsheet className="w-5 h-5 text-brand-400" />
-            <span>Asistente de Importación de  Inventario</span>
-          </h3>
-          <button
-            onClick={handleClose}
-            className="p-1 text-muted-foreground hover:text-foreground hover:bg-secondary/50 rounded-lg transition-all cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+  return (
+    <Modal
+      title={<><FileSpreadsheet className="w-5 h-5 text-brand-400" /><span>Asistente de Importación de  Inventario</span></>}
+      titleAs="h3"
+      titleClassName="text-lg font-bold text-foreground flex items-center gap-2"
+      closeVariant="compact"
+      onClose={handleClose}
+      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overflow-y-auto"
+      panelClassName="glass-card w-full max-w-4xl shadow-2xl relative flex flex-col max-h-[90vh]"
+    >
 
         {/* Steps indicator */}
         <div className="px-5 pt-4">
@@ -488,8 +482,6 @@ export function InventoryImportDialog({ isOpen, onClose, onSuccess }: InventoryI
             </button>
           )}
         </div>
-      </div>
-    </div>,
-    document.body
+    </Modal>
   )
 }

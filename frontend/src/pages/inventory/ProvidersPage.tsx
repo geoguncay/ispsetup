@@ -3,10 +3,10 @@ import { apiDetail } from '@/lib/apiError'
  * ProvidersPage — Gestión de proveedores.
  */
 import { useState } from 'react'
-import { createPortal } from 'react-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { RefreshCw, Search, Truck, Edit2, Trash2, X, Loader2, Save, PlusCircle } from 'lucide-react'
+import { RefreshCw, Search, Truck, Edit2, Trash2, Loader2, Save, PlusCircle } from 'lucide-react'
 import api from '@/services/api'
+import { Modal } from '@/components/ui/Modal'
 
 interface Supplier {
   id: string
@@ -213,22 +213,16 @@ export function ProvidersPage() {
       )}
 
       {/* Form Dialog */}
-      {formOpen && createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overflow-y-auto">
-          <div className="glass-card w-full max-w-lg shadow-2xl relative flex flex-col max-h-[90vh]">
-            {/* Header */}
-            <div className="flex items-center justify-between p-5 border-b border-border">
-              <h3 className="text-lg font-bold text-foreground flex items-center gap-2">
-                <Truck className="w-5 h-5 text-brand-400" />
-                <span>{editingSupplier ? 'Editar Proveedor' : 'Registrar Proveedor'}</span>
-              </h3>
-              <button
-                onClick={() => setFormOpen(false)}
-                className="p-1 text-muted-foreground hover:text-foreground hover:bg-secondary/50 rounded-lg transition-all cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+      {formOpen && (
+        <Modal
+          title={<><Truck className="w-5 h-5 text-brand-400" /><span>{editingSupplier ? 'Editar Proveedor' : 'Registrar Proveedor'}</span></>}
+          titleAs="h3"
+          titleClassName="text-lg font-bold text-foreground flex items-center gap-2"
+          closeVariant="compact"
+          onClose={() => setFormOpen(false)}
+          overlayClassName="{OVER_P4}"
+          panelClassName="glass-card w-full max-w-lg shadow-2xl relative flex flex-col max-h-[90vh]"
+        >
 
             {/* Form Content */}
             <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-4">
@@ -351,9 +345,7 @@ export function ProvidersPage() {
                 </button>
               </div>
             </form>
-          </div>
-        </div>,
-        document.body
+        </Modal>
       )}
     </div>
   )

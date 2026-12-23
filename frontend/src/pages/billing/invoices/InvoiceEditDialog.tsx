@@ -4,12 +4,12 @@ import { apiDetail } from '@/lib/apiError'
  * (monto, periodo, vencimiento y concepto). No aplica a facturas pagadas o anuladas.
  */
 import { useState } from 'react'
-import { createPortal } from 'react-dom'
-import { X, Loader2, Pencil } from 'lucide-react'
+import { Loader2, Pencil } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { formatDateInput } from '@/lib/dueDate'
 import { useDepsChanged } from '@/lib/useDepsChanged'
+import { Modal } from '@/components/ui/Modal'
 
 interface InvoiceEditDialogProps {
   isOpen: boolean
@@ -92,21 +92,16 @@ export function InvoiceEditDialog({ isOpen, onClose, invoice, onSuccess }: Invoi
     editMutation.mutate()
   }
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overflow-y-auto">
-      <div className="glass-card w-full max-w-md shadow-2xl relative flex flex-col max-h-[90vh]">
-        <div className="flex items-center justify-between p-5 border-b border-border">
-          <h3 className="text-lg font-bold text-foreground flex items-center gap-2">
-            <Pencil className="w-5 h-5 text-brand-400" />
-            <span>Editar Factura</span>
-          </h3>
-          <button
-            onClick={onClose}
-            className="p-1 text-muted-foreground hover:text-foreground hover:bg-secondary/50 rounded-lg transition-all cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+  return (
+    <Modal
+      title={<><Pencil className="w-5 h-5 text-brand-400" /><span>Editar Factura</span></>}
+      titleAs="h3"
+      titleClassName="text-lg font-bold text-foreground flex items-center gap-2"
+      closeVariant="compact"
+      onClose={onClose}
+      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overflow-y-auto"
+      panelClassName="glass-card w-full max-w-md shadow-2xl relative flex flex-col max-h-[90vh]"
+    >
 
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-4">
           {errorMsg && (
@@ -200,8 +195,6 @@ export function InvoiceEditDialog({ isOpen, onClose, invoice, onSuccess }: Invoi
             </button>
           </div>
         </form>
-      </div>
-    </div>,
-    document.body
+    </Modal>
   )
 }

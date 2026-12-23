@@ -1,9 +1,9 @@
 import type { ClientResponse } from '@/types/api'
 import { apiDetail } from '@/lib/apiError'
 import React, { useState } from 'react'
-import { createPortal } from 'react-dom'
+import { Modal } from '@/components/ui/Modal'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { X, Loader2 } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import api from '@/services/api'
 import { useAuthStore } from '@/stores/authStore'
 import { offeredPlans } from '@/lib/plans'
@@ -70,18 +70,13 @@ export function ChangePlanDialog({ clientId: id, client, addToast, onClose }: Ch
     changePlanMutation.mutate({ planId: selectedPlanId, mode: client?.plan_activo ? changePlanMode : 'immediate' })
   }
 
-  return createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-          <div className="glass-card w-full max-w-md mx-4 animate-fade-in">
-            <div className="flex items-center justify-between p-5 border-b border-border">
-              <h2 className="text-lg font-semibold text-foreground">Asignar Plan de Internet</h2>
-              <button
-                onClick={onClose}
-                className="text-muted-foreground hover:text-foreground transition-colors"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+  return (
+        <Modal
+          title="Asignar Plan de Internet"
+          onClose={onClose}
+          overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+          panelClassName="glass-card w-full max-w-md mx-4 animate-fade-in"
+        >
 
             <form onSubmit={handleAssignPlan} className="p-5 space-y-4">
               {errorMessage && (
@@ -247,8 +242,6 @@ export function ChangePlanDialog({ clientId: id, client, addToast, onClose }: Ch
                 </button>
               </div>
             </form>
-          </div>
-        </div>,
-        document.body
+        </Modal>
   )
 }

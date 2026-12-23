@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -11,6 +10,7 @@ import { getSystemSettings } from '@/services/systemSettings'
 import type { NetworkFingerprint } from '@/pages/devices/shared/NetworkIdentityPanel'
 import { DeviceAlertsPanel, type DeviceAlertConfig } from '@/pages/devices/shared/DeviceAlertsPanel'
 import { ResourceCombobox } from './ResourceCombobox'
+import { Overlay } from '@/components/ui/Overlay'
 
 const namedResource = z.string().trim().min(1, 'El nombre es obligatorio').max(160)
 const resourceTemplate = namedResource.refine((value) => {
@@ -326,9 +326,8 @@ export function RouterServicesDialog({
     </div>
   )
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div className="glass-card w-full max-w-5xl mx-4 animate-fade-in h-5/6 flex flex-col overflow-hidden">
+  return (
+      <Overlay overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" panelClassName="glass-card w-full max-w-5xl mx-4 animate-fade-in h-5/6 flex flex-col overflow-hidden">
         <div className="flex items-center justify-between border-b border-border p-5 shrink-0">
           <div className="flex items-center gap-3">
             <Settings2 className="h-5 w-5 text-brand-400" />
@@ -635,8 +634,6 @@ export function RouterServicesDialog({
         </form>
         </>
         )}
-      </div>
-    </div>,
-    document.body
+    </Overlay>
   )
 }

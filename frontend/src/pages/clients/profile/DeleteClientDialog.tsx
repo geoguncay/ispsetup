@@ -1,5 +1,5 @@
-import { createPortal } from 'react-dom'
 import { AlertCircle } from 'lucide-react'
+import { Overlay } from '@/components/ui/Overlay'
 
 interface DeleteClientDialogProps {
   clientName: string
@@ -11,9 +11,8 @@ interface DeleteClientDialogProps {
 
 /** Confirmación de eliminación definitiva del cliente. Se monta solo mientras está abierto. */
 export function DeleteClientDialog({ clientName, error: deleteError, isPending, onCancel, onConfirm }: DeleteClientDialogProps) {
-  return createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-          <div className="glass-card p-6 w-full max-w-sm mx-4 animate-fade-in border border-destructive/20">
+  return (
+    <Overlay panelClassName="glass-card p-6 w-full max-w-sm mx-4 animate-fade-in border border-destructive/20">
             <div className="flex items-center gap-2.5 text-destructive mb-3">
               <AlertCircle className="w-6 h-6" />
               <h3 className="text-lg font-semibold">¿Eliminar cliente definitivamente?</h3>
@@ -44,8 +43,6 @@ export function DeleteClientDialog({ clientName, error: deleteError, isPending, 
                 {isPending ? 'Eliminando...' : 'Confirmar'}
               </button>
             </div>
-          </div>
-        </div>,
-    document.body
+    </Overlay>
   )
 }

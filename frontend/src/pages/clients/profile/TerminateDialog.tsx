@@ -5,7 +5,6 @@
  */
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { createPortal } from 'react-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { UserX, X } from 'lucide-react'
 import api from '@/services/api'
@@ -13,6 +12,7 @@ import { useAuthStore } from '@/stores/authStore'
 import { errorText, money } from './billing/types'
 import { billingKey } from './billing/useClientBilling'
 import type { AddToast } from './types'
+import { Overlay } from '@/components/ui/Overlay'
 
 const TERMINATION_REASONS: Record<string, string> = {
   provider_change: 'Cambio de proveedor',
@@ -101,9 +101,8 @@ export function TerminateDialog({ clientId, clientName, onClose, addToast }: {
   const p = preview.data
   const charged = override ? Number(fee || 0) : p?.early_termination_fee ?? 0
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" role="dialog" aria-modal="true">
-      <div className="glass-card mx-4 max-h-[90vh] w-full max-w-lg animate-fade-in overflow-y-auto p-6">
+  return (
+      <Overlay overlayProps={{ 'role': 'dialog', 'aria-modal': 'true' }} panelClassName="glass-card mx-4 max-h-[90vh] w-full max-w-lg animate-fade-in overflow-y-auto p-6">
         <div className="mb-4 flex items-center justify-between">
           <h3 className="flex items-center gap-2 text-lg font-semibold text-foreground">
             <UserX className="h-5 w-5 text-rose-400" /> Dar de baja
@@ -220,9 +219,7 @@ export function TerminateDialog({ clientId, clientName, onClose, addToast }: {
             </button>
           </div>
         </form>
-      </div>
-    </div>,
-    document.body,
+    </Overlay>
   )
 }
 

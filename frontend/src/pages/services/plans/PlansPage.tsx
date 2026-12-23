@@ -3,7 +3,6 @@
  * instalación sugerida, reconexión, impuesto), velocidad y ráfaga, y política de uso justo.
  */
 import { useMemo, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { RefreshCw, Trash2, Edit2, Zap, ArrowDown, ArrowUp, X, PlusCircle, SlidersHorizontal, Gauge, Star, CalendarClock, Wrench } from 'lucide-react'
 import { useForm, type FieldErrors, type Resolver } from 'react-hook-form'
@@ -24,6 +23,7 @@ import { apiError } from '../format'
 import { ApplyChangeDialog } from '../changes/ApplyChangeDialog'
 import { OpenChangeNote } from '../changes/OpenChangeNote'
 import { invalidateChanges, scheduledChanges, useCancelChange, useOpenChanges, type ApplyOptions } from '../changes/changes'
+import { Overlay } from '@/components/ui/Overlay'
 
 interface Plan {
   id: string
@@ -789,9 +789,8 @@ export function PlansPage() {
         </Modal>
       )}
 
-      {dialogOpen && advancedModalOpen && createPortal(
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm overflow-y-auto py-10">
-          <div className="glass-card w-full max-w-2xl mx-4 animate-fade-in my-auto">
+      {dialogOpen && advancedModalOpen && (
+          <Overlay overlayClassName="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm overflow-y-auto py-10" panelClassName="glass-card w-full max-w-2xl mx-4 animate-fade-in my-auto">
             <div className="flex items-center justify-between p-5 border-b border-border">
               <h2 className="text-lg font-semibold text-foreground flex items-center gap-2">
                 <SlidersHorizontal className="w-4.5 h-4.5 text-brand-400" />
@@ -820,9 +819,7 @@ export function PlansPage() {
             <div className="flex gap-3 border-t border-border/50 p-5">
               <button type="button" onClick={() => setAdvancedModalOpen(false)} className="btn-primary flex-1 justify-center">Listo</button>
             </div>
-          </div>
-        </div>,
-        document.body,
+        </Overlay>
       )}
 
       {confirmDelete && (

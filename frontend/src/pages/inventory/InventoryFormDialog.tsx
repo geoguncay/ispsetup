@@ -3,11 +3,11 @@ import { apiDetail } from '@/lib/apiError'
  * InventoryFormDialog — Modal para crear y editar artículos de inventario.
  */
 import React, { useState } from 'react'
-import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { X, Loader2, Save, Package, Edit2, Plus, Check } from 'lucide-react'
 import api from '@/services/api'
 import { useDepsChanged } from '@/lib/useDepsChanged'
+import { Modal } from '@/components/ui/Modal'
 
 interface Supplier {
   id: string
@@ -197,22 +197,16 @@ export function InventoryFormDialog({ isOpen, onClose, item, onSuccess }: Invent
 
   if (!isOpen) return null
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overflow-y-auto">
-      <div className="glass-card w-full max-w-2xl shadow-2xl relative flex flex-col max-h-[90vh]">
-        {/* Header */}
-        <div className="flex items-center justify-between p-5 border-b border-border">
-          <h3 className="text-lg font-bold text-foreground flex items-center gap-2">
-            <Package className="w-5 h-5 text-brand-400" />
-            <span>{item ? 'Editar Artículo' : 'Registrar Artículo'}</span>
-          </h3>
-          <button
-            onClick={onClose}
-            className="p-1 text-muted-foreground hover:text-foreground hover:bg-secondary/50 rounded-lg transition-all cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+  return (
+    <Modal
+      title={<><Package className="w-5 h-5 text-brand-400" /><span>{item ? 'Editar Artículo' : 'Registrar Artículo'}</span></>}
+      titleAs="h3"
+      titleClassName="text-lg font-bold text-foreground flex items-center gap-2"
+      closeVariant="compact"
+      onClose={onClose}
+      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overflow-y-auto"
+      panelClassName="glass-card w-full max-w-2xl shadow-2xl relative flex flex-col max-h-[90vh]"
+    >
 
         {/* Form Content */}
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-4">
@@ -504,8 +498,6 @@ export function InventoryFormDialog({ isOpen, onClose, item, onSuccess }: Invent
             </button>
           </div>
         </form>
-      </div>
-    </div>,
-    document.body
+    </Modal>
   )
 }

@@ -4,11 +4,11 @@
  * vista previa sin errores; sin eso solo se puede guardar.
  */
 import { useState, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Bell, CheckCircle2, Loader2, Shuffle, X, XCircle } from 'lucide-react'
 import api from '@/services/api'
 import { DeviceAlertsPanel } from '@/pages/devices/shared/DeviceAlertsPanel'
+import { Overlay } from '@/components/ui/Overlay'
 import type { ApplyResult, LoadBalancer } from '../types'
 import { BalancingSection, DeviceSection, LanSection, RoutesSection, WanSection } from './WizardSteps'
 import {
@@ -103,9 +103,8 @@ export function BalanceWizard({
 
   const sectionProps = form && device ? { form, device, update } : null
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-      <div role="dialog" aria-label="Asistente de balanceo" className="glass-card w-full max-w-6xl mx-4 h-5/6 flex flex-col overflow-hidden animate-fade-in">
+  return (
+      <Overlay panelClassName="glass-card w-full max-w-6xl mx-4 h-5/6 flex flex-col overflow-hidden animate-fade-in" panelProps={{ 'role': 'dialog', 'aria-label': 'Asistente de balanceo' }}>
         <div className="flex items-center justify-between p-5 border-b border-border shrink-0">
           <h2 className="text-lg font-semibold text-foreground flex items-center gap-2">
             <Shuffle className="w-4.5 h-4.5 text-brand-400" />
@@ -258,9 +257,7 @@ export function BalanceWizard({
         </div>
         </>
         )}
-      </div>
-    </div>,
-    document.body
+    </Overlay>
   )
 }
 

@@ -1,8 +1,8 @@
-import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { formatDateTime } from '@/lib/utils'
 import { useDateFormat, useTimeFormat } from '@/hooks/useDateFormat'
 import type { ScriptRun } from './types'
+import { Overlay } from '@/components/ui/Overlay'
 
 interface ScriptRunDetailDialogProps {
   run: ScriptRun | null
@@ -15,9 +15,8 @@ export function ScriptRunDetailDialog({ run: selectedRun, onClose }: ScriptRunDe
 
   if (!selectedRun) return null
 
-  return createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-          <div className="glass-card w-full max-w-2xl mx-4 animate-fade-in max-h-[80vh] flex flex-col">
+  return (
+          <Overlay panelClassName="glass-card w-full max-w-2xl mx-4 animate-fade-in max-h-[80vh] flex flex-col">
             <div className="flex items-center justify-between p-5 border-b border-border shrink-0">
               <h3 className="text-lg font-semibold text-foreground">Detalle de ejecución</h3>
               <button onClick={() => onClose()} className="text-muted-foreground hover:text-foreground">
@@ -45,8 +44,6 @@ export function ScriptRunDetailDialog({ run: selectedRun, onClose }: ScriptRunDe
                 </div>
               )}
             </div>
-          </div>
-        </div>,
-    document.body
+        </Overlay>
   )
 }

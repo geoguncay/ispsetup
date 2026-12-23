@@ -3,7 +3,6 @@ import { apiDetail } from '@/lib/apiError'
  * SiteFormModal — Modal para crear y editar sitios con mapa interactivo.
  */
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { createPortal } from 'react-dom'
 import { X, MapPin, Loader2, Check, Navigation } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { MapContainer, TileLayer, Marker, useMapEvents, useMap } from 'react-leaflet'
@@ -11,6 +10,7 @@ import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import api from '@/services/api'
 import { useDepsChanged } from '@/lib/useDepsChanged'
+import { Overlay } from '@/components/ui/Overlay'
 
 const markerSvg = `data:image/svg+xml;utf8,${encodeURIComponent(`
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="%2310b981" width="36" height="36">
@@ -155,9 +155,8 @@ export function SiteFormModal({ open, onClose, site, onSaved }: SiteFormModalPro
 
   if (!open) return null
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-      <div className="glass-card w-full max-w-2xl mx-4 animate-fade-in max-h-[90vh] overflow-y-auto">
+  return (
+      <Overlay panelClassName="glass-card w-full max-w-2xl mx-4 animate-fade-in max-h-[90vh] overflow-y-auto">
         {/* Header */}
         <div className="flex items-center justify-between p-5 border-b border-border">
           <div className="flex items-center gap-2">
@@ -291,8 +290,6 @@ export function SiteFormModal({ open, onClose, site, onSaved }: SiteFormModalPro
             </button>
           </div>
         </form>
-      </div>
-    </div>,
-    document.body
+    </Overlay>
   )
 }

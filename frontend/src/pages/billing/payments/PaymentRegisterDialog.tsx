@@ -5,12 +5,12 @@ import { apiDetail } from '@/lib/apiError'
  * o deja como saldo a favor.
  */
 import { useState } from 'react'
-import { createPortal } from 'react-dom'
-import { X, Loader2, DollarSign, FileText, CheckCircle } from 'lucide-react'
+import { Loader2, DollarSign, FileText, CheckCircle } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { usePaymentMethods } from '@/hooks/usePaymentMethods'
 import { useDepsChanged } from '@/lib/useDepsChanged'
+import { Modal } from '@/components/ui/Modal'
 
 interface PaymentRegisterDialogProps {
   isOpen: boolean
@@ -118,22 +118,16 @@ export function PaymentRegisterDialog({
     registerMutation.mutate()
   }
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overflow-y-auto">
-      <div className="glass-card w-full max-w-md shadow-2xl relative flex flex-col max-h-[90vh]">
-        {/* Header */}
-        <div className="flex items-center justify-between p-5 border-b border-border">
-          <h3 className="text-lg font-bold text-foreground flex items-center gap-2">
-            <DollarSign className="w-5 h-5 text-emerald-400" />
-            <span>Registrar Pago Manual</span>
-          </h3>
-          <button
-            onClick={onClose}
-            className="p-1 text-muted-foreground hover:text-foreground hover:bg-secondary/50 rounded-lg transition-all cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+  return (
+    <Modal
+      title={<><DollarSign className="w-5 h-5 text-emerald-400" /><span>Registrar Pago Manual</span></>}
+      titleAs="h3"
+      titleClassName="text-lg font-bold text-foreground flex items-center gap-2"
+      closeVariant="compact"
+      onClose={onClose}
+      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overflow-y-auto"
+      panelClassName="glass-card w-full max-w-md shadow-2xl relative flex flex-col max-h-[90vh]"
+    >
 
         {/* Content */}
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-5">
@@ -288,8 +282,6 @@ export function PaymentRegisterDialog({
             </button>
           </div>
         </form>
-      </div>
-    </div>,
-    document.body
+    </Modal>
   )
 }

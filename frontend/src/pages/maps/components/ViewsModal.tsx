@@ -2,7 +2,6 @@
  * ViewsModal — Gestor de vistas y presentaciones guardadas (por zona, torre, proyecto o red completa).
  */
 import { useState } from 'react'
-import { createPortal } from 'react-dom'
 import { Bookmark, Check, Plus, Star, Trash2, X } from 'lucide-react'
 import {
   makeNodeKey,
@@ -14,6 +13,7 @@ import {
 } from '../types'
 import type { MapViewPayload } from '../hooks/useMapViews'
 import { extractApiError } from '../utils/mapHelpers'
+import { Overlay } from '@/components/ui/Overlay'
 
 interface Props {
   open: boolean
@@ -91,9 +91,8 @@ export function ViewsModal({
     }
   }
 
-  return createPortal(
-    <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/65 backdrop-blur-sm p-4">
-      <div className="glass-card w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden animate-fade-in">
+  return (
+      <Overlay overlayClassName="fixed inset-0 z-[1000] flex items-center justify-center bg-black/65 backdrop-blur-sm p-4" panelClassName="glass-card w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden animate-fade-in">
         <div className="flex items-center justify-between border-b border-border p-5">
           <div className="flex items-center gap-2">
             <Bookmark className="h-5 w-5 text-brand-400" />
@@ -312,8 +311,6 @@ export function ViewsModal({
             )}
           </div>
         </div>
-      </div>
-    </div>,
-    document.body,
+    </Overlay>
   )
 }

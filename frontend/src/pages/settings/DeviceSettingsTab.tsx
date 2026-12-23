@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Loader2, MapPin, Plus, Edit2, Trash2, Radio, Shuffle, Save,
@@ -13,6 +12,7 @@ import {
 import { saveButtonClass } from '@/lib/utils'
 import { SiteFormModal, type SiteItem } from '@/components/SiteFormModal'
 import { DeviceList } from './DeviceList'
+import { Overlay } from '@/components/ui/Overlay'
 
 type StatusSetter = (msg: { type: 'success' | 'error'; text: string } | null) => void
 
@@ -261,9 +261,8 @@ export function RouterSettingsTab({ setStatusMessage }: { setStatusMessage: Stat
       />
 
       {/* ── Modal: Confirmar eliminación de sitio ─────────────────────────── */}
-      {confirmDeleteSite && createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-          <div className="glass-card p-6 w-full max-w-sm mx-4 animate-fade-in space-y-4">
+      {confirmDeleteSite && (
+        <Overlay panelClassName="glass-card p-6 w-full max-w-sm mx-4 animate-fade-in space-y-4">
             <div className="flex items-start gap-3">
               <div className="p-2 bg-destructive/10 text-destructive rounded-lg shrink-0">
                 <Trash2 className="w-5 h-5" />
@@ -301,9 +300,7 @@ export function RouterSettingsTab({ setStatusMessage }: { setStatusMessage: Stat
                 )}
               </button>
             </div>
-          </div>
-        </div>,
-        document.body
+        </Overlay>
       )}
     </div>
   )

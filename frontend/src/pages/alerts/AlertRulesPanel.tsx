@@ -4,7 +4,6 @@
  * Se evalúan cada minuto; una regla sin canales solo registra el historial.
  */
 import { useState } from 'react'
-import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Activity, Archive, Cpu, Database, Edit2, Gauge, HardDrive, Loader2, MemoryStick, PlusCircle, Radio, RadioTower,
@@ -26,6 +25,7 @@ import {
   type AlertRuleWrite,
 } from '@/services/alerts'
 import { cn } from '@/lib/utils'
+import { Modal } from '@/components/ui/Modal'
 
 interface RouterOption {
   id: string
@@ -200,13 +200,12 @@ function RuleFormModal({
   const selectedRouter = routers.find((r) => r.id === form.router_id)
   const info = RULE_TYPE_INFO[form.rule_type]
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm overflow-y-auto py-10">
-      <div className="glass-card w-full max-w-xl mx-4 animate-fade-in my-auto">
-        <div className="flex items-center justify-between p-5 border-b border-border">
-          <h2 className="text-lg font-semibold text-foreground">{initial ? `Editar: ${initial.name}` : 'Nueva regla de alerta'}</h2>
-          <button onClick={onClose} className="text-muted-foreground hover:text-foreground transition-colors"><X className="w-5 h-5" /></button>
-        </div>
+  return (
+    <Modal
+      title={initial ? `Editar: ${initial.name}` : 'Nueva regla de alerta'}
+      onClose={onClose}
+      panelClassName="glass-card w-full max-w-xl mx-4 animate-fade-in my-auto"
+    >
 
         <form
           onSubmit={(e) => { e.preventDefault(); setError(null); saveMutation.mutate() }}
@@ -353,9 +352,7 @@ function RuleFormModal({
             </button>
           </div>
         </form>
-      </div>
-    </div>,
-    document.body,
+    </Modal>
   )
 }
 

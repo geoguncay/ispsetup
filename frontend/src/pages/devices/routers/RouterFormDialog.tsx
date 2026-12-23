@@ -3,7 +3,6 @@ import { apiDetail } from '@/lib/apiError'
  * RouterFormDialog — Modal para crear y editar routers con test de conexión y mapa interactivo.
  */
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { createPortal } from 'react-dom'
 import { useForm, Resolver } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -19,6 +18,7 @@ import { AccessTypeBadge, DraftNetworkIdentityPanel, NetworkIdentityPanel, type 
 import { TopologyTab } from '@/pages/devices/routers/profile/tabs/TopologyTab'
 import type { InterfaceRates } from '@/pages/devices/routers/profile/topologyTypes'
 import { getZeroTierSettings, getZeroTierMembers } from '@/services/zerotier'
+import { Overlay } from '@/components/ui/Overlay'
 
 // Icono personalizado SVG de Leaflet para evitar problemas de rutas de Vite (Color Violeta para Routers)
 const markerSvg = `data:image/svg+xml;utf8,${encodeURIComponent(`
@@ -570,9 +570,8 @@ export function RouterFormDialog({ open, onClose, router, initialTab = 'device',
 
   const mapCenter: [number, number] = latVal && lngVal ? [latVal, lngVal] : DEFAULT_CENTER
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-      <div className="glass-card w-full max-w-6xl mx-4 animate-fade-in h-5/6 flex flex-col overflow-hidden">
+  return (
+      <Overlay panelClassName="glass-card w-full max-w-6xl mx-4 animate-fade-in h-5/6 flex flex-col overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between p-5 border-b border-border shrink-0">
           <div>
@@ -1265,8 +1264,6 @@ export function RouterFormDialog({ open, onClose, router, initialTab = 'device',
             </div>
           </div>
         </form>
-      </div>
-    </div>,
-    document.body
+    </Overlay>
   )
 }
