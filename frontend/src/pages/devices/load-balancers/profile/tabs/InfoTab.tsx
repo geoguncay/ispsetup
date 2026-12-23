@@ -9,7 +9,8 @@ import { OverviewCards } from '../info/OverviewCards'
 import { WanSummaryCard } from '../info/WanSummaryCard'
 import { LanSummaryCard } from '../info/LanSummaryCard'
 import { DownstreamRoutersCard } from '../info/DownstreamRoutersCard'
-import { RecentActivityCard } from '../info/RecentActivityCard'
+import { RecentActivityCard } from '@/pages/devices/shared/RecentActivityCard'
+import { useHistoryRows } from '../historyRows'
 
 const markerSvg = `data:image/svg+xml;utf8,${encodeURIComponent(`
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="%23f59e0b" width="38" height="38">
@@ -36,6 +37,7 @@ interface InfoTabProps {
 
 /** Información del balanceador: resumen, conexión y ubicación, enlaces WAN y LAN, routers conectados y actividad reciente. */
 export function InfoTab({ lb, interfaces, pollingPaused, isAdmin, onEditLocation, onEditTopology, onSelectTab }: InfoTabProps) {
+  const historyRows = useHistoryRows(lb.id, pollingPaused)
   return (
     <div className="space-y-6">
         <OverviewCards lb={lb} interfaces={interfaces} pollingPaused={pollingPaused} onSelectTab={onSelectTab} />
@@ -160,7 +162,7 @@ export function InfoTab({ lb, interfaces, pollingPaused, isAdmin, onEditLocation
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <DownstreamRoutersCard lbId={lb.id} pollingPaused={pollingPaused} onOpenTopology={() => onSelectTab('topologia')} />
-          <RecentActivityCard lbId={lb.id} pollingPaused={pollingPaused} onOpenHistory={() => onSelectTab('historial')} />
+          <RecentActivityCard rows={historyRows} onOpenHistory={() => onSelectTab('historial')} />
         </div>
     </div>
   )

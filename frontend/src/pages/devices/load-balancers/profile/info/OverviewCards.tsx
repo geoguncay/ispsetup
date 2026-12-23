@@ -1,7 +1,7 @@
-import type { ReactNode } from 'react'
 import { Activity, Cog, Network, Router as RouterIcon } from 'lucide-react'
 import { formatSpeed } from '@/components/charts/TrafficChart'
 import { formatDuration } from '@/pages/devices/shared/formatDuration'
+import { OverviewCard as Card, OverviewLine as Line, availabilityColor } from '@/pages/devices/shared/OverviewCard'
 import { hasPendingChanges } from '../pendingChanges'
 import type { LbInterface, LbProfileTab, LoadBalancer } from '../types'
 import { useLbOverview } from './useLbOverview'
@@ -11,35 +11,6 @@ interface OverviewCardsProps {
   interfaces: LbInterface[]
   pollingPaused: boolean
   onSelectTab: (tab: LbProfileTab) => void
-}
-
-function Card({ title, icon, children, onClick }: { title: string; icon: ReactNode; children: ReactNode; onClick?: () => void }) {
-  const body = (
-    <>
-      <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-        {icon}{title}
-      </div>
-      <div className="mt-2 space-y-1">{children}</div>
-    </>
-  )
-  return onClick ? (
-    <button type="button" onClick={onClick} className="glass-card p-4 text-left transition-colors hover:bg-secondary/40">{body}</button>
-  ) : (
-    <div className="glass-card p-4">{body}</div>
-  )
-}
-
-const Line = ({ label, value }: { label: string; value: ReactNode }) => (
-  <p className="flex items-baseline justify-between gap-3 text-xs">
-    <span className="text-muted-foreground">{label}</span>
-    <span className="font-mono text-foreground">{value}</span>
-  </p>
-)
-
-function availabilityColor(value: number | null | undefined): string {
-  if (value === null || value === undefined) return 'text-muted-foreground'
-  if (value >= 99.5) return 'text-emerald-400'
-  return value >= 95 ? 'text-amber-400' : 'text-red-400'
 }
 
 /** Cuatro vistazos del balanceador: conexión, enlaces WAN, routers conectados y configuración. */

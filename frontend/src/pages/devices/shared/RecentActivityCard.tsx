@@ -1,22 +1,22 @@
 import { ClipboardList } from 'lucide-react'
-import { KIND_CLASSES, KIND_LABELS, useHistoryRows } from '../historyRows'
+import { KIND_CLASSES, KIND_LABELS, type HistoryRow } from './deviceHistory'
 
 const LIMIT = 6
 
-/** Últimos eventos del balanceador (conexión, puertos y scripts): atajo al Historial. */
-export function RecentActivityCard({ lbId, pollingPaused, onOpenHistory }: { lbId: string; pollingPaused: boolean; onOpenHistory: () => void }) {
-  const rows = useHistoryRows(lbId, pollingPaused).slice(0, LIMIT)
+/** Últimos eventos del equipo (routers, balanceadores): atajo a su pestaña Historial. */
+export function RecentActivityCard({ rows, onOpenHistory }: { rows: HistoryRow[]; onOpenHistory: () => void }) {
+  const latest = rows.slice(0, LIMIT)
   return (
     <section className="glass-card p-5 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <h3 className="flex items-center gap-2 text-sm font-semibold text-brand-400"><ClipboardList className="h-4 w-4" /> Actividad reciente</h3>
         <button type="button" onClick={onOpenHistory} className="text-xs text-brand-400 hover:underline">Ver historial</button>
       </div>
-      {rows.length === 0 ? (
-        <p className="py-4 text-center text-xs text-muted-foreground">Todavía no hay eventos de este balanceador.</p>
+      {latest.length === 0 ? (
+        <p className="py-4 text-center text-xs text-muted-foreground">Todavía no hay eventos.</p>
       ) : (
         <ul className="divide-y divide-border/30">
-          {rows.map((row) => (
+          {latest.map((row) => (
             <li key={row.key} className="flex items-start justify-between gap-3 py-2">
               <div className="min-w-0 space-y-0.5">
                 <div className="flex flex-wrap items-center gap-2">
@@ -27,7 +27,7 @@ export function RecentActivityCard({ lbId, pollingPaused, onOpenHistory }: { lbI
                 {row.details[0] && <p className="truncate text-[11px] text-muted-foreground">{row.details[0]}</p>}
               </div>
               <p className="shrink-0 font-mono text-[11px] text-muted-foreground">
-                {new Date(row.at).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                {row.dateLabel ?? new Date(row.at).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
               </p>
             </li>
           ))}

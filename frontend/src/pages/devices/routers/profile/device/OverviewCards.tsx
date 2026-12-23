@@ -1,9 +1,9 @@
-import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Activity, Cpu, RefreshCw, Users } from 'lucide-react'
 import api from '@/services/api'
 import { formatMoney } from '@/pages/dashboard/format'
 import { formatDuration } from '@/pages/devices/shared/formatDuration'
+import { OverviewCard as Card, OverviewLine as Line, availabilityColor } from '@/pages/devices/shared/OverviewCard'
 import type { RouterProfileTab } from '../types'
 import type { CommercialStats, RouterResources, RouterStats } from '../statistics/statsTypes'
 
@@ -14,36 +14,7 @@ interface OverviewCardsProps {
   onSelectTab: (tab: RouterProfileTab) => void
 }
 
-function Card({ title, icon, children, onClick }: { title: string; icon: ReactNode; children: ReactNode; onClick?: () => void }) {
-  const body = (
-    <>
-      <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-        {icon}{title}
-      </div>
-      <div className="mt-2 space-y-1">{children}</div>
-    </>
-  )
-  return onClick ? (
-    <button type="button" onClick={onClick} className="glass-card p-4 text-left transition-colors hover:bg-secondary/40">{body}</button>
-  ) : (
-    <div className="glass-card p-4">{body}</div>
-  )
-}
-
-const Line = ({ label, value }: { label: string; value: ReactNode }) => (
-  <p className="flex items-baseline justify-between gap-3 text-xs">
-    <span className="text-muted-foreground">{label}</span>
-    <span className="font-mono text-foreground">{value}</span>
-  </p>
-)
-
 const percent = (value: number | null | undefined) => (value === null || value === undefined ? '—' : `${value}%`)
-
-function availabilityColor(value: number | null | undefined): string {
-  if (value === null || value === undefined) return 'text-muted-foreground'
-  if (value >= 99.5) return 'text-emerald-400'
-  return value >= 95 ? 'text-amber-400' : 'text-red-400'
-}
 
 /** Cuatro vistazos del router: conexión, equipo, clientes y operaciones pendientes. */
 export function OverviewCards({ routerId, router, pollingPaused, onSelectTab }: OverviewCardsProps) {

@@ -8,7 +8,7 @@ import { PlanMixCard } from '../statistics/PlanMixCard'
 import { UpgradeCandidatesCard } from '../statistics/UpgradeCandidatesCard'
 import { InactiveClientsCard } from '../statistics/InactiveClientsCard'
 import { HealthSummaryCards } from '../statistics/SummaryCards'
-import { OutagesCard } from '../statistics/OutagesCard'
+import { RouterOutagesCard } from '../statistics/RouterOutagesCard'
 
 interface StatsTabProps {
   routerId: string | undefined
@@ -75,7 +75,7 @@ export function StatsTab({ routerId, router, allClients, pollingPaused }: StatsT
 
       <ResourcesCard data={resources} period={period} />
 
-      <OutagesCard availability={stats?.availability} periodLabel={periodLabel} />
+      <RouterOutagesCard availability={stats?.availability} periodLabel={periodLabel} />
 
       <h2 className="pt-2 text-sm font-semibold text-foreground">Análisis comercial</h2>
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">

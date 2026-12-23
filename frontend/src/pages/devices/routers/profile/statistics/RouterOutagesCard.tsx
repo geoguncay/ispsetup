@@ -3,7 +3,7 @@ import { formatDuration } from '@/pages/devices/shared/formatDuration'
 import type { RouterStats } from './statsTypes'
 
 /** Caídas recientes del router en el periodo, con su duración. */
-export function OutagesCard({ availability, periodLabel }: { availability: RouterStats['availability'] | undefined; periodLabel: string }) {
+export function RouterOutagesCard({ availability, periodLabel }: { availability: RouterStats['availability'] | undefined; periodLabel: string }) {
   const outages = availability?.recent_outages ?? []
   const moment = (iso: string) => new Date(iso).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
   return (

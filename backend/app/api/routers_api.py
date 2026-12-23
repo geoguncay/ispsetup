@@ -3,7 +3,7 @@ Endpoints CRUD de routers.
 """
 import uuid
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy.exc import IntegrityError
 
 from app.core.deps import AdminOnly, AdminOrTechnician, CurrentUser, DBSession
@@ -275,6 +275,34 @@ async def get_router(router_id: uuid.UUID, db: DBSession, _: CurrentUser) -> dic
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
     cached = await get_cached_router_status(str(r.id))
     return _enrich_with_status(r, cached)
+
+
+@router.get("/{router_id}/connection-events")
+def list_router_connection_events(
+    router_id: uuid.UUID,
+    db: DBSession,
+    _: CurrentUser,
+    limit: int = Query(100, ge=1, le=500),
+) -> list[dict]:
+    """Historial de conexión y desconexión del router (más recientes primero). Visible para cualquier usuario."""
+    r = db.get(Router, router_id)
+    if not r:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Router no encontrado")
+    rows = (
+        db.query(AuditLog)
+        .filter(
+            AuditLog.entity_type == "Router",
+            AuditLog.entity_id == str(router_id),
+            AuditLog.action.in_([AuditAction.GATEWAY_ONLINE, AuditAction.GATEWAY_OFFLINE]),
+        )
+        .order_by(AuditLog.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    return [
+        {"id": str(row.id), "action": row.action, "detail": row.detail or {}, "created_at": row.created_at.isoformat()}
+        for row in rows
+    ]
 
 
 @router.put("/{router_id}", response_model=RouterRead)

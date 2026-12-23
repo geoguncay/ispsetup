@@ -6,7 +6,7 @@ import { PaginationBar } from './PaginationBar'
 import { HistoryTimeline } from './HistoryTimeline'
 import type { TimeRange } from '@/components/TimelineBars'
 import { formatClock } from '@/pages/notifications/notificationFormat'
-import { KIND_CLASSES, KIND_LABELS, dropRedundantConnectionRows, rowTime, type HistoryKind, type HistoryRow } from './deviceHistory'
+import { KIND_CLASSES, KIND_LABELS, rowTime, type HistoryKind, type HistoryRow } from './deviceHistory'
 
 const PAGE_SIZE = 10
 const KIND_ORDER: HistoryKind[] = ['conexion', 'configuracion', 'cliente', 'alerta', 'puerto', 'script', 'log']
@@ -67,7 +67,7 @@ export function DeviceHistoryTable({ rows, loading = false, emptyText }: DeviceH
   const [range, setRange] = useState<TimeRange | null>(null)
 
   const sorted = useMemo(
-    () => dropRedundantConnectionRows(rows).sort((a, b) => rowTime(b) - rowTime(a)),
+    () => [...rows].sort((a, b) => rowTime(b) - rowTime(a)),
     [rows],
   )
   const inRange = range

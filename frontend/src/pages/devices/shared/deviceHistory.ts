@@ -82,25 +82,6 @@ export function connectionEvent(action: string): { event: { label: string; class
  */
 export const HIDDEN_AUDIT_ACTIONS = new Set(['ALERT_SENT'])
 
-/** Alertas de caída: describen el mismo hecho que una fila de conexión y no deben repetirse. */
-const CONNECTIVITY_ALERT_TYPES = new Set(['router_down', 'lb_down', 'ap_down'])
-
-/**
- * Quita las filas de conexión que repiten una alerta de caída (o recuperación) del mismo equipo.
- * La alerta se conserva porque tiene severidad, duración y revisión. Se consideran el mismo hecho
- * si ocurren dentro de `PAIR_WINDOW_MS`: la alerta de AP se abre tras su tiempo de espera, de ahí la ventana.
- */
-const PAIR_WINDOW_MS = 30 * 60_000
-
-export function dropRedundantConnectionRows(rows: HistoryRow[]): HistoryRow[] {
-  const alerts = rows.filter((row) => row.kind === 'alerta' && row.connectivity)
-  return rows.filter((row) => {
-    if (row.kind !== 'conexion' || !row.connectivity) return true
-    const t = rowTime(row)
-    return !alerts.some((alert) => alert.connectivity === row.connectivity && Math.abs(rowTime(alert) - t) <= PAIR_WINDOW_MS)
-  })
-}
-
 // ── Alertas ──────────────────────────────────────────────────────────────
 
 const SEVERITY_EVENT: Record<AlertSeverity, { label: string; className: string }> = {
@@ -123,7 +104,6 @@ export function stripHtml(value: string): string {
 
 function alertRows(alert: AlertEvent): HistoryRow[] {
   const details = [alert.title, ...(alert.message ? stripHtml(alert.message).split('\n').filter((line) => line.trim()) : [])]
-  const connectivity = CONNECTIVITY_ALERT_TYPES.has(alert.alert_type)
   const rows: HistoryRow[] = [{
     key: `a-${alert.id}`,
     kind: 'alerta',
@@ -131,7 +111,6 @@ function alertRows(alert: AlertEvent): HistoryRow[] {
     event: SEVERITY_EVENT[alert.severity] ?? SEVERITY_EVENT.info,
     details,
     by: alert.reviewed_by ?? alert.acknowledged_by ?? 'Sistema',
-    connectivity: connectivity ? 'down' : undefined,
   }]
   if (alert.resolved_at) {
     rows.push({
@@ -141,7 +120,6 @@ function alertRows(alert: AlertEvent): HistoryRow[] {
       event: { label: 'Alerta resuelta', className: OK_CLASS },
       details: [alert.title],
       by: 'Sistema',
-      connectivity: connectivity ? 'up' : undefined,
     })
   }
   return rows
@@ -149,13 +127,14 @@ function alertRows(alert: AlertEvent): HistoryRow[] {
 
 /** Alertas del equipo (activas y resueltas) convertidas en filas del historial. */
 /**
- * Alertas que el historial no muestra porque ya aparecen como filas de Conexión:
- * - "Degradado (WAN caída)" se reemplaza por una fila por cada WAN que cae o vuelve (balanceadores).
- * - "Fuera de línea" de un router se reemplaza por sus filas Conectado / Desconectado de la auditoría.
+ * Alertas que el historial no muestra, porque la misma caída ya aparece como otra fila:
+ * - Caídas de router, balanceador y AP: se muestran como Conexión / Desconectado (auditoría o eventos de conexión).
+ * - Balanceadores: "Degradado" y "Failover" se reemplazan por una fila por cada WAN que cae o vuelve.
+ * La alerta sigue en la página de Notificaciones.
  */
-const HIDDEN_ALERT_TYPES = new Set(['wan_degraded'])
+const HIDDEN_ALERT_TYPES = new Set(['router_down', 'lb_down', 'ap_down'])
 const HIDDEN_ALERT_TYPES_BY_ENTITY: Record<string, Set<string>> = {
-  Router: new Set(['router_down']),
+  LoadBalancer: new Set(['wan_degraded', 'wan_failover']),
 }
 
 function isHiddenAlert(alert: AlertEvent, entityType: string): boolean {
