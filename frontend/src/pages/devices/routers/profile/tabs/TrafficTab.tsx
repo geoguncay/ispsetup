@@ -244,6 +244,8 @@ export function TrafficTab({
           uploadBps={wanRates?.up ?? null}
           capacityDownMbps={router?.bandwidth_down}
           capacityUpMbps={router?.bandwidth_up}
+          peakDownBps={peak('rx_rate')}
+          peakUpBps={peak('tx_rate')}
         />
       </div>
 

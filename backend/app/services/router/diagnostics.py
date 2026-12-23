@@ -228,15 +228,38 @@ def run_torch(api, interface: str, seconds: int = 5, ip_filter: str | None = Non
 # Interfaces y estado de una IP
 # ---------------------------------------------------------------------------------------------
 
+_RATE_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([GMK]?)bps", re.IGNORECASE)
+_RATE_TO_MBPS = {"G": 1000.0, "M": 1.0, "K": 0.001, "": 1.0}
+
+
+def parse_rate_mbps(raw) -> int | None:
+    """Convierte la velocidad de RouterOS ('1Gbps', '100Mbps', '2.5Gbps') a Mbps. None si no se reconoce."""
+    match = _RATE_RE.match(str(raw or ""))
+    if not match:
+        return None
+    mbps = round(float(match.group(1)) * _RATE_TO_MBPS[match.group(2).upper()])
+    return int(mbps) if mbps > 0 else None
+
+
 def list_interfaces(api) -> list[dict]:
+    # La velocidad de enlace (p. ej. 1Gbps) solo existe en los puertos ethernet; el resto queda en None.
+    link_speeds: dict[str, int | None] = {}
+    try:
+        for row in api.path("/interface/ethernet"):
+            link_speeds[row.get("name")] = parse_rate_mbps(row.get("rate"))
+    except Exception:  # el router puede no exponer el submenú ethernet; la lista básica sigue sirviendo
+        link_speeds = {}
+
     out = []
     for row in api.path("/interface"):
+        name = row.get("name")
         out.append({
-            "name": row.get("name"),
+            "name": name,
             "type": row.get("type"),
             "running": str(row.get("running")).lower() in ("true", "yes"),
             "disabled": str(row.get("disabled")).lower() in ("true", "yes"),
             "comment": row.get("comment") or None,
+            "speed_mbps": link_speeds.get(name),
         })
     return [i for i in out if i["name"]]
 

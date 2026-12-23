@@ -48,7 +48,6 @@ interface MetricConfig {
   label: string
   unit: string
   lines: Array<{ key: keyof DeviceResourcePoint; label: string; color: string }>
-  domain?: [number, number]
 }
 
 function metricsFor(kind: 'router' | 'load_balancer'): MetricConfig[] {
@@ -57,7 +56,6 @@ function metricsFor(kind: 'router' | 'load_balancer'): MetricConfig[] {
       id: 'cpu',
       label: 'CPU',
       unit: '%',
-      domain: [0, 100],
       lines: [
         { key: 'cpu_avg', label: 'Promedio', color: '#22d3ee' },
         { key: 'cpu_max', label: 'Máximo', color: '#f59e0b' },
@@ -67,7 +65,6 @@ function metricsFor(kind: 'router' | 'load_balancer'): MetricConfig[] {
       id: 'memory',
       label: 'Memoria',
       unit: '%',
-      domain: [0, 100],
       lines: [{ key: 'memory_pct', label: 'En uso', color: '#a78bfa' }],
     },
     {
@@ -105,6 +102,30 @@ const PERIOD_MS: Record<DeviceStatsPeriod, number> = {
 }
 
 const show = (value: number | null | undefined, unit: string) => (value === null || value === undefined ? '—' : `${value}${unit}`)
+
+/**
+ * Dominio del eje Y ajustado a los valores que se muestran (con un margen),
+ * en lugar de un rango fijo. Devuelve undefined si no hay valores.
+ */
+function fitDomain(rows: DeviceResourcePoint[], keys: Array<keyof DeviceResourcePoint>): [number, number] | undefined {
+  let min = Infinity
+  let max = -Infinity
+  for (const row of rows) {
+    for (const key of keys) {
+      const value = row[key]
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        if (value < min) min = value
+        if (value > max) max = value
+      }
+    }
+  }
+  if (!Number.isFinite(min) || !Number.isFinite(max)) return undefined
+  const pad = Math.max((max - min) * 0.1, 1)
+  let low = Math.floor(min - pad)
+  const high = Math.ceil(max + pad)
+  if (min >= 0 && low < 0) low = 0
+  return [low, Math.max(high, low + 1)]
+}
 
 function buildFullResourceRows(
   series: DeviceResourcePoint[],
@@ -172,6 +193,7 @@ export function ResourcesCard({ data, period, kind = 'router' }: ResourcesCardPr
 
   const rows = buildFullResourceRows(series, binSeconds, period)
   const hasPoints = rows.some((row) => config.lines.some((line) => row[line.key] !== null))
+  const yDomain = fitDomain(rows, config.lines.map((line) => line.key)) ?? (['auto', 'auto'] as const)
   const domainStart = rows[0]?.time ?? Date.now() - PERIOD_MS[period]
   const domainEnd = rows[rows.length - 1]?.time ?? Date.now()
   const formatTick = (time: number) =>
@@ -241,7 +263,7 @@ export function ResourcesCard({ data, period, kind = 'router' }: ResourcesCardPr
                   <XAxis dataKey="time" type="number" scale="time" domain={[domainStart, domainEnd]} tickFormatter={formatTick}
                     tickLine={false} axisLine={false} minTickGap={32}
                     tick={{ fontSize: 9, fill: 'rgba(255, 255, 255, 0.45)', fontFamily: 'monospace' }} />
-                  <YAxis width={44} domain={config.domain ?? ['auto', 'auto']} allowDecimals={false} tickLine={false} axisLine={false}
+                  <YAxis width={44} domain={yDomain} allowDecimals={false} tickLine={false} axisLine={false}
                     tickFormatter={(value) => `${value}${config.unit}`}
                     tick={{ fontSize: 9, fill: 'rgba(255, 255, 255, 0.45)', fontFamily: 'monospace' }} />
                   <Tooltip

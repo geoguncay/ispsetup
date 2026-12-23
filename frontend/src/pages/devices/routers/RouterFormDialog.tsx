@@ -127,6 +127,14 @@ interface RouterFormDialogProps {
   onDelete?: (id: string) => void
 }
 
+/** Interfaz del router tal como la reporta ISPSETUP; speed_mbps = velocidad de enlace (solo puertos ethernet). */
+export interface DetectedInterface {
+  name: string
+  type?: string | null
+  running?: boolean
+  speed_mbps?: number | null
+}
+
 interface TestResult {
   success: boolean
   message: string
@@ -137,6 +145,7 @@ interface TestResult {
   management_interface?: string | null
   detected_access_type?: string | null
   lan_candidates?: LanCandidate[]
+  interfaces?: DetectedInterface[]
 }
 
 type CapacityUnit = 'Gbps' | 'Mbps'
@@ -145,6 +154,10 @@ function mbpsToCapacity(mbps: number | null | undefined, fallbackValue = ''): { 
   if (!mbps || mbps <= 0) return { value: fallbackValue, unit: 'Gbps' }
   if (mbps >= 1000 && mbps % 100 === 0) return { value: String(mbps / 1000), unit: 'Gbps' }
   return { value: String(mbps), unit: 'Mbps' }
+}
+
+function formatLinkSpeed(mbps: number): string {
+  return mbps >= 1000 ? `${Number((mbps / 1000).toFixed(2))} Gbps` : `${mbps} Mbps`
 }
 
 function capacityToMbps(raw: string, unit: CapacityUnit): number {
@@ -193,6 +206,15 @@ export function RouterFormDialog({ open, onClose, router, initialTab = 'device',
     enabled: open,
   })
   const ztConfigured = Boolean(ztSettings?.zt_network_id && ztSettings?.zt_api_token_set)
+
+  // Interfaces del router ya guardado (la prueba de conexión aporta las de un router nuevo o editado).
+  const { data: savedInterfaces = [] } = useQuery<DetectedInterface[]>({
+    queryKey: ['router-interfaces', router?.id],
+    queryFn: async () => (await api.get(`/routers/${router!.id}/interfaces`)).data,
+    enabled: open && Boolean(router?.id),
+    retry: false,
+    refetchOnWindowFocus: false,
+  })
 
   const { data: ztMembers = [], isLoading: isLoadingZtMembers } = useQuery({
     queryKey: ['zerotier-members'],
@@ -250,8 +272,19 @@ export function RouterFormDialog({ open, onClose, router, initialTab = 'device',
     setMapFlyTarget(null)
   }
 
+  // El formulario se inicializa solo al abrirse (o al cambiar de router). Sin este guardia, cada
+  // refresco del objeto `router` (polling o foco de ventana) reiniciaba todos los campos.
+  const initKeyRef = useRef<string | null>(null)
   useEffect(() => {
-    if (open) {
+    if (!open) {
+      initKeyRef.current = null
+      return
+    }
+    const initKey = `${router?.id ?? 'new'}|${initialTab}`
+    if (initKeyRef.current === initKey) return
+    initKeyRef.current = initKey
+
+    {
       setTab(initialTab)
       setTestResult(null)
       setShowPassword(false)
@@ -326,6 +359,20 @@ export function RouterFormDialog({ open, onClose, router, initialTab = 'device',
       }
     }
   }, [open, router, initialTab, reset, setValue, handleGetLocation])
+
+  // Interfaces a ofrecer: las de la última prueba de conexión, o las del router guardado.
+  const detectedInterfaces = testResult?.interfaces?.length ? testResult.interfaces : savedInterfaces
+
+  // Si la interfaz WAN elegida tiene velocidad de enlace, usarla como capacidad de descarga y subida.
+  const applyWanSpeed = (name: string, interfaces: DetectedInterface[] = detectedInterfaces) => {
+    const speed = interfaces.find((iface) => iface.name === name.trim())?.speed_mbps
+    if (!speed) return
+    const capacity = mbpsToCapacity(speed)
+    setDownCapacity(capacity.value)
+    setDownUnit(capacity.unit)
+    setUpCapacity(capacity.value)
+    setUpUnit(capacity.unit)
+  }
 
   // Site mutations
   const createSiteMutation = useMutation({
@@ -439,6 +486,7 @@ export function RouterFormDialog({ open, onClose, router, initialTab = 'device',
     try {
       const { data } = await api.post('/routers/test-connection', testPayload)
       setTestResult(data)
+      if (data.success) applyWanSpeed(getValues('default_wan_interface') ?? '', data.interfaces ?? [])
     } catch (err) {
       const errorResponse = err as { response?: { data?: { detail?: string } } }
       const errMsg = errorResponse?.response?.data?.detail || 'Error al contactar el servidor'
@@ -933,13 +981,37 @@ export function RouterFormDialog({ open, onClose, router, initialTab = 'device',
                         <label htmlFor="router-default-wan" className="block text-sm font-medium text-foreground mb-1.5">
                           Default WAN Interface
                         </label>
-                        <input
-                          id="router-default-wan"
-                          type="text"
-                          placeholder="ether1"
-                          {...register('default_wan_interface')}
-                          className="input-field font-mono"
-                        />
+                        {(() => {
+                          const wanField = register('default_wan_interface')
+                          const wanSpeed = detectedInterfaces.find((iface) => iface.name === watch('default_wan_interface')?.trim())?.speed_mbps
+                          return (
+                            <>
+                              <input
+                                id="router-default-wan"
+                                type="text"
+                                placeholder="ether1"
+                                list="router-wan-options"
+                                autoComplete="off"
+                                {...wanField}
+                                onChange={(e) => {
+                                  wanField.onChange(e)
+                                  applyWanSpeed(e.target.value)
+                                }}
+                                className="input-field font-mono"
+                              />
+                              <datalist id="router-wan-options">
+                                {detectedInterfaces.map((iface) => (
+                                  <option key={iface.name} value={iface.name}>
+                                    {[iface.type, iface.speed_mbps ? formatLinkSpeed(iface.speed_mbps) : null].filter(Boolean).join(' · ')}
+                                  </option>
+                                ))}
+                              </datalist>
+                              {wanSpeed ? (
+                                <p className="mt-1 text-[11px] text-muted-foreground">Velocidad de enlace: {formatLinkSpeed(wanSpeed)}</p>
+                              ) : null}
+                            </>
+                          )
+                        })()}
                       </div>
                       <div>
                         <label htmlFor="router-ping-target" className="block text-sm font-medium text-foreground mb-1.5">

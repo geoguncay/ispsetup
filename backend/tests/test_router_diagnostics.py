@@ -191,3 +191,15 @@ def test_count_over_limit_is_rejected(client):
 def test_unknown_router_is_404(client):
     response = client.post("/api/diagnostics/routers/00000000-0000-0000-0000-000000000000/ping", json={"address": "8.8.8.8"})
     assert response.status_code == 404
+
+
+def test_parse_rate_mbps_reads_routeros_link_speeds():
+    from app.services.router.diagnostics import parse_rate_mbps
+
+    assert parse_rate_mbps("1Gbps") == 1000
+    assert parse_rate_mbps("100Mbps") == 100
+    assert parse_rate_mbps("2.5Gbps") == 2500
+    assert parse_rate_mbps("10Gbps") == 10000
+    assert parse_rate_mbps("") is None
+    assert parse_rate_mbps(None) is None
+    assert parse_rate_mbps("desconocido") is None

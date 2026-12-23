@@ -159,6 +159,8 @@ export function TrafficTab({ loadBalancerId: id, lb, interfaces, pollingPaused }
               uploadBps={unconfiguredLive?.upload ?? null}
               capacityDownMbps={capacityDownMbps}
               capacityUpMbps={capacityUpMbps}
+              peakDownBps={peakDown?.download_peak_bps ?? null}
+              peakUpBps={peakUp?.upload_peak_bps ?? null}
             />
           </div>
           <DeviceLatencyCard latency={resources?.latency} fallbackTarget={fallbackTarget} />
@@ -225,6 +227,8 @@ export function TrafficTab({ loadBalancerId: id, lb, interfaces, pollingPaused }
               uploadBps={current?.upload ?? null}
               capacityDownMbps={capacityDownMbps}
               capacityUpMbps={capacityUpMbps}
+              peakDownBps={peakDown?.download_peak_bps ?? null}
+              peakUpBps={peakUp?.upload_peak_bps ?? null}
             />
           </div>
 

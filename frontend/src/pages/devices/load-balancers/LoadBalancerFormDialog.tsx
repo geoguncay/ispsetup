@@ -224,8 +224,19 @@ export function LoadBalancerFormDialog({
     setMapFlyTarget(null)
   }
 
+  // Se inicializa solo al abrirse (o al cambiar de balanceador): cada refresco del objeto
+  // `loadBalancer` reiniciaría los campos que el usuario está editando.
+  const initKeyRef = useRef<string | null>(null)
   useEffect(() => {
-    if (open) {
+    if (!open) {
+      initKeyRef.current = null
+      return
+    }
+    const initKey = `${loadBalancer?.id ?? 'new'}|${initialTab}`
+    if (initKeyRef.current === initKey) return
+    initKeyRef.current = initKey
+
+    {
       setTab(initialTab)
       setTestResult(null)
       setShowPassword(false)

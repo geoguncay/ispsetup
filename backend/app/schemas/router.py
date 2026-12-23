@@ -325,6 +325,7 @@ class RouterTestResult(BaseModel):
     management_interface: str | None = None
     detected_access_type: str | None = None
     lan_candidates: list[dict[str, Any]] = []
+    interfaces: list[dict[str, Any]] = []
 
 
 class RouterTestPayload(BaseModel):

@@ -23,6 +23,7 @@ from app.services.router.pppoe import (
     fetch_active_pppoe_sessions,
     disconnect_pppoe_session,
 )
+from app.services.router import diagnostics
 from app.services.router.address_list import fetch_clients_from_address_list
 from app.services.router.queue import fetch_queues, get_parent_queue_limit, update_parent_queue_limit
 from app.schemas.router import (
@@ -198,6 +199,7 @@ def test_unsaved_router_connection(
 
     try:
         fp = None
+        interfaces: list[dict] = []
         with router_pool.connect_to(temp_router, bypass_breaker=True) as api_conn:
             sys_res = list(api_conn("/system/resource/print"))
             ros_version = sys_res[0].get("version") if sys_res else None
@@ -206,6 +208,10 @@ def test_unsaved_router_connection(
                 fp = read_network_fingerprint(temp_router, api=api_conn)
             except Exception:
                 fp = None
+            try:
+                interfaces = diagnostics.list_interfaces(api_conn)
+            except Exception:  # la prueba de conexión sigue siendo válida sin la lista de interfaces
+                interfaces = []
 
         result = RouterTestResult(
             success=True,
@@ -216,6 +222,7 @@ def test_unsaved_router_connection(
             management_interface=fp.get("management_interface") if fp else None,
             detected_access_type=fp.get("detected_access_type") if fp else None,
             lan_candidates=lan_candidates_from_fingerprint(fp),
+            interfaces=interfaces,
         )
         log_event(
             db, AuditAction.TEST_GATEWAY_CONNECTION,
