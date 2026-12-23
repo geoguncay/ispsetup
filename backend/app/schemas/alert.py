@@ -173,6 +173,9 @@ class AlertSummary(BaseModel):
     warning: int
     unacknowledged: int
     pending_review: int = 0
+    offline: int = 0
+    degraded: int = 0
+    recovered_24h: int = 0
 
 
 class AlertChannelsRead(BaseModel):
@@ -327,6 +330,7 @@ class UserBellPreferences(BaseModel):
 
 class AlertTimelineBucket(BaseModel):
     start: datetime
+    end: datetime
     total: int
     critical: int
     warning: int

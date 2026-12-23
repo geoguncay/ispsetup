@@ -1,6 +1,7 @@
 """
 Alertas: historial de eventos (activas / resueltas), reglas de umbral y canales de notificación.
 """
+import math
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -119,12 +120,15 @@ def list_events(
     db: DBSession,
     current_user: AdminOrTechnician,
     state: str = Query("active", pattern="^(active|resolved|all)$"),
+    operational_state: str | None = Query(None, pattern="^(offline|degraded|recovered)$"),
     alert_type: str | None = None,
     severity: str | None = None,
     entity_type: str | None = None,
     entity_id: str | None = Query(None, max_length=64),
     review_status: str | None = Query(None, pattern="^(pending|in_progress|reviewed)$"),
     search: str | None = Query(None, max_length=100),
+    started_from: datetime | None = None,
+    started_to: datetime | None = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=1, le=200),
 ) -> AlertEventPage:
@@ -133,6 +137,12 @@ def list_events(
         q = q.filter(AlertEvent.resolved_at.is_(None))
     elif state == "resolved":
         q = q.filter(AlertEvent.resolved_at.isnot(None))
+    if operational_state == "recovered":
+        q = q.filter(AlertEvent.resolved_at.isnot(None))
+    elif operational_state == "offline":
+        q = q.filter(AlertEvent.resolved_at.is_(None), AlertEvent.details["status"].as_string().in_(("offline", "tunnel_down", "no_internet")))
+    elif operational_state == "degraded":
+        q = q.filter(AlertEvent.resolved_at.is_(None), AlertEvent.details["status"].as_string().in_(("degraded", "failover")))
     if alert_type:
         q = q.filter(AlertEvent.alert_type == alert_type)
     if severity:
@@ -146,6 +156,10 @@ def list_events(
     if search and search.strip():
         like = f"%{search.strip()}%"
         q = q.filter(or_(AlertEvent.entity_name.ilike(like), AlertEvent.title.ilike(like)))
+    if started_from:
+        q = q.filter(AlertEvent.started_at >= started_from)
+    if started_to:
+        q = q.filter(AlertEvent.started_at < started_to)
     total = q.count()
     items = (
         q.order_by(AlertEvent.started_at.desc())
@@ -169,6 +183,10 @@ def list_events(
     return AlertEventPage(items=reads, total=total, page=page, page_size=page_size)
 
 
+def _epoch_seconds(ts: datetime) -> float:
+    return (ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)).timestamp()
+
+
 @router.get("/timeline", response_model=AlertTimeline)
 def alerts_timeline(
     db: DBSession,
@@ -176,23 +194,34 @@ def alerts_timeline(
     hours: int = Query(24, ge=1, le=168),
     buckets: int = Query(48, ge=6, le=288),
 ) -> AlertTimeline:
-    """Eventos de alerta por intervalo (según la hora de inicio), con conteo por severidad."""
-    end = datetime.now(timezone.utc)
-    start = end - timedelta(hours=hours)
-    width = (end - start) / buckets
+    """Eventos de alerta por intervalo (según la hora de inicio), con conteo por severidad.
+
+    Los intervalos quedan alineados a la cuadrícula del reloj (p. ej. 22:00, 22:30) para que
+    el rango que se muestra coincida con los eventos de cada intervalo.
+    """
+    now = datetime.now(timezone.utc)
+    width_s = hours * 3600 / buckets
+    # La cuadrícula termina en el primer límite de intervalo a partir de ahora, así cubre todo el periodo.
+    grid_end_s = math.ceil(now.timestamp() / width_s) * width_s
+    grid_s = grid_end_s - buckets * width_s
+    start = datetime.fromtimestamp(grid_s, tz=timezone.utc)
+    width = timedelta(seconds=width_s)
     counts = [{"critical": 0, "warning": 0, "info": 0} for _ in range(buckets)]
     rows = db.query(AlertEvent.started_at, AlertEvent.severity).filter(AlertEvent.started_at >= start).all()
     for started_at, severity in rows:
-        ts = started_at if started_at.tzinfo else started_at.replace(tzinfo=timezone.utc)
-        index = min(int((ts - start) / width), buckets - 1)
+        index = math.floor((_epoch_seconds(started_at) - grid_s) / width_s)
+        if index < 0:
+            continue
+        index = min(index, buckets - 1)
         key = severity if severity in ("critical", "warning") else "info"
         counts[index][key] += 1
     return AlertTimeline(
         start=start,
-        end=end,
+        end=now,
         buckets=[
             AlertTimelineBucket(
                 start=start + width * i,
+                end=start + width * (i + 1),
                 total=sum(c.values()),
                 **c,
             )
@@ -214,12 +243,27 @@ def alerts_summary(db: DBSession, _: AdminOrTechnician) -> AlertSummary:
     acked = sum(a for _, a in by_sev.values())
     pending_review = db.query(func.count(AlertEvent.id)).filter(
         AlertEvent.review_status != REVIEW_DONE).scalar() or 0
+    offline = db.query(func.count(AlertEvent.id)).filter(
+        AlertEvent.resolved_at.is_(None),
+        AlertEvent.details["status"].as_string().in_(("offline", "tunnel_down", "no_internet")),
+    ).scalar() or 0
+    degraded = db.query(func.count(AlertEvent.id)).filter(
+        AlertEvent.resolved_at.is_(None),
+        AlertEvent.details["status"].as_string().in_(("degraded", "failover")),
+    ).scalar() or 0
+    recovered_24h = db.query(func.count(AlertEvent.id)).filter(
+        AlertEvent.resolved_at.isnot(None),
+        AlertEvent.resolved_at >= datetime.now(timezone.utc) - timedelta(hours=24),
+    ).scalar() or 0
     return AlertSummary(
         active=active,
         critical=by_sev.get(SEVERITY_CRITICAL, (0, 0))[0],
         warning=by_sev.get(SEVERITY_WARNING, (0, 0))[0],
         unacknowledged=active - acked,
         pending_review=pending_review,
+        offline=offline,
+        degraded=degraded,
+        recovered_24h=recovered_24h,
     )
 
 

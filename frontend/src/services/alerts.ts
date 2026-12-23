@@ -29,6 +29,7 @@ export interface AlertNote {
 }
 export type AlertDirection = 'down' | 'up' | 'both'
 export type AlertState = 'active' | 'resolved' | 'all'
+export type OperationalAlertState = 'offline' | 'degraded' | 'recovered' | ''
 
 export interface AlertEvent {
   id: string
@@ -82,6 +83,9 @@ export interface AlertSummary {
   warning: number
   unacknowledged: number
   pending_review: number
+  offline: number
+  degraded: number
+  recovered_24h: number
 }
 
 export interface AlertRuleWrite {
@@ -133,12 +137,16 @@ export interface AlertChannelTestResult {
 
 export interface AlertEventFilters {
   state: AlertState
+  operational_state?: OperationalAlertState
   alert_type?: string
   severity?: string
   entity_type?: string
   entity_id?: string
   review_status?: ReviewStatus
   search?: string
+  /** Solo eventos que empezaron dentro de este rango (ISO). */
+  started_from?: string
+  started_to?: string
   page: number
   page_size: number
 }
@@ -151,6 +159,7 @@ export async function listAlertEvents(filters: AlertEventFilters): Promise<Alert
 
 export interface AlertTimelineBucket {
   start: string
+  end: string
   total: number
   critical: number
   warning: number

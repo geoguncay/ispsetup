@@ -39,4 +39,42 @@ def test_timeline_counts_events_per_bucket_and_severity():
     assert sum(b.warning for b in timeline.buckets) == 1
     assert sum(b.info for b in timeline.buckets) == 1
     last = timeline.buckets[-1]
-    assert last.total == sum(b.total for b in timeline.buckets if b.start >= timeline.end - timedelta(hours=1))
+    assert last.end >= timeline.end  # la cuadrícula cubre hasta ahora
+
+
+def test_timeline_buckets_align_to_clock_grid_and_contain_their_events():
+    db = _session()
+    now = datetime.now(UTC)
+    event_at = now - timedelta(hours=1, minutes=20)
+    _event(db, event_at, "critical")
+    db.commit()
+
+    timeline = alerts_timeline(db=db, _=None, hours=24, buckets=48)  # intervalos de 30 min
+    for b in timeline.buckets:
+        assert b.start.second == 0 and b.start.minute in (0, 30)
+        assert b.end - b.start == timedelta(minutes=30)
+    holder = [b for b in timeline.buckets if b.start <= event_at < b.end]
+    assert len(holder) == 1 and holder[0].total == 1
+
+
+def test_events_list_filters_by_started_range():
+    from types import SimpleNamespace
+
+    from app.api.alerts_api import list_events
+
+    db = _session()
+    now = datetime.now(UTC)
+    inside = now - timedelta(hours=2)
+    outside = now - timedelta(hours=5)
+    _event(db, inside, "critical")
+    _event(db, outside, "warning")
+    db.commit()
+
+    page = list_events(
+        db=db, current_user=SimpleNamespace(notifications_read_at=None, created_at=now - timedelta(days=30)), state="all", operational_state=None, alert_type=None,
+        severity=None, entity_type=None, entity_id=None, review_status=None, search=None,
+        started_from=now - timedelta(hours=3), started_to=now - timedelta(hours=1),
+        page=1, page_size=10,
+    )
+    assert page.total == 1
+    assert page.items[0].severity == "critical"
