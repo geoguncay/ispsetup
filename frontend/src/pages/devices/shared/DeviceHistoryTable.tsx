@@ -3,6 +3,9 @@ import { ClipboardList, Loader2 } from 'lucide-react'
 import { formatDateTime } from '@/lib/utils'
 import { useDateFormat, useTimeFormat } from '@/hooks/useDateFormat'
 import { PaginationBar } from './PaginationBar'
+import { HistoryTimeline } from './HistoryTimeline'
+import type { TimeRange } from '@/components/TimelineBars'
+import { formatClock } from '@/pages/notifications/notificationFormat'
 import { KIND_CLASSES, KIND_LABELS, dropRedundantConnectionRows, rowTime, type HistoryKind, type HistoryRow } from './deviceHistory'
 
 const PAGE_SIZE = 10
@@ -60,13 +63,21 @@ export function DeviceHistoryTable({ rows, loading = false, emptyText }: DeviceH
   const timeFormat = useTimeFormat()
   const [filter, setFilter] = useState<HistoryKind | 'todos'>('todos')
   const [page, setPage] = useState(1)
+  // Intervalo elegido en la línea de tiempo: filtra las filas a ese rango.
+  const [range, setRange] = useState<TimeRange | null>(null)
 
   const sorted = useMemo(
     () => dropRedundantConnectionRows(rows).sort((a, b) => rowTime(b) - rowTime(a)),
     [rows],
   )
-  const kinds = KIND_ORDER.filter((kind) => sorted.some((row) => row.kind === kind))
-  const visible = filter === 'todos' ? sorted : sorted.filter((row) => row.kind === filter)
+  const inRange = range
+    ? sorted.filter((row) => {
+        const t = rowTime(row)
+        return t >= Date.parse(range.from) && t < Date.parse(range.to)
+      })
+    : sorted
+  const kinds = KIND_ORDER.filter((kind) => inRange.some((row) => row.kind === kind))
+  const visible = filter === 'todos' ? inRange : inRange.filter((row) => row.kind === filter)
 
   const totalPages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE))
   const currentPage = Math.min(page, totalPages)
@@ -94,6 +105,27 @@ export function DeviceHistoryTable({ rows, loading = false, emptyText }: DeviceH
 
   return (
     <div className="space-y-4">
+      <HistoryTimeline
+        rows={rows}
+        selected={range}
+        onSelect={(next) => { setRange(next); setPage(1) }}
+      />
+
+      {range && (
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <span>
+            Intervalo <span className="font-mono text-foreground">{formatClock(range.from, timeFormat === '12H')} – {formatClock(range.to, timeFormat === '12H')}</span> · {visible.length} {visible.length === 1 ? 'evento' : 'eventos'}
+          </span>
+          <button
+            type="button"
+            onClick={() => { setRange(null); setPage(1) }}
+            className="ml-auto rounded-md px-2 py-0.5 hover:bg-secondary/50 hover:text-foreground"
+          >
+            Quitar
+          </button>
+        </div>
+      )}
+
       {kinds.length > 1 && (
         <div className="flex flex-wrap gap-2">
           {(['todos', ...kinds] as const).map((value) => (
