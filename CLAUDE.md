@@ -24,6 +24,7 @@ npm run lint               # eslint
 - No cambies comportamiento en refactors: cada cambio debe dejar las pruebas en verde.
 - No cambies filtros de SQLAlchemy (`== True`, `== None`) sin revisar el SQL que generan.
 - Evita `any` en TypeScript; usa tipos reales o `unknown`.
+- Reglas de código limpio (umbral de 400 líneas, cómo dividir archivos, kit de UI, hooks, verificación, commits): ver `docs/REGLAS_CODIGO_LIMPIO.md`.
 
 ## Estado conocido
 
