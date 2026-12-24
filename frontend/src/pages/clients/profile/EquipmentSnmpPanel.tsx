@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { formatAxisTime, useChartXAxisLayout } from '@/components/charts/chartXAxis'
 import { useQuery } from '@tanstack/react-query'
 import { Antenna, Loader2, AlertTriangle } from 'lucide-react'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
@@ -45,10 +46,12 @@ function Metric({ label, value, className = '' }: { label: string; value: string
 
 function SignalChart({ samples, range }: { samples: SnmpSample[]; range: Range }) {
   const hour12 = useTimeFormat() === '12H'
-  const fmt = (ts: string) =>
-    new Date(ts).toLocaleString('es', range === '24h'
-      ? { hour: '2-digit', minute: '2-digit', hour12 }
-      : { day: '2-digit', month: '2-digit', hour: '2-digit', hour12 })
+  const fmt = (ts: string) => {
+    const date = new Date(ts)
+    if (range === '24h') return formatAxisTime(date, hour12)
+    return `${date.toLocaleDateString('es', { day: '2-digit', month: '2-digit' })} ${formatAxisTime(date, hour12)}`
+  }
+  const xAxis = useChartXAxisLayout()
   if (samples.length < 2) {
     return <p className="py-6 text-center text-xs text-muted-foreground">Aún no hay suficientes lecturas para la gráfica.</p>
   }
@@ -57,8 +60,7 @@ function SignalChart({ samples, range }: { samples: SnmpSample[]; range: Range }
       <ResponsiveContainer width="100%" height="100%">
         <LineChart data={samples} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" vertical={false} />
-          <XAxis dataKey="timestamp" tickFormatter={fmt} minTickGap={40}
-                 tick={{ fontSize: 10, fill: 'rgba(255,255,255,0.45)' }} stroke="rgba(255,255,255,0.1)" />
+          <XAxis dataKey="timestamp" tickFormatter={fmt} stroke="rgba(255,255,255,0.1)" {...xAxis} />
           <YAxis domain={['auto', 'auto']} unit=" dBm" width={64}
                  tick={{ fontSize: 10, fill: 'rgba(255,255,255,0.45)' }} stroke="rgba(255,255,255,0.1)" />
           <Tooltip

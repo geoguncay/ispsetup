@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { useChartXAxisLayout } from '@/components/charts/chartXAxis'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import {
@@ -74,6 +75,7 @@ export function ConsumptionReportPage() {
   const txPct = data && data.total_bytes > 0 ? ((data.total_tx_bytes / data.total_bytes) * 100).toFixed(1) : '0.0'
   const peakHourObj = data?.peak_hours?.[0]
 
+  const xAxis = useChartXAxisLayout()
   return (
     <div className="space-y-4">
       <ReportHeader
@@ -216,7 +218,7 @@ export function ConsumptionReportPage() {
                 <ResponsiveContainer width="100%" height={230}>
                   <AreaChart accessibilityLayer={false} data={data.daily_trend}>
                     <CartesianGrid strokeDasharray="3 3" opacity={0.15} />
-                    <XAxis dataKey="date" tick={{ fontSize: 10 }} tickFormatter={(d: string) => d.slice(5)} />
+                    <XAxis dataKey="date" tickFormatter={(d: string) => d.slice(5)} {...xAxis} />
                     <YAxis tick={{ fontSize: 10 }} tickFormatter={(v) => formatVolume(Number(v))} width={68} />
                     <Tooltip
                       {...TOOLTIP_STYLE}

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useChartXAxisLayout } from '@/components/charts/chartXAxis'
 import { useQuery } from '@tanstack/react-query'
 import { Receipt, Loader2, DollarSign, X } from 'lucide-react'
 import { BarChart, Bar, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts'
@@ -86,6 +87,7 @@ export function RevenuePeriodModal({
       }
     : {}
 
+  const xAxis = useChartXAxisLayout()
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
@@ -162,7 +164,7 @@ export function RevenuePeriodModal({
                     ) : (
                       <AreaChart accessibilityLayer={false} data={slice.series}>
                         <CartesianGrid strokeDasharray="3 3" opacity={0.15} />
-                        <XAxis dataKey="label" tick={{ fontSize: 10 }} tickFormatter={(d: string) => d.slice(5)} minTickGap={24} />
+                        <XAxis dataKey="label" tickFormatter={(d: string) => d.slice(5)} {...xAxis} />
                         <YAxis tick={{ fontSize: 11 }} />
                         <Tooltip {...TOOLTIP_STYLE} formatter={(v: number) => [formatMoney(Number(v)), 'Acumulado']} />
                         <Area type="stepAfter" dataKey="amount" stroke="#10b981" fill="#10b981" fillOpacity={0.2} />

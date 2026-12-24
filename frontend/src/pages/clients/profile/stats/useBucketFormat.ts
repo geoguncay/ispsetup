@@ -23,9 +23,11 @@ function dateText(p: Parts, format: DateFormat, withYear: boolean) {
   return withYear ? `${dm}/${p.year}` : dm
 }
 
-function timeText(p: Parts, format: TimeFormat) {
+/** Hora en 24 h o 12 h. En ejes (`suffix` false) no se repite a. m./p. m. en cada etiqueta. */
+function timeText(p: Parts, format: TimeFormat, suffix = true) {
   if (format === '24H') return `${String(p.hour).padStart(2, '0')}:${p.minute}`
   const h = p.hour % 12 || 12
+  if (!suffix) return `${h}:${p.minute}`
   return `${h}:${p.minute} ${p.hour < 12 ? 'a. m.' : 'p. m.'}`
 }
 
@@ -49,7 +51,7 @@ export function useBucketFormat(timeZone: string, hourly: boolean) {
       tick: (iso: string) => {
         const p = parts(iso)
         if (!hourly) return dateText(p, dateFormat, false)
-        return p.hour === 0 && p.minute === '00' ? dateText(p, dateFormat, false) : timeText(p, timeFormat)
+        return p.hour === 0 && p.minute === '00' ? dateText(p, dateFormat, false) : timeText(p, timeFormat, false)
       },
       label: (iso: string) => (hourly ? dateTime(iso) : dateText(parts(iso), dateFormat, true)),
       dateTime,

@@ -7,7 +7,7 @@ import type { NodeRef } from '@/pages/maps/mapTypes'
 export type LinkMode = 'ptmp' | 'ptp'
 export type ApRole = 'ap' | 'station'
 export type ApStatusType = 'online' | 'offline' | 'degraded' | 'unknown'
-export type ApStatsRange = '24h' | '7d' | '30d'
+export type ApStatsRange = '1h' | '24h' | '7d' | '30d'
 export type StationLinkStatus =
   | 'linked_here'
   | 'linked_other'

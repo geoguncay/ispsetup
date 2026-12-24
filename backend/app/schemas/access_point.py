@@ -13,7 +13,7 @@ from app.schemas.map_topology import ApRole, NodeRef
 
 LinkMode = Literal["ptmp", "ptp"]
 ApStatusType = Literal["online", "offline", "degraded", "unknown"]
-StatsRange = Literal["24h", "7d", "30d"]
+StatsRange = Literal["1h", "24h", "7d", "30d"]
 StationLinkStatus = Literal[
     "linked_here",
     "linked_other",

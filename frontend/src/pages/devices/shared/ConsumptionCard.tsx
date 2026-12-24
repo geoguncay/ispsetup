@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { formatAxisTime } from '@/components/charts/chartXAxis'
 import { formatBytes } from '@/pages/devices/shared/formatBytes'
 /** Consumo por intervalo: cada bucket trae bytes de bajada y subida por serie (interfaz o "total"). */
 export interface ConsumptionData {
@@ -61,7 +62,7 @@ export function ConsumptionCard({ consumption, items, allNames, periodLabel, hou
 
   const formatSlot = (at: number) =>
     consumption.unit !== 'day'
-      ? new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12 })
+      ? formatAxisTime(new Date(at), hour12)
       : new Date(at).toLocaleDateString([], { day: '2-digit', month: 'short' })
 
   return (

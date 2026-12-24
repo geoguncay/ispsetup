@@ -1,6 +1,8 @@
 import { useState } from 'react'
+import { formatAxisTime, useChartXAxisLayout } from '@/components/charts/chartXAxis'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Cpu } from 'lucide-react'
+import { useTimeFormat } from '@/hooks/useDateFormat'
 import type { DeviceLatencyReport } from './DeviceLatencyCard'
 
 export type DeviceStatsPeriod = '1h' | '24h' | '7d' | '30d'
@@ -196,11 +198,13 @@ export function ResourcesCard({ data, period, kind = 'router' }: ResourcesCardPr
   const yDomain = fitDomain(rows, config.lines.map((line) => line.key)) ?? (['auto', 'auto'] as const)
   const domainStart = rows[0]?.time ?? Date.now() - PERIOD_MS[period]
   const domainEnd = rows[rows.length - 1]?.time ?? Date.now()
+  const hour12 = useTimeFormat() === '12H'
   const formatTick = (time: number) =>
     period === '1h' || period === '24h'
-      ? new Date(time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      ? formatAxisTime(new Date(time), hour12)
       : new Date(time).toLocaleDateString([], { day: '2-digit', month: 'short' })
 
+  const xAxis = useChartXAxisLayout()
   return (
     <section className="glass-card p-5 space-y-4">
       <div>
@@ -261,8 +265,7 @@ export function ResourcesCard({ data, period, kind = 'router' }: ResourcesCardPr
                 <LineChart data={rows} margin={{ top: 8, right: 10, left: 0, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(255, 255, 255, 0.05)" />
                   <XAxis dataKey="time" type="number" scale="time" domain={[domainStart, domainEnd]} tickFormatter={formatTick}
-                    tickLine={false} axisLine={false} minTickGap={32}
-                    tick={{ fontSize: 9, fill: 'rgba(255, 255, 255, 0.45)', fontFamily: 'monospace' }} />
+                    tickLine={false} axisLine={false} {...xAxis} />
                   <YAxis width={44} domain={yDomain} allowDecimals={false} tickLine={false} axisLine={false}
                     tickFormatter={(value) => `${value}${config.unit}`}
                     tick={{ fontSize: 9, fill: 'rgba(255, 255, 255, 0.45)', fontFamily: 'monospace' }} />

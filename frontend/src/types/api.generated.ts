@@ -6966,7 +6966,7 @@ export interface components {
              * Range
              * @enum {string}
              */
-            range: "24h" | "7d" | "30d";
+            range: "1h" | "24h" | "7d" | "30d";
             summary: components["schemas"]["ApStatsSummary"];
             /** Samples */
             samples: components["schemas"]["ApSnmpSampleRead"][];
@@ -17577,7 +17577,7 @@ export interface operations {
     get_access_point_stats_api_access_points__ap_id__stats_get: {
         parameters: {
             query?: {
-                range?: "24h" | "7d" | "30d";
+                range?: "1h" | "24h" | "7d" | "30d";
             };
             header?: never;
             path: {

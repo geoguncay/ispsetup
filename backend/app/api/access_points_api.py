@@ -60,6 +60,7 @@ router = APIRouter(prefix="/access-points", tags=["access-points"])
 
 _NODE_MODELS = {"router": Router, "ap": MapAccessPoint, "client": Client}
 _RANGE_DELTA: dict[StatsRange, timedelta] = {
+    "1h": timedelta(hours=1),
     "24h": timedelta(hours=24),
     "7d": timedelta(days=7),
     "30d": timedelta(days=30),

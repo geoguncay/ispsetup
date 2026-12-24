@@ -1,4 +1,5 @@
 import { Antenna } from 'lucide-react'
+import { useChartXAxisLayout } from '@/components/charts/chartXAxis'
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { useBucketFormat } from './useBucketFormat'
 import { signalTone, VENDOR_LABELS } from '../../snmpFormat'
@@ -11,6 +12,7 @@ const dbm = (v: number | null) => (v == null ? '—' : `${Math.round(v)} dBm`)
 function DeviceBlock({ device, threshold, hourly, timezone }: { device: RadioDevice; threshold: number; hourly: boolean; timezone: string }) {
   const fmt = useBucketFormat(timezone, hourly)
   const tone = signalTone(device.signal_avg_dbm)
+  const xAxis = useChartXAxisLayout()
   return (
     <div className="space-y-3 rounded-xl border border-border bg-background/30 p-4">
       <p className="flex items-center gap-2 text-sm font-semibold text-foreground">
@@ -54,7 +56,7 @@ function DeviceBlock({ device, threshold, hourly, timezone }: { device: RadioDev
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart data={device.series} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke={GRID} vertical={false} />
-                    <XAxis dataKey="bucket" tickFormatter={fmt.tick} minTickGap={40} {...AXIS} />
+                    <XAxis dataKey="bucket" tickFormatter={fmt.tick} {...AXIS} {...xAxis} />
                     <YAxis domain={['auto', 'auto']} unit=" dBm" width={68} {...AXIS} />
                     <Tooltip
                       {...TOOLTIP_STYLE}

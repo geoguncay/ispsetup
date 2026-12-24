@@ -1,4 +1,5 @@
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { useChartXAxisLayout } from '@/components/charts/chartXAxis'
 import { useBucketFormat } from './useBucketFormat'
 import type { ClientStats } from './types'
 import { AXIS, delta, fmtMs, fmtPct, GRID, SERIES, STATUS, TOOLTIP_STYLE } from './chartTheme'
@@ -19,6 +20,7 @@ export function QualitySection({ stats }: { stats: ClientStats }) {
   const label = (v: unknown) => fmt.label(String(v))
   const prev = quality.previous
 
+  const xAxis = useChartXAxisLayout()
   return (
     <Section title="Calidad de conexión" subtitle={`Ping desde el router al cliente · ${quality.pings} mediciones en el periodo.`}>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -50,7 +52,7 @@ export function QualitySection({ stats }: { stats: ClientStats }) {
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={quality.series} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke={GRID} vertical={false} />
-                  <XAxis dataKey="bucket" tickFormatter={tick} minTickGap={40} {...AXIS} />
+                  <XAxis dataKey="bucket" tickFormatter={tick} {...AXIS} {...xAxis} />
                   <YAxis unit=" ms" width={60} {...AXIS} />
                   <Tooltip
                     {...TOOLTIP_STYLE}

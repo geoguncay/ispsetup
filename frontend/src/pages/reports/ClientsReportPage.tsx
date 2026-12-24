@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { useChartXAxisLayout } from '@/components/charts/chartXAxis'
 import { useQuery } from '@tanstack/react-query'
 import {
   Users, Loader2, UserCheck, UserX, TrendingUp, TrendingDown, DollarSign, Wifi, RotateCcw,
@@ -66,6 +67,7 @@ export function ClientsReportPage() {
 
   const locations = data ? (locationTab === 'site' ? data.by_site : data.by_router) : []
 
+  const xAxis = useChartXAxisLayout()
   return (
     <div className="space-y-4">
       <ReportHeader
@@ -212,7 +214,7 @@ export function ClientsReportPage() {
             <ResponsiveContainer width="100%" height={280}>
               <AreaChart accessibilityLayer={false} data={data.evolution}>
                 <CartesianGrid strokeDasharray="3 3" opacity={0.15} />
-                <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                <XAxis dataKey="label" {...xAxis} />
                 <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
                 <Tooltip {...TOOLTIP_STYLE} />
                 <Legend wrapperStyle={{ fontSize: 12 }} />

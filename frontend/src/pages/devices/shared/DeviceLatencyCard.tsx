@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { useTimeFormat } from '@/hooks/useDateFormat'
 
@@ -89,6 +89,13 @@ export function DeviceLatencyCard({ latency, fallbackTarget = '1.1.1.1' }: Devic
   const barSeconds = latency?.bar_seconds ?? 60
   const bars = latency?.bars ?? []
   const hasAnySample = bars.some((b) => b.ms !== null || b.loss_pct !== null)
+  const scrollRef = useRef<HTMLDivElement>(null)
+
+  // En móvil las barras no caben: el gráfico hace scroll horizontal y arranca en lo más reciente.
+  useEffect(() => {
+    const el = scrollRef.current
+    if (el) el.scrollLeft = el.scrollWidth
+  }, [bars.length])
 
   useEffect(() => {
     if (!hovered) return
@@ -238,14 +245,16 @@ export function DeviceLatencyCard({ latency, fallbackTarget = '1.1.1.1' }: Devic
           Midiendo latencia hacia {target}… aparecerá en unos segundos.
         </p>
       ) : (
-        <div className="flex items-stretch gap-3">
-          <div className="flex flex-col justify-between text-[10px] font-mono text-muted-foreground select-none w-10 text-right">
+        <div className="flex items-stretch gap-2 sm:gap-3">
+          <div className="flex flex-col justify-between text-[10px] font-mono text-muted-foreground select-none w-9 sm:w-10 text-right shrink-0">
             <span>{yMax}ms</span>
             <span>0ms</span>
           </div>
 
+          <div ref={scrollRef} className="flex-1 min-w-0 overflow-x-auto overscroll-x-contain pb-1">
           <div
-            className="relative flex-1 h-16 flex items-end gap-[3px]"
+            className="relative h-24 sm:h-16 flex items-end gap-[3px] min-w-[var(--bars-min)] sm:min-w-0"
+            style={{ '--bars-min': `${bars.length * 9}px` } as CSSProperties}
             onMouseLeave={() => setHovered(null)}
           >
             {/* Líneas guía horizontales */}
@@ -291,6 +300,7 @@ export function DeviceLatencyCard({ latency, fallbackTarget = '1.1.1.1' }: Devic
                 </div>
               )
             })}
+          </div>
           </div>
         </div>
       )}

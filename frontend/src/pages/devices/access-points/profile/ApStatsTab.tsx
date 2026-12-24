@@ -1,6 +1,7 @@
 /**
  * ApStatsTab — Gráficas históricas SNMP (señal/ruido, CCQ/estaciones, tráfico) y registro de caídas.
  */
+import { formatAxisTime, useChartXAxisLayout } from '@/components/charts/chartXAxis'
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -36,8 +37,10 @@ interface Props {
   pollingPaused: boolean
 }
 
+// Mismos periodos que los routers y balanceadores.
 const RANGES: Array<{ value: ApStatsRange; label: string }> = [
-  { value: '24h', label: 'Últimas 24 h' },
+  { value: '1h', label: '1 hora' },
+  { value: '24h', label: '24 horas' },
   { value: '7d', label: '7 días' },
   { value: '30d', label: '30 días' },
 ]
@@ -52,13 +55,12 @@ export function ApStatsTab({ apId, pollingPaused }: Props) {
     refetchInterval: pollingPaused ? false : 60_000,
   })
 
-  const fmtTick = (ts: string) =>
-    new Date(ts).toLocaleString(
-      'es',
-      range === '24h'
-        ? { hour: '2-digit', minute: '2-digit', hour12 }
-        : { day: '2-digit', month: '2-digit', hour: '2-digit', hour12 },
-    )
+  const xAxis = useChartXAxisLayout()
+  const fmtTick = (ts: string) => {
+    const date = new Date(ts)
+    if (range === '1h' || range === '24h') return formatAxisTime(date, hour12)
+    return `${date.toLocaleDateString('es', { day: '2-digit', month: '2-digit' })} ${formatAxisTime(date, hour12)}`
+  }
 
   const fmtFull = (ts: string) =>
     new Date(ts).toLocaleString('es', {
@@ -190,8 +192,7 @@ export function ApStatsTab({ apId, pollingPaused }: Props) {
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={chartData} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" vertical={false} />
-                <XAxis dataKey="timestamp" tickFormatter={fmtTick} minTickGap={40}
-                       tick={{ fontSize: 10, fill: 'rgba(255,255,255,0.45)' }} stroke="rgba(255,255,255,0.1)" />
+                <XAxis dataKey="timestamp" tickFormatter={fmtTick} stroke="rgba(255,255,255,0.1)" {...xAxis} />
                 <YAxis domain={['auto', 'auto']} unit=" dBm" width={64}
                        tick={{ fontSize: 10, fill: 'rgba(255,255,255,0.45)' }} stroke="rgba(255,255,255,0.1)" />
                 <Tooltip
@@ -223,8 +224,7 @@ export function ApStatsTab({ apId, pollingPaused }: Props) {
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={chartData} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" vertical={false} />
-                  <XAxis dataKey="timestamp" tickFormatter={fmtTick} minTickGap={40}
-                         tick={{ fontSize: 10, fill: 'rgba(255,255,255,0.45)' }} stroke="rgba(255,255,255,0.1)" />
+                  <XAxis dataKey="timestamp" tickFormatter={fmtTick} stroke="rgba(255,255,255,0.1)" {...xAxis} />
                   <YAxis yAxisId="ccq" domain={[0, 100]} unit="%" width={48}
                          tick={{ fontSize: 10, fill: 'rgba(255,255,255,0.45)' }} stroke="rgba(255,255,255,0.1)" />
                   <YAxis yAxisId="sta" orientation="right" allowDecimals={false} width={36}
@@ -265,8 +265,7 @@ export function ApStatsTab({ apId, pollingPaused }: Props) {
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={chartData} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" vertical={false} />
-                  <XAxis dataKey="timestamp" tickFormatter={fmtTick} minTickGap={40}
-                         tick={{ fontSize: 10, fill: 'rgba(255,255,255,0.45)' }} stroke="rgba(255,255,255,0.1)" />
+                  <XAxis dataKey="timestamp" tickFormatter={fmtTick} stroke="rgba(255,255,255,0.1)" {...xAxis} />
                   <YAxis unit=" M" width={54}
                          tick={{ fontSize: 10, fill: 'rgba(255,255,255,0.45)' }} stroke="rgba(255,255,255,0.1)" />
                   <Tooltip

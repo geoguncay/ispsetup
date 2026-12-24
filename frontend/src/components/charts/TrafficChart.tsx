@@ -1,5 +1,6 @@
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts'
 import { useTimeFormat } from '@/hooks/useDateFormat'
+import { formatAxisTime, useChartXAxisLayout } from './chartXAxis'
 
 export interface TrafficDataPoint {
   timestamp: string | Date | number
@@ -29,15 +30,15 @@ export const formatSpeed = (bps: number) => {
   return `${bps.toFixed(0)} bps`
 }
 
-function formatXAxis(value: string | Date, range: '1h' | '24h' | '7d' | '30d'): string {
+function formatXAxis(value: string | Date, range: '1h' | '24h' | '7d' | '30d', hour12: boolean): string {
   const date = new Date(value)
   if (isNaN(date.getTime())) return String(value)
 
   switch (range) {
     case '1h':
-      return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      return formatAxisTime(date, hour12)
     case '24h':
-      return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      return formatAxisTime(date, hour12)
     case '7d':
       return date.toLocaleDateString([], { day: 'numeric', month: 'short' })
     case '30d':
@@ -116,6 +117,7 @@ const CustomTooltip = ({ active, payload, range, hour12 }: any) => {
 export default function TrafficChart({ data, range, height = 300, animate = true }: TrafficChartProps) {
   const timeFormat = useTimeFormat()
   const hour12 = timeFormat === '12H'
+  const xAxis = useChartXAxisLayout()
 
   // Un punto sin vecinos no forma línea: se dibuja como punto para que no desaparezca.
   const isolatedDot = (key: 'rx_rate' | 'tx_rate', color: string) => ({ cx, cy, index = 0 }: { cx?: number; cy?: number; index?: number }) => {
@@ -153,9 +155,14 @@ export default function TrafficChart({ data, range, height = 300, animate = true
 
             <XAxis
               dataKey="timestamp"
-              tickFormatter={(value) => formatXAxis(value, range)}
+              tickFormatter={(value) => formatXAxis(value, range, hour12)}
               stroke="rgba(255, 255, 255, 0.3)"
-              tick={{ fontSize: 9, fill: 'rgba(255, 255, 255, 0.45)', fontFamily: 'monospace' }}
+              tick={xAxis.tick}
+              minTickGap={xAxis.minTickGap}
+              interval={xAxis.interval}
+              angle={xAxis.angle}
+              textAnchor={xAxis.textAnchor}
+              height={xAxis.height}
               tickLine={true}
               axisLine={true}
               dy={8}

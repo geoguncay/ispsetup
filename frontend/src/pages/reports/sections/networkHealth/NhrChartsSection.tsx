@@ -1,6 +1,7 @@
 /**
  * Gráficas diarias de calidad y cortes.
  */
+import { useChartXAxisLayout } from '@/components/charts/chartXAxis'
 import { Dispatch, SetStateAction } from 'react'
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts'
 import { TOOLTIP_STYLE, NetworkHealthReport } from '@/pages/reports/shared'
@@ -11,6 +12,7 @@ interface NhrChartsSectionProps {
 }
 
 export function NhrChartsSection({ data, rightChart, setRightChart }: NhrChartsSectionProps) {
+  const xAxis = useChartXAxisLayout()
   return (
     <>
           {/* Gráficas diarias */}
@@ -28,7 +30,7 @@ export function NhrChartsSection({ data, rightChart, setRightChart }: NhrChartsS
                 <ResponsiveContainer width="100%" height={240}>
                   <LineChart accessibilityLayer={false} data={data.daily_trend}>
                     <CartesianGrid strokeDasharray="3 3" opacity={0.15} />
-                    <XAxis dataKey="date" tick={{ fontSize: 10 }} tickFormatter={(d: string) => d.slice(5)} />
+                    <XAxis dataKey="date" tickFormatter={(d: string) => d.slice(5)} {...xAxis} />
                     <YAxis domain={[0, 100]} tick={{ fontSize: 10 }} tickFormatter={(v) => `${v}%`} width={42} />
                     <Tooltip
                       {...TOOLTIP_STYLE}
@@ -96,7 +98,7 @@ export function NhrChartsSection({ data, rightChart, setRightChart }: NhrChartsS
                 <ResponsiveContainer width="100%" height={240}>
                   <LineChart accessibilityLayer={false} data={data.daily_trend}>
                     <CartesianGrid strokeDasharray="3 3" opacity={0.15} />
-                    <XAxis dataKey="date" tick={{ fontSize: 10 }} tickFormatter={(d: string) => d.slice(5)} />
+                    <XAxis dataKey="date" tickFormatter={(d: string) => d.slice(5)} {...xAxis} />
                     <YAxis yAxisId="left" tick={{ fontSize: 10 }} tickFormatter={(v) => `${v}ms`} width={48} />
                     <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 10 }} tickFormatter={(v) => `${v}%`} width={38} />
                     <Tooltip
