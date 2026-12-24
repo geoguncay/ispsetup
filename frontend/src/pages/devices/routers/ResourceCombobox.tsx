@@ -45,6 +45,7 @@ export function ResourceCombobox({ label, registration, value, options, onSelect
           aria-expanded={open}
           aria-controls={listId}
           autoComplete="off"
+          placeholder="Seleccionar"
           className="input-field pr-9 font-mono"
           onFocus={() => setOpen(true)}
           onBlur={(event) => {
@@ -80,7 +81,7 @@ export function ResourceCombobox({ label, registration, value, options, onSelect
         <ul
           id={listId}
           role="listbox"
-          className="absolute z-20 mt-1 max-h-52 w-full overflow-y-auto rounded-lg border border-border bg-background py-1 shadow-xl"
+          className="absolute z-20 mt-1 max-h-48 w-full overflow-y-auto rounded-lg border border-border bg-secondary py-1 shadow-xl"
         >
           {options.length === 0 && (
             <li className="px-3 py-2 text-xs text-muted-foreground">El router no tiene recursos para elegir. Escriba un nombre para crear uno.</li>
@@ -99,7 +100,7 @@ export function ResourceCombobox({ label, registration, value, options, onSelect
                 onSelect(option)
                 close()
               }}
-              className={`flex cursor-pointer items-center justify-between px-3 py-1.5 font-mono text-sm hover:bg-secondary/60 ${option === value ? 'text-brand-400' : 'text-foreground'}`}
+              className={`flex cursor-pointer items-center justify-between px-3 py-1.5 text-sm hover:bg-border/40 ${option === value ? 'text-brand-400' : 'text-foreground'}`}
             >
               {option}
               {option === value && <Check className="h-3.5 w-3.5" />}

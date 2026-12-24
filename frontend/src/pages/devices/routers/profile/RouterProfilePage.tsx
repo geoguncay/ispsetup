@@ -13,6 +13,7 @@ import api from '@/services/api'
 import { RouterStatusBadge } from '@/pages/devices/shared/RouterStatusBadge'
 import { RouterFormDialog } from '@/pages/devices/routers/RouterFormDialog'
 import { RouterServicesDialog } from '@/pages/devices/routers/RouterServicesDialog'
+import { RouterSettingsDialog } from '@/pages/devices/routers/RouterSettingsDialog'
 import { DeactivateDeviceDialog } from '@/pages/devices/shared/DeactivateDeviceDialog'
 import { useAuthStore } from '@/stores/authStore'
 import type { Client, RouterProfileTab } from './types'
@@ -44,11 +45,12 @@ export function RouterProfilePage() {
     setEditOpen(true)
   }
   const [servicesOpen, setServicesOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
   const [importingOpen, setImportingOpen] = useState(false)
 
   // Consultar información del Router — se refresca automáticamente cada 15 s
-  const anyModalOpen = editOpen || servicesOpen || importingOpen || confirmDeleteOpen
+  const anyModalOpen = editOpen || servicesOpen || settingsOpen || importingOpen || confirmDeleteOpen
   const { data: router, isLoading: isLoadingRouter, isError: isErrorRouter, refetch: refetchRouter } = useQuery({
     queryKey: ['router', id],
     queryFn: async () => {
@@ -157,7 +159,7 @@ export function RouterProfilePage() {
           {isAdmin && (
             <>
               <button
-                onClick={() => setServicesOpen(true)}
+                onClick={() => setSettingsOpen(true)}
                 className="btn-secondary"
               >
                 <Settings2 className="w-4 h-4" />
@@ -215,7 +217,6 @@ export function RouterProfilePage() {
             isAdmin={isAdmin}
             onEditLocation={() => openEditModal('device')}
             onEditTopology={() => openEditModal('topology')}
-            onOpenSettings={() => setServicesOpen(true)}
           />
         )}
 
@@ -251,6 +252,7 @@ export function RouterProfilePage() {
             router={router}
             isAdmin={isAdmin}
             onImportClick={() => setImportingOpen(true)}
+            onOpenServices={() => setServicesOpen(true)}
             liveClients={liveClients}
             pollingPaused={anyModalOpen}
           />
@@ -271,7 +273,16 @@ export function RouterProfilePage() {
         )}
       </div>
 
-      {/* ── Dialog Seguridad, Tráfico, Velocidad y Alertas ── */}
+      {/* ── Dialog Ajustes generales (Notificaciones) ── */}
+      {settingsOpen && (
+        <RouterSettingsDialog
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          router={router}
+        />
+      )}
+
+      {/* ── Dialog Servicios: Seguridad, Tráfico y Velocidad ── */}
       {servicesOpen && (
         <RouterServicesDialog
           open={servicesOpen}

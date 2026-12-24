@@ -16,18 +16,17 @@ interface InfoTabProps {
   isAdmin: boolean
   onEditLocation: () => void
   onEditTopology: () => void
-  onOpenSettings: () => void
 }
 
-/** Información del router: resumen, conexión con sus ajustes operativos opcionales, ubicación, red y actividad reciente. */
-export function InfoTab({ routerId, router, pollingPaused, onSelectTab, allClients, isAdmin, onEditLocation, onEditTopology, onOpenSettings }: InfoTabProps) {
+/** Información del router: resumen, conexión, ubicación, red y actividad reciente. */
+export function InfoTab({ routerId, router, pollingPaused, onSelectTab, allClients, isAdmin, onEditLocation, onEditTopology }: InfoTabProps) {
   const { rows: historyRows } = useRouterHistoryRows(routerId, pollingPaused, false)
   return (
     <div className="space-y-6">
       <OverviewCards routerId={routerId} router={router} pollingPaused={pollingPaused} onSelectTab={onSelectTab} />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <RouterConnectionCard router={router} isAdmin={isAdmin} onOpenSettings={onOpenSettings} onEditTopology={onEditTopology} />
+        <RouterConnectionCard router={router} isAdmin={isAdmin} onEditTopology={onEditTopology} />
         <RouterLocationCard router={router} allClients={allClients} isAdmin={isAdmin} onEditLocation={onEditLocation} />
       </div>
 

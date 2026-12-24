@@ -1,24 +1,16 @@
 import type { RouterRead } from '@/types/api'
-import { Server, Network, Settings2, Sliders } from 'lucide-react'
+import { Server, Network } from 'lucide-react'
 import { formatUptime } from '@/lib/utils'
 import { AccessTypeBadge } from '@/pages/devices/shared/NetworkIdentityPanel'
-import { SECURITY_MODE_LABELS, TRAFFIC_ACCOUNTING_LABELS, SPEED_CONTROL_LABELS } from './labels'
 
 interface RouterConnectionCardProps {
   router: RouterRead
   isAdmin?: boolean
-  onOpenSettings?: () => void
   onEditTopology?: () => void
 }
 
-/** Datos de conexión del router y, debajo, su configuración operativa (seguridad, registro de tráfico y control de velocidad). */
-export function RouterConnectionCard({ router, isAdmin = false, onOpenSettings, onEditTopology }: RouterConnectionCardProps) {
-  const settings = [
-    { label: 'Seguridad', value: SECURITY_MODE_LABELS[router.security_mode] ?? 'Pendiente', icon: Settings2 },
-    { label: 'Registro de tráfico', value: TRAFFIC_ACCOUNTING_LABELS[router.traffic_accounting] ?? 'Pendiente', icon: Network },
-    { label: 'Control de velocidad', value: SPEED_CONTROL_LABELS[router.speed_control_type] ?? 'Pendiente', icon: Sliders },
-  ]
-
+/** Datos de conexión del router. */
+export function RouterConnectionCard({ router, isAdmin = false, onEditTopology }: RouterConnectionCardProps) {
   return (
           <div className="glass-card p-5 space-y-4">
             <div className="flex items-center justify-between gap-2 text-brand-400 font-semibold text-sm border-b border-border/40 pb-2">
@@ -95,43 +87,6 @@ export function RouterConnectionCard({ router, isAdmin = false, onOpenSettings, 
                   <span className="block text-xs text-muted-foreground">Tiempo Activo (Uptime)</span>
                   <span className="text-sm text-foreground font-medium">{formatUptime(router.uptime)}</span>
                 </div>
-              )}
-            </div>
-
-            <div className="space-y-3 border-t border-border/40 pt-4">
-              <div className="flex items-center justify-between gap-2">
-                <span className="block text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                  Ajustes operativos (opcional)
-                </span>
-                {isAdmin && onOpenSettings && (
-                  <button
-                    type="button"
-                    onClick={onOpenSettings}
-                    className="text-xs font-medium text-brand-400 hover:underline"
-                  >
-                    {router.settings_configured ? 'Editar ajustes' : 'Configurar'}
-                  </button>
-                )}
-              </div>
-              {router.settings_configured === true ? (
-                settings.map((setting) => {
-                  const Icon = setting.icon
-                  return (
-                    <div key={setting.label} className="flex min-w-0 items-center gap-2.5">
-                      <div className="rounded-lg bg-brand-500/10 p-2 text-brand-400">
-                        <Icon className="h-4 w-4" />
-                      </div>
-                      <div className="min-w-0">
-                        <span className="block text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{setting.label}</span>
-                        <span className="block truncate text-xs font-semibold text-foreground" title={setting.value}>{setting.value}</span>
-                      </div>
-                    </div>
-                  )
-                })
-              ) : (
-                <p className="text-xs text-muted-foreground">
-                  Sin ajustes adicionales aplicados. Puedes configurarlos cuando necesites automatizar colas, listas o modos de tráfico en MikroTik.
-                </p>
               )}
             </div>
           </div>

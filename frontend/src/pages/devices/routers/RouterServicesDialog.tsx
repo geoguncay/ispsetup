@@ -2,13 +2,13 @@ import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { Loader2, Settings2, X, AlertTriangle, Bell } from 'lucide-react'
+import { Loader2, Settings2, X, AlertTriangle } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import api from '@/services/api'
 import { getSystemSettings } from '@/services/systemSettings'
 import type { NetworkFingerprint } from '@/pages/devices/shared/NetworkIdentityPanel'
-import { DeviceAlertsPanel, type DeviceAlertConfig } from '@/pages/devices/shared/DeviceAlertsPanel'
+import type { DeviceAlertConfig } from '@/pages/devices/shared/DeviceAlertsPanel'
 import { ResourceCombobox } from './ResourceCombobox'
 import { Overlay } from '@/components/ui/Overlay'
 
@@ -24,15 +24,16 @@ const resourceTemplate = namedResource.refine((value) => {
     return false
   }
 }, 'Solo se permiten {client_name}, {plan_name} e {ip}')
+const SELECCION_REQUERIDA = { error: 'Seleccione una opción' } as const
 const settingsSchema = z.object({
-  security_mode: z.enum(['none_api', 'ppp_api', 'ppp_static_api']),
-  traffic_accounting: z.enum(['api', 'traffic_flow', 'queue_accounting', 'none']),
-  speed_control_type: z.enum(['pcq_addresslist', 'simple_queues', 'dhcp_lease_dynamic', 'none']),
+  security_mode: z.enum(['none_api', 'ppp_api', 'ppp_static_api'], SELECCION_REQUERIDA),
+  traffic_accounting: z.enum(['api', 'traffic_flow', 'queue_accounting', 'none'], SELECCION_REQUERIDA),
+  speed_control_type: z.enum(['pcq_addresslist', 'simple_queues', 'dhcp_lease_dynamic', 'none'], SELECCION_REQUERIDA),
   resource_config: z.object({
     security: z.object({ suspend_list: namedResource, suspend_firewall_rule: z.boolean() }),
     traffic: z.object({}),
     speed_control: z.object({
-      simple_queue_structure: z.enum(['parented', 'standalone']),
+      simple_queue_structure: z.enum(['parented', 'standalone'], SELECCION_REQUERIDA),
       parent_queue: namedResource,
       client_address_list: namedResource,
       client_queue_name_template: resourceTemplate,
@@ -76,6 +77,9 @@ interface Compatibility {
   warnings: string[]
 }
 
+// Valor de un select sin elegir (router sin configurar). El esquema lo rechaza al guardar.
+const UNSELECTED = '' as unknown as never
+
 const DEFAULT_RESOURCES: RouterSettingsForm['resource_config'] = {
   security: { suspend_list: 'Suspendidos', suspend_firewall_rule: false },
   traffic: {},
@@ -99,7 +103,6 @@ const DEFAULT_RESOURCES: RouterSettingsForm['resource_config'] = {
 interface RouterServicesDialogProps {
   open: boolean
   onClose: () => void
-  initialTab?: 'services' | 'alerts'
   router: {
     id: string
     name: string
@@ -128,17 +131,40 @@ interface RouterServicesDialogProps {
   onSuccess: () => void
 }
 
+// Router sin configurar: los nombres quedan vacíos para que el usuario los seleccione (se muestra "Seleccionar").
+const BLANK_RESOURCES: RouterSettingsForm['resource_config'] = {
+  security: { suspend_list: '', suspend_firewall_rule: false },
+  traffic: {},
+  speed_control: {
+    ...DEFAULT_RESOURCES.speed_control,
+    simple_queue_structure: UNSELECTED,
+    parent_queue: '',
+    client_address_list: '',
+    client_queue_name_template: '',
+    dhcp_comment_template: '',
+    pcq_upload_type: '',
+    pcq_download_type: '',
+    upload_packet_mark: '',
+    download_packet_mark: '',
+    upload_queue_tree: '',
+    download_queue_tree: '',
+    upload_mangle_comment: '',
+    download_mangle_comment: '',
+  },
+}
+
 function resourcesFor(router: RouterServicesDialogProps['router']): RouterSettingsForm['resource_config'] {
   const stored = router.resource_config
+  const defaults = router.settings_configured ? DEFAULT_RESOURCES : BLANK_RESOURCES
   return {
     security: {
-      ...DEFAULT_RESOURCES.security,
+      ...defaults.security,
       ...(stored?.security ?? {}),
       ...(!stored && router.suspend_list ? { suspend_list: router.suspend_list } : {}),
     },
     traffic: {},
     speed_control: {
-      ...DEFAULT_RESOURCES.speed_control,
+      ...defaults.speed_control,
       ...(stored?.speed_control ?? {}),
       ...(!stored && router.parent_queue ? { parent_queue: router.parent_queue } : {}),
       ...(!stored && router.address_list ? { client_address_list: router.address_list } : {}),
@@ -162,15 +188,10 @@ function getErrorDetail(error: unknown): string | undefined {
 export function RouterServicesDialog({
   open,
   onClose,
-  initialTab = 'services',
   router,
   onSuccess,
 }: RouterServicesDialogProps) {
   const queryClient = useQueryClient()
-  const [dialogTab, setDialogTab] = useState<'services' | 'alerts'>(initialTab)
-  useEffect(() => {
-    if (open) setDialogTab(initialTab)
-  }, [open, initialTab])
   const { data: systemSettings } = useQuery({
     queryKey: ['system-settings'],
     queryFn: getSystemSettings,
@@ -192,9 +213,9 @@ export function RouterServicesDialog({
       setSyncJobId(null)
       setSyncStartError(null)
       reset({
-        security_mode: router.security_mode ?? 'none_api',
-        traffic_accounting: router.traffic_accounting ?? 'api',
-        speed_control_type: router.speed_control_type ?? 'simple_queues',
+        security_mode: router.settings_configured ? (router.security_mode ?? 'none_api') : UNSELECTED,
+        traffic_accounting: router.settings_configured ? (router.traffic_accounting ?? 'api') : UNSELECTED,
+        speed_control_type: router.settings_configured ? (router.speed_control_type ?? 'simple_queues') : UNSELECTED,
         resource_config: resourcesFor(router),
       })
     }
@@ -259,7 +280,7 @@ export function RouterServicesDialog({
         speed_control_type: speedControlMode,
       },
     })).data,
-    enabled: open,
+    enabled: open && Boolean(securityModeValue && trafficAccounting && speedControlMode),
   })
 
   if (!open) return null
@@ -332,63 +353,13 @@ export function RouterServicesDialog({
           <div className="flex items-center gap-3">
             <Settings2 className="h-5 w-5 text-brand-400" />
             <div>
-              <h2 className="text-base font-semibold text-foreground">Ajustes de Router</h2>
+              <h2 className="text-base font-semibold text-foreground">Servicios del router</h2>
               <p className="mt-0.5 text-xs text-muted-foreground">{router.name}</p>
             </div>
           </div>
           <button type="button" onClick={onClose} className="text-muted-foreground hover:text-foreground"><X className="h-5 w-5" /></button>
         </div>
 
-        {/* Pestañas internas de Ajustes: Servicios | Notificaciones */}
-        <div className="border-b border-border bg-secondary/10 shrink-0 px-5">
-          <div className="flex gap-1 overflow-x-auto" role="tablist" aria-label="Secciones de ajustes del router">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={dialogTab === 'services'}
-              onClick={() => setDialogTab('services')}
-              className={`px-4 py-2.5 text-xs font-semibold flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                dialogTab === 'services'
-                  ? 'border-brand-500 text-brand-400'
-                  : 'border-transparent text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              <Settings2 className="w-3.5 h-3.5" />
-              Servicios
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={dialogTab === 'alerts'}
-              onClick={() => setDialogTab('alerts')}
-              className={`px-4 py-2.5 text-xs font-semibold flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                dialogTab === 'alerts'
-                  ? 'border-brand-500 text-brand-400'
-                  : 'border-transparent text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              <Bell className="w-3.5 h-3.5" />
-              Notificaciones
-            </button>
-          </div>
-        </div>
-
-        {dialogTab === 'alerts' ? (
-          <div className="flex min-h-0 flex-1 flex-col">
-            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
-              <DeviceAlertsPanel
-                key={`${router.id}:${router.alert_notifications}:${JSON.stringify(router.alert_config ?? {})}`}
-                kind="router"
-                device={router}
-                isAdmin
-              />
-            </div>
-            <div className="flex justify-end border-t border-border/50 px-5 py-4 shrink-0">
-              <button type="button" onClick={onClose} className="btn-secondary">Cerrar</button>
-            </div>
-          </div>
-        ) : (
-        <>
         {resourcesUnavailable && (
           <p className="mx-5 mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-400">
             No se pudieron leer las listas y colas del router; escriba los nombres a mano. Se crearán si no existen.
@@ -438,11 +409,13 @@ export function RouterServicesDialog({
                 <div>
                   <label htmlFor="router-traffic-accounting" className="mb-1.5 block text-sm font-semibold text-foreground">Registro de tráfico</label>
                   <select id="router-traffic-accounting" {...register('traffic_accounting')} className="input-field cursor-pointer">
+                    <option value="" disabled>Seleccionar</option>
                     <option value="api">API RouterOS (recomendado)</option>
                     <option value="traffic_flow">Traffic Flow (RouterOS V7.x, avanzado)</option>
                     <option value="queue_accounting">Colas / Queue accounting</option>
                     <option value="none">Ninguno</option>
                   </select>
+                  {fieldError(errors.traffic_accounting?.message)}
                   <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
                     {trafficAccounting === 'api' && 'ISPSETUP lee por la API las conexiones y contadores del router. No requiere configurar nada en RouterOS ni la IP de ISPSETUP, y empieza al agregar el router.'}
                     {trafficAccounting === 'traffic_flow' &&'Mide por cliente a partir de los flujos que exporta el router (IP estática y PPPoE). Funciona con cualquier control de velocidad, incluido PCQ.'}
@@ -468,10 +441,12 @@ export function RouterServicesDialog({
                 <div>
                   <label htmlFor="router-security-mode" className="mb-1.5 block text-sm font-semibold text-foreground">Seguridad</label>
                   <select id="router-security-mode" {...register('security_mode')} className="input-field cursor-pointer">
+                    <option value="" disabled>Seleccionar</option>
                     <option value="none_api">Ninguno / Accounting API</option>
                     <option value="ppp_api">PPP / Accounting API</option>
                     <option value="ppp_static_api">PPP + IP estática / Accounting API</option>
                   </select>
+                  {fieldError(errors.security_mode?.message)}
                   <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
                     {securityMode === 'ppp_api' && 'Los clientes PPPoE se suspenden deshabilitando su secret y cerrando su sesión; no usan lista de suspendidos.'}
                     {securityMode === 'ppp_static_api' && 'Los clientes PPPoE se suspenden deshabilitando su secret; los de IP estática, con la lista de suspendidos.'}
@@ -515,11 +490,13 @@ export function RouterServicesDialog({
                 <div>
                   <label htmlFor="router-speed-control" className="mb-1.5 block text-sm font-semibold text-foreground">Control de velocidad</label>
                   <select id="router-speed-control" {...register('speed_control_type')} className="input-field cursor-pointer">
+                    <option value="" disabled>Seleccionar</option>
                     <option value="pcq_addresslist">PCQ + Address List</option>
                     <option value="simple_queues">Colas Simples (Estáticas)</option>
                     <option value="dhcp_lease_dynamic">DHCP Lease (Colas simples dinámicas)</option>
                     <option value="none">Ninguno</option>
                   </select>
+                  {fieldError(errors.speed_control_type?.message)}
                   {speedMode === 'none' && (
                     <p className="mt-1.5 text-xs text-muted-foreground">No se crearán colas, reglas PCQ ni límites DHCP.</p>
                   )}
@@ -529,9 +506,11 @@ export function RouterServicesDialog({
                   <div>
                     <label className="mb-1.5 block text-xs font-medium text-foreground">Estructura de las colas</label>
                     <select {...register('resource_config.speed_control.simple_queue_structure')} className="input-field cursor-pointer">
-                      <option value="standalone">Colas independientes</option>
+                      <option value="" disabled>Seleccionar</option>
+                    <option value="standalone">Colas independientes</option>
                       <option value="parented">Colas con cola padre</option>
                     </select>
+                  {fieldError(errors.resource_config?.speed_control?.simple_queue_structure?.message)}
                     <p className="mt-1.5 text-[11px] text-muted-foreground">
                       {simpleQueueStructure === 'standalone'
                         ? 'Cada cliente tendrá una cola directa; no se creará ni asignará una cola padre.'
@@ -632,8 +611,6 @@ export function RouterServicesDialog({
             </button>
           </div>
         </form>
-        </>
-        )}
     </Overlay>
   )
 }

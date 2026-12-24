@@ -1,7 +1,7 @@
 import type { RouterRead } from '@/types/api'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Search, Download, Users } from 'lucide-react'
+import { Search, Download, Users, Settings2 } from 'lucide-react'
 import api from '@/services/api'
 import { formatSpeed } from '@/components/charts/TrafficChart'
 import { formatQueueLimit } from '../format'
@@ -14,6 +14,8 @@ interface ClientsTabProps {
   router: RouterRead
   isAdmin: boolean
   onImportClick: () => void
+  /** Abre el diálogo de ajustes de servicios del router. */
+  onOpenServices: () => void
   /** Ranking en vivo del canal de tráfico (respaldo del tráfico actual cuando no hay cola). */
   liveClients: Array<{ client_id: string; rx_rate: number; tx_rate: number }>
   pollingPaused: boolean
@@ -28,7 +30,7 @@ interface RouterQueue {
 const queueIp = (target: string) => target.split('/')[0]
 
 /** Clientes asociados al router, con búsqueda y paginación. */
-export function ClientsTab({ routerId: id, router, isAdmin, onImportClick, liveClients, pollingPaused }: ClientsTabProps) {
+export function ClientsTab({ routerId: id, router, isAdmin, onImportClick, onOpenServices, liveClients, pollingPaused }: ClientsTabProps) {
   const navigate = useNavigate()
   // Búsqueda y página en la URL: al volver desde el perfil de un cliente se conserva la vista.
   const [searchParams, setSearchParams] = useSearchParams()
@@ -117,7 +119,7 @@ export function ClientsTab({ routerId: id, router, isAdmin, onImportClick, liveC
                   />
                 </div>
                 {isAdmin && (
-                  <div>
+                  <div className="flex flex-wrap items-center justify-end gap-2">
                     <button
                       onClick={onImportClick}
                       className="btn-secondary text-brand-400 hover:text-brand-300 text-xs py-2 px-3 flex items-center gap-1.5"
@@ -125,6 +127,13 @@ export function ClientsTab({ routerId: id, router, isAdmin, onImportClick, liveC
                     >
                       <Download className="w-3.5 h-3.5" />
                       Importación rápida
+                    </button>
+                    <button
+                      onClick={onOpenServices}
+                      className="btn-secondary text-xs py-2 px-3 flex items-center gap-1.5"
+                    >
+                      <Settings2 className="w-3.5 h-3.5" />
+                      Ajustes de servicios
                     </button>
                   </div>
                 )}
