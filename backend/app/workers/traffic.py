@@ -22,7 +22,7 @@ from app.models.router_poll_tick import RouterPollTick
 from app.models.static_ip import StaticIP
 from app.models.traffic_sample import TrafficSample
 from app.services import traffic_metrics
-from app.services.apps.catalog import classify
+from app.services.apps.catalog import classify_with_source
 from app.services.apps.dns_cache import read_dns_cache
 from app.services.bulk_insert import bulk_insert
 from app.services.netflow.keys import (
@@ -274,11 +274,13 @@ def read_connection_counters(
             continue
         dst_ip, dst_port = _split_address(str(conn.get('dst-address', '')))
         protocol = str(conn.get('protocol', '') or '') or None
-        app, category = classify(dns_map.get(dst_ip), protocol, dst_port, dst_ip)
+        domain = dns_map.get(dst_ip)
+        app, category, source = classify_with_source(domain, protocol, dst_port, dst_ip)
         counters.append({
             "id": conn_id, "client_id": client_id, "ip_address": ip, "orig": orig, "repl": repl,
             "app": app, "category": category, "name": (device_names or {}).get(ip),
             "device_mac": (device_macs or {}).get(ip),
+            "classification_source": source, "dns_present": bool(domain),
         })
     return counters
 
@@ -304,6 +306,19 @@ def aggregate_app_usage(counters: list[dict]) -> list[dict]:
         row["tx_bytes"] += c["up_delta"]
         row["rx_bytes"] += c["down_delta"]
     return list(totals.values())
+
+
+def summarize_app_classification(counters: list[dict]) -> dict:
+    """Per-tick diagnostic for DNS coverage and the source used to classify connections."""
+    summary = {"dns_connections": 0, "without_dns_connections": 0, "sources": {}}
+    for counter in counters:
+        dns_key = "dns_connections" if counter.get("dns_present") else "without_dns_connections"
+        summary[dns_key] += 1
+        source = counter.get("classification_source", "unmatched")
+        totals = summary["sources"].setdefault(source, {"connections": 0, "bytes": 0})
+        totals["connections"] += 1
+        totals["bytes"] += int(counter.get("up_delta", 0)) + int(counter.get("down_delta", 0))
+    return summary
 
 
 CONN_BYTES_KEY = "router:conn_bytes:v2:{router_id}"
@@ -816,6 +831,12 @@ def poll_traffic():
                         if result.error != "connections":
                             client_samples = await calculate_connection_deltas(
                                 r.id, result.connection_counters, now, local_redis
+                            )
+                            classification_summary = summarize_app_classification(result.connection_counters)
+                            logger.info(
+                                "Diagnóstico de clasificación de apps router %s: %s",
+                                r.id,
+                                json.dumps(classification_summary, sort_keys=True),
                             )
                             app_rows = aggregate_app_usage(result.connection_counters)
                             await store_app_usage(local_redis, r.id, app_rows, now)
