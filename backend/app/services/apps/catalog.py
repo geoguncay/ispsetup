@@ -14,8 +14,8 @@ from pathlib import Path
 UNKNOWN_APP = "Desconocido"
 UNKNOWN_CATEGORY = "Otros"
 
-# Rangos oficiales de Google (https://www.gstatic.com/ipranges/goog.json). Se actualizan a mano
-# descargando de nuevo el archivo. Incluye YouTube, que sirve desde la misma red de Google.
+# Rangos públicos de Google (https://www.gstatic.com/ipranges/goog.json). Actualizar con
+# `python -m scripts.update_google_ranges` desde backend. Incluye YouTube y otros servicios Google.
 GOOGLE_RANGES_FILE = Path(__file__).parent / "data" / "google_ranges.json"
 
 
@@ -50,7 +50,11 @@ RULES: tuple[AppRule, ...] = (
     AppRule("Prime Video", "Video", ("primevideo.com", "aiv-cdn.net", "amazonvideo.com")),
     AppRule("Disney+", "Video", ("disneyplus.com", "disney-plus.net", "bamgrid.com")),
     AppRule("Twitch", "Video", ("twitch.tv", "ttvnw.net", "jtvnw.net")),
-    AppRule("TikTok", "Video", ("tiktok.com", "tiktokcdn.com", "tiktokv.com", "byteoversea.com", "musical.ly")),
+    AppRule("TikTok", "Video", ("tiktok.com", "tiktokcdn.com", "tiktokv.com", "byteoversea.com", "byteoversea.net", "byteglb.com", "musical.ly")),
+    AppRule("Roblox", "Juegos", ("roblox.com", "rbxcdn.com")),
+    AppRule("Free Fire", "Juegos", ("freefiremobile.com", "garenanow.com")),
+    AppRule("Poki", "Juegos", ("poki.com", "poki-gdn.com")),
+    AppRule("ChatGPT", "IA", ("chatgpt.com", "oaistatic.com", "oaiusercontent.com", "openai.com")),
     # Redes sociales y mensajería
     AppRule("Facebook", "Redes sociales", ("facebook.com", "fbcdn.net", "fb.com", "facebook.net")),
     AppRule("Instagram", "Redes sociales", ("instagram.com", "cdninstagram.com")),
@@ -76,13 +80,26 @@ RULES: tuple[AppRule, ...] = (
     # Sistema y actualizaciones
     AppRule("Windows Update", "Sistema", ("windowsupdate.com", "update.microsoft.com", "delivery.mp.microsoft.com")),
     AppRule("Apple", "Sistema", ("apple.com", "apple-dns.net", "cdn-apple.com", "aaplimg.com")),
-    AppRule("Google", "Navegación", ("google.com", "gstatic.com", "googleapis.com", "ggpht.com", "gvt1.com")),
+    AppRule("Google", "Navegación", ("google.com", "gstatic.com", "googleapis.com", "ggpht.com", "gvt1.com"), networks=_load_google_networks()),
     AppRule("Microsoft", "Navegación", ("microsoft.com", "msn.com", "live.com", "office.com", "office365.com")),
     AppRule("Cloudflare", "Navegación", ("cloudflare.com", "cloudflare-dns.com")),
+    # Redes de distribución de contenido (CDN) y nube usadas por muchas apps.
+    AppRule("Akamai", "CDN", ("akamai.net", "akamaiedge.net", "akamaized.net", "akadns.net", "edgesuite.net", "akamai.com")),
+    AppRule("Fastly", "CDN", ("fastly.net", "fastlylb.net")),
+    AppRule("CDN77", "CDN", ("cdn77.org",)),
+    AppRule("Amazon AWS", "Nube", ("amazonaws.com", "cloudfront.net")),
+    AppRule("Alibaba Cloud", "Nube", ("aliyuncs.com", "aliyuncsslbintl.com", "alicdn.com")),
+    AppRule("Tencent Cloud", "Nube", ("qcloudcdn.com",)),
+    AppRule("Samsung Cloud", "Nube", ("samsungcloud.com",)),
+    AppRule("Xiaomi", "Sistema", ("xiaomi.com", "miui.com")),
+    AppRule("Red móvil (3GPP)", "Red móvil", ("3gppnetwork.org",)),
+    # Publicidad y medición de apps
+    AppRule("AppsFlyer", "Publicidad", ("appsflyersdk.com", "appsflyer.com")),
+    AppRule("Vungle", "Publicidad", ("vungle.com",)),
+    AppRule("Liftoff", "Publicidad", ("liftoff-creatives.io",)),
     # Rangos IP publicados de Meta (AS32934). 157.240.0.0/16 es un agregado; 31.13.24.0/21 está
     # confirmado en fuentes de ruteo. Son de Meta: no distinguen Facebook, Instagram ni WhatsApp.
-    AppRule("Meta (IP)", "Redes sociales", networks=("157.240.0.0/16", "31.13.24.0/21")),
-    AppRule("Google (IP)", "Navegación", networks=_load_google_networks()),
+    AppRule("Meta", "Redes sociales", networks=("157.240.0.0/16", "31.13.24.0/21")),
     # Reglas por puerto (sin dominio conocido)
     AppRule("DNS", "Sistema", ports=(("udp", 53), ("tcp", 53))),
     AppRule("NTP", "Sistema", ports=(("udp", 123),)),
@@ -103,8 +120,13 @@ APP_ICONS: dict[str, str] = {
     "Microsoft Teams": "teams", "Zoom": "zoom", "Google Meet": "googlemeet", "Skype": "skype",
     "Slack": "slack", "Dropbox": "dropbox", "Google Drive": "googledrive", "OneDrive": "onedrive",
     "iCloud": "icloud", "Windows Update": "windows", "Apple": "apple", "Google": "google",
-    "Google (IP)": "google", "Microsoft": "microsoft", "Cloudflare": "cloudflare",
-    "Meta (IP)": "meta", "WireGuard": "wireguard", "OpenVPN": "openvpn",
+    "Microsoft": "microsoft", "Cloudflare": "cloudflare",
+    "Meta": "meta", "WireGuard": "wireguard", "OpenVPN": "openvpn",
+    "Roblox": "roblox", "Free Fire": "gaming", "Poki": "gaming", "ChatGPT": "ai",
+    "Akamai": "akamai", "Fastly": "fastly", "CDN77": "cdn",
+    "Amazon AWS": "aws", "Alibaba Cloud": "cloud", "Tencent Cloud": "cloud", "Samsung Cloud": "samsung",
+    "Xiaomi": "xiaomi", "Red móvil (3GPP)": "mobile",
+    "AppsFlyer": "ads", "Vungle": "ads", "Liftoff": "ads",
 }
 
 
@@ -172,29 +194,39 @@ def classify(
     port: int | None = None,
     ip: str | None = None,
 ) -> tuple[str, str]:
-    """(app, categoría) de una conexión.
+    """(app, categoría) de una conexión."""
+    app, category, _source = classify_with_source(domain, protocol, port, ip)
+    return app, category
 
-    Orden: regla de dominio → rango IP → dominio raíz dinámico (nombre DNS sin regla) → puerto.
-    Si nada coincide, Desconocido.
+
+def classify_with_source(
+    domain: str | None,
+    protocol: str | None = None,
+    port: int | None = None,
+    ip: str | None = None,
+) -> tuple[str, str, str]:
+    """(app, categoría, fuente) para medir cómo se identificó el tráfico.
+
+    Fuentes: domain_rule, ip_range, dns_domain, port_rule y unmatched.
     """
     name = normalize_domain(domain)
     if name:
         for rule in RULES:
             if any(_domain_matches(name, suffix) for suffix in rule.domains):
-                return rule.app, rule.category
+                return rule.app, rule.category, "domain_rule"
 
     by_network = _match_network(ip)
     if by_network:
-        return by_network.app, by_network.category
+        return by_network.app, by_network.category, "ip_range"
 
     # Dominio sin regla en el catálogo: se muestra por su dominio raíz (lista dinámica).
     if name:
-        return registrable_domain(name) or UNKNOWN_APP, UNKNOWN_CATEGORY
+        return registrable_domain(name) or UNKNOWN_APP, UNKNOWN_CATEGORY, "dns_domain"
 
     if port is not None and protocol:
         proto = protocol.lower()
         for rule in RULES:
             if (proto, port) in rule.ports:
-                return rule.app, rule.category
+                return rule.app, rule.category, "port_rule"
 
-    return UNKNOWN_APP, UNKNOWN_CATEGORY
+    return UNKNOWN_APP, UNKNOWN_CATEGORY, "unmatched"

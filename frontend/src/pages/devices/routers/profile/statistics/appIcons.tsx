@@ -1,11 +1,11 @@
 import type { ComponentType } from 'react'
-import { Globe, Tv } from 'lucide-react'
+import { Bot, Gamepad2, Globe, Megaphone, Network, Smartphone, Tv } from 'lucide-react'
 import {
-  SiApple, SiCloudflare, SiDiscord, SiDropbox, SiFacebook, SiGoogle, SiGooglemeet,
-  SiGoogledrive, SiIcloud, SiInstagram, SiMeta, SiNetflix, SiOpenvpn, SiPlaystation, SiSpotify,
-  SiSteam, SiTelegram, SiTiktok, SiTwitch, SiWhatsapp, SiWireguard, SiX, SiYoutube, SiZoom,
+  SiAkamai, SiApple, SiCloudflare, SiDiscord, SiDropbox, SiFacebook, SiFastly, SiGoogle, SiGooglemeet,
+  SiGoogledrive, SiIcloud, SiInstagram, SiMeta, SiNetflix, SiOpenvpn, SiPlaystation, SiRoblox, SiSamsung,
+  SiSpotify, SiSteam, SiTelegram, SiTiktok, SiTwitch, SiWhatsapp, SiWireguard, SiX, SiXiaomi, SiYoutube, SiZoom,
 } from 'react-icons/si'
-import { FaCloud, FaMicrosoft, FaSkype, FaSlack, FaWindows, FaXbox } from 'react-icons/fa'
+import { FaAws, FaCloud, FaMicrosoft, FaSkype, FaSlack, FaWindows, FaXbox } from 'react-icons/fa'
 
 type IconComponent = ComponentType<{ className?: string; 'aria-hidden'?: boolean }>
 
@@ -18,6 +18,8 @@ const APP_ICON_COMPONENTS: Record<string, IconComponent> = {
   skype: FaSkype, slack: FaSlack, dropbox: SiDropbox, googledrive: SiGoogledrive, onedrive: FaCloud,
   icloud: SiIcloud, windows: FaWindows, apple: SiApple, google: SiGoogle, microsoft: FaMicrosoft,
   cloudflare: SiCloudflare, meta: SiMeta, wireguard: SiWireguard, openvpn: SiOpenvpn,
+  roblox: SiRoblox, gaming: Gamepad2, ai: Bot, akamai: SiAkamai, fastly: SiFastly, cdn: Network,
+  aws: FaAws, cloud: FaCloud, samsung: SiSamsung, xiaomi: SiXiaomi, mobile: Smartphone, ads: Megaphone,
 }
 
 /** Icono de una app: marca si el catálogo la conoce, o el globo genérico para dominios dinámicos. */

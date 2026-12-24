@@ -17,6 +17,12 @@ from app.services.apps.dns_cache import build_ip_domain_map, read_dns_cache
     ("www.google.com", "Google"),
     ("drive.google.com", "Google Drive"),
     ("TEAMS.MICROSOFT.COM.", "Microsoft Teams"),
+    ("e1.akamai.net", "Akamai"),
+    ("cache.fastly.net", "Fastly"),
+    ("edge.byteoversea.net", "TikTok"),
+    ("api.chatgpt.com", "ChatGPT"),
+    ("ec2-1-2-3-4.compute.amazonaws.com", "Amazon AWS"),
+    ("ads.appsflyersdk.com", "AppsFlyer"),
 ])
 def test_domain_suffix_classification(domain, expected):
     app, _ = classify(domain)
@@ -65,7 +71,7 @@ def test_registrable_domain_handles_two_level_suffixes():
 def test_known_app_gets_icon_and_dynamic_domain_does_not():
     from app.services.apps.catalog import icon_for_app
     assert icon_for_app("YouTube") == "youtube"
-    assert icon_for_app("Google (IP)") == "google"
+    assert icon_for_app("Google") == "google"
     assert icon_for_app("ejemplo.com") is None
     assert icon_for_app(None) is None
 
@@ -117,8 +123,8 @@ def test_read_dns_cache_uses_router_path():
 
 def test_meta_network_classifies_when_dns_has_no_name():
     # 157.240.197.40 aparece en el router sin nombre DNS: el rango la identifica como Meta.
-    assert classify(None, "tcp", 443, "157.240.197.40") == ("Meta (IP)", "Redes sociales")
-    assert classify(None, "tcp", 443, "31.13.25.1") == ("Meta (IP)", "Redes sociales")
+    assert classify(None, "tcp", 443, "157.240.197.40") == ("Meta", "Redes sociales")
+    assert classify(None, "tcp", 443, "31.13.25.1") == ("Meta", "Redes sociales")
 
 
 def test_dns_name_wins_over_network_range():
@@ -126,7 +132,7 @@ def test_dns_name_wins_over_network_range():
 
 
 def test_network_wins_over_port():
-    assert classify(None, "tcp", 22, "157.240.197.40")[0] == "Meta (IP)"
+    assert classify(None, "tcp", 22, "157.240.197.40")[0] == "Meta"
 
 
 def test_ip_outside_ranges_falls_back_to_port_or_unknown():
@@ -140,9 +146,9 @@ def test_invalid_or_ipv6_ip_does_not_raise():
 
 
 def test_google_official_ranges_load_and_classify():
-    # Rango oficial de Google (goog.json) sin nombre DNS → Google (IP)
-    assert classify(None, "tcp", 443, "142.250.1.10") == ("Google (IP)", "Navegación")
-    assert classify(None, "tcp", 443, "172.217.3.14") == ("Google (IP)", "Navegación")
+    # Rango oficial de Google (goog.json) sin nombre DNS → Google
+    assert classify(None, "tcp", 443, "142.250.1.10") == ("Google", "Navegación")
+    assert classify(None, "tcp", 443, "172.217.3.14") == ("Google", "Navegación")
     # El nombre DNS sigue ganando: YouTube por dominio aunque la IP sea de Google
     assert classify("rr1.googlevideo.com", "tcp", 443, "142.250.1.10")[0] == "YouTube"
 
