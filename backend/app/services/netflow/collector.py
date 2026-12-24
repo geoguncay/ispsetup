@@ -32,11 +32,18 @@ from app.models.static_ip import StaticIP
 from app.models.traffic_sample import TrafficSample
 from app.services import traffic_metrics
 from app.services.bulk_insert import bulk_insert
-from app.services.netflow.keys import NETFLOW_SEEN_KEY, NETFLOW_SEEN_TTL_SECONDS, PPP_SESSIONS_KEY
+from app.services.netflow.keys import (
+    IP_DEVICE_MACS_KEY,
+    IP_DEVICE_NAMES_KEY,
+    NETFLOW_SEEN_KEY,
+    NETFLOW_SEEN_TTL_SECONDS,
+    PPP_SESSIONS_KEY,
+)
 from app.services.netflow.parser import TemplateFields, TemplateKey, parse_packet
 from app.services.partitions import ensure_partition_exists
 
 logger = logging.getLogger(__name__)
+
 
 RouterMap = dict[str, uuid.UUID]  # router.ip -> router_id
 ClientMap = dict[tuple[uuid.UUID, str], uuid.UUID]  # (router_id, client_ip) -> client_id
@@ -97,7 +104,10 @@ class NetflowCollectorProtocol(asyncio.DatagramProtocol):
         self.client_map: ClientMap = {}
         # (router_id, ip_de_sesión) -> client_id de los clientes PPPoE conectados ahora mismo.
         self.ppp_map: ClientMap = {}
-        self.accumulator: dict[tuple[uuid.UUID, uuid.UUID], dict[str, int]] = {}
+        self.device_macs: dict[tuple[uuid.UUID, str], str] = {}
+        self.device_names: dict[tuple[uuid.UUID, str], str] = {}
+        self.accumulator: dict[tuple[uuid.UUID, object], dict[str, int]] = {}
+        self.accumulator_ips: dict[tuple[uuid.UUID, object], str] = {}
         # Routers de los que llegó algún datagrama desde el último volcado (latido de NetFlow).
         self.seen_routers: set[uuid.UUID] = set()
         self._unknown_exporters: set[str] = set()
@@ -123,19 +133,22 @@ class NetflowCollectorProtocol(asyncio.DatagramProtocol):
         for record in parse_packet(data, exporter_ip, self.templates):
             if record.src_addr:
                 client_id = self._client_for(router_id, record.src_addr)
-                if client_id:
-                    self._accumulate(router_id, client_id, tx=record.in_bytes)
+                if client_id or (router_id, record.src_addr) in self.device_macs:
+                    self._accumulate(router_id, record.src_addr, client_id, tx=record.in_bytes)
             if record.dst_addr:
                 client_id = self._client_for(router_id, record.dst_addr)
-                if client_id:
-                    self._accumulate(router_id, client_id, rx=record.in_bytes)
+                if client_id or (router_id, record.dst_addr) in self.device_macs:
+                    self._accumulate(router_id, record.dst_addr, client_id, rx=record.in_bytes)
 
     def _client_for(self, router_id: uuid.UUID, addr: str) -> uuid.UUID | None:
         key = (router_id, addr)
         return self.client_map.get(key) or self.ppp_map.get(key)
 
-    def _accumulate(self, router_id: uuid.UUID, client_id: uuid.UUID, rx: int = 0, tx: int = 0) -> None:
-        bucket = self.accumulator.setdefault((router_id, client_id), {"rx": 0, "tx": 0})
+    def _accumulate(self, router_id: uuid.UUID, ip_address: str, client_id: uuid.UUID | None = None,
+                    rx: int = 0, tx: int = 0) -> None:
+        key = (router_id, client_id if client_id else ip_address)
+        self.accumulator_ips[key] = ip_address
+        bucket = self.accumulator.setdefault(key, {"rx": 0, "tx": 0})
         bucket["rx"] += rx
         bucket["tx"] += tx
 
@@ -172,6 +185,28 @@ async def _ppp_refresh_loop(protocol: NetflowCollectorProtocol, redis_conn) -> N
     # La IP de un cliente PPPoE cambia con cada sesión: se refresca a la cadencia del sondeo.
     while True:
         protocol.ppp_map = await load_ppp_sessions(redis_conn, list(protocol.router_map.values()))
+        device_macs: dict[tuple[uuid.UUID, str], str] = {}
+        device_names: dict[tuple[uuid.UUID, str], str] = {}
+        for router_id in protocol.router_map.values():
+            try:
+                raw = await redis_conn.get(IP_DEVICE_MACS_KEY.format(router_id=router_id))
+                if not raw:
+                    continue
+                for ip, mac in json.loads(raw).items():
+                    if mac:
+                        device_macs[(router_id, ip)] = str(mac)
+            except Exception:
+                logger.debug("No se pudieron leer las MAC observadas de %s", router_id, exc_info=True)
+            try:
+                raw_names = await redis_conn.get(IP_DEVICE_NAMES_KEY.format(router_id=router_id))
+                if raw_names:
+                    for ip, name in json.loads(raw_names).items():
+                        if name:
+                            device_names[(router_id, ip)] = str(name)
+            except Exception:
+                logger.debug("No se pudieron leer los nombres observados de %s", router_id, exc_info=True)
+        protocol.device_macs = device_macs
+        protocol.device_names = device_names
         await asyncio.sleep(5)
 
 
@@ -197,13 +232,29 @@ async def _flush(protocol: NetflowCollectorProtocol, redis_conn, client_names: C
         db_records: list[dict] = []
         by_router: dict[uuid.UUID, list[dict]] = {}
 
-        for (router_id, client_id), deltas in snapshot.items():
+        for (router_id, identity), deltas in snapshot.items():
+            identity_str = str(identity)
+            ip_address = protocol.accumulator_ips.pop((router_id, identity), None)
+            client_id = None
+            if identity_str.startswith("ip:"):
+                ip_address = ip_address or identity_str[3:]
+            else:
+                try:
+                    client_id = uuid.UUID(identity_str)
+                except (ValueError, AttributeError):
+                    ip_address = ip_address or identity_str
+                if ip_address is None and client_id:
+                    ip_address = next((ip for (rid, ip), cid in {**protocol.client_map, **protocol.ppp_map}.items()
+                                       if rid == router_id and cid == client_id), None)
+            if client_id is None and ip_address:
+                client_id = protocol.client_map.get((router_id, ip_address)) or protocol.ppp_map.get((router_id, ip_address))
             rx_delta = max(0, deltas["rx"])
             tx_delta = max(0, deltas["tx"])
             if rx_delta <= 0 and tx_delta <= 0:
                 continue
 
-            cache_key = f"netflow:client_bytes:{router_id}:{client_id}"
+            identity = client_id or f"ip:{ip_address}"
+            cache_key = f"netflow:client_bytes:{router_id}:{identity}"
             prev_rx, prev_tx = 0, 0
             prev_raw = await redis_conn.get(cache_key)
             if prev_raw:
@@ -224,6 +275,8 @@ async def _flush(protocol: NetflowCollectorProtocol, redis_conn, client_names: C
             db_records.append({
                 "router_id": router_id,
                 "client_id": client_id,
+                "ip_address": ip_address,
+                "device_mac": protocol.device_macs.get((router_id, ip_address)),
                 "interface_name": None,
                 "rx_bytes": rx_bytes,
                 "tx_bytes": tx_bytes,
@@ -234,16 +287,21 @@ async def _flush(protocol: NetflowCollectorProtocol, redis_conn, client_names: C
                 "timestamp": now,
             })
 
-            by_router.setdefault(router_id, []).append({
-                "client_id": str(client_id),
-                "name": client_names.get(client_id, ""),
+            payload_row = {
+                "client_id": str(client_id) if client_id else None,
+                "name": (client_names.get(client_id, "") if client_id else
+                         protocol.device_names.get((router_id, ip_address), ip_address or "Equipo detectado")),
                 "rx_bytes": rx_bytes,
                 "tx_bytes": tx_bytes,
                 "rx_delta_bytes": rx_delta,
                 "tx_delta_bytes": tx_delta,
                 "rx_rate": rx_rate,
                 "tx_rate": tx_rate,
-            })
+            }
+            if ip_address:
+                payload_row["ip_address"] = ip_address
+                payload_row["device_mac"] = protocol.device_macs.get((router_id, ip_address))
+            by_router.setdefault(router_id, []).append(payload_row)
 
         if db_records:
             flush_started = time.monotonic()

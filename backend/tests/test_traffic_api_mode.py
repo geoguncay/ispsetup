@@ -12,6 +12,7 @@ from app.workers.traffic import (
     CONN_BYTES_KEY,
     calculate_connection_deltas,
     read_connection_counters,
+    read_device_details,
 )
 
 
@@ -61,6 +62,99 @@ def test_read_counters_only_for_known_clients():
     counters = read_connection_counters(_api_with_connections(rows), router, static_map, ppp)
 
     assert {(c["id"], c["client_id"]) for c in counters} == {("*1", client_a), ("*2", client_b)}
+
+
+def test_read_counters_keeps_unassigned_only_when_ip_was_seen_on_lan():
+    router = _router()
+    rows = [
+        {".id": "*1", "src-address": "192.168.1.20:51000", "orig-bytes": "100", "repl-bytes": "900"},
+        {".id": "*2", "src-address": "192.168.2.20:51000", "orig-bytes": "100", "repl-bytes": "900"},
+    ]
+
+    counters = read_connection_counters(
+        _api_with_connections(rows), router, {}, {}, device_macs={"192.168.1.20": "AA:BB:CC:DD:EE:01"}
+    )
+
+    assert [counter["ip_address"] for counter in counters] == ["192.168.1.20"]
+
+
+def test_read_counters_filters_routeros_by_exact_source_ips():
+    rows = [
+        {".id": "*1", "src-address": "192.168.1.20", "dst-address": "8.8.8.8:443",
+         "orig-bytes": "100", "repl-bytes": "900", "protocol": "tcp"},
+    ]
+
+    class QueryPath:
+        query_words = []
+
+        def select(self, *_keys):
+            return self
+
+        def where(self, query):
+            self.query_words = list(query)
+            return self
+
+        def __iter__(self):
+            return iter(rows)
+
+    class Api:
+        query_path = QueryPath()
+
+        def path(self, _path):
+            return self.query_path
+
+    router = _router()
+    counters = read_connection_counters(
+        Api(), router, {}, {}, device_macs={
+            "192.168.1.20": "AA:00:00:00:00:01",
+            "192.168.1.21": "AA:00:00:00:00:02",
+        }
+    )
+
+    assert len(counters) == 1
+    assert sum(word.startswith("?=src-address=") for word in Api.query_path.query_words) == 2
+    assert Api.query_path.query_words.count("?#|") == 1
+
+
+def test_device_details_ignores_wan_and_keeps_vlan_and_lan_neighbors():
+    class Api:
+        def path(self, path):
+            return {
+                "/interface/vlan": [{"name": "vlan20", "interface": "ether1"}, {"name": "vlan30", "interface": "ether2"}],
+                "/ip/dhcp-server": [
+                    {"name": "dhcp-lan", "interface": "vlan30"},
+                    {"name": "dhcp-wan", "interface": "ether1"},
+                    {"name": "dhcp-ether2", "interface": "ether2"},
+                ],
+                "/ip/route": [{"dst-address": "0.0.0.0/0", "active": "true", "immediate-gw": "10.0.0.1%vlan20"}],
+                "/ip/address": [],
+                "/interface/bridge/port": [],
+                "/interface/bridge": [],
+                "/interface/pppoe-server/server": [],
+                "/interface": [{"name": "ether1", "type": "ether"}, {"name": "ether2", "type": "ether"}],
+                "/ip/dhcp-server/lease": [
+                    {"address": "10.20.0.10", "server": "dhcp-wan", "host-name": "WAN", "mac-address": "AA:00:00:00:00:01"},
+                    {"address": "10.30.0.10", "server": "dhcp-lan", "host-name": "LAN", "mac-address": "AA:00:00:00:00:02"},
+                    {"address": "10.2.0.10", "server": "dhcp-ether2", "host-name": "LAN port", "mac-address": "AA:00:00:00:00:06"},
+                ],
+                "/ip/neighbor": [
+                    {"address4": "10.20.0.11", "interface": "vlan20", "identity": "WAN neighbor", "mac-address": "AA:00:00:00:00:03"},
+                    {"address4": "10.30.0.10", "interface": "vlan30", "identity": "RouterOS identity", "mac-address": "AA:00:00:00:00:08"},
+                    {"address4": "10.30.0.11", "interface": "vlan30", "identity": "LAN neighbor", "mac-address": "AA:00:00:00:00:04"},
+                    {"address4": "10.30.0.12", "interface": "vlan30", "identity": "", "mac-address": "AA:00:00:00:00:07"},
+                    {"address4": "10.2.0.11", "interface": "vlan40,ether2", "identity": "LAN port", "mac-address": "AA:00:00:00:00:05"},
+                ],
+            }[path]
+
+    names, macs = read_device_details(Api())
+
+    assert "10.20.0.10" not in macs and "10.20.0.11" not in macs
+    assert macs["10.30.0.10"] == "AA:00:00:00:00:02"
+    assert names["10.30.0.10"] == "RouterOS identity"
+    assert macs["10.30.0.11"] == "AA:00:00:00:00:04"
+    assert macs["10.2.0.11"] == "AA:00:00:00:00:05"
+    assert names["10.30.0.11"] == "LAN neighbor"
+    assert names["10.30.0.12"] == "10.30.0.12"
 
 
 @pytest.mark.asyncio

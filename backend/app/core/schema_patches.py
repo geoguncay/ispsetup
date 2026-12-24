@@ -81,6 +81,22 @@ POSTGRES_PATCHES: tuple[str, ...] = (
     "ALTER TABLE traffic_samples "
                 "ADD COLUMN IF NOT EXISTS tx_delta_bytes BIGINT NOT NULL DEFAULT 0;",
 
+    "ALTER TABLE traffic_samples ADD COLUMN IF NOT EXISTS ip_address VARCHAR(45);",
+    "CREATE INDEX IF NOT EXISTS ix_traffic_samples_router_ip_ts ON traffic_samples (router_id, ip_address, timestamp);",
+    "ALTER TABLE IF EXISTS app_usage_samples ALTER COLUMN client_id DROP NOT NULL;",
+    "ALTER TABLE IF EXISTS app_usage_samples ADD COLUMN IF NOT EXISTS ip_address VARCHAR(45);",
+    "ALTER TABLE traffic_samples ADD COLUMN IF NOT EXISTS device_mac VARCHAR(17);",
+    "ALTER TABLE IF EXISTS app_usage_samples ADD COLUMN IF NOT EXISTS device_mac VARCHAR(17);",
+    """
+            DO $$
+            BEGIN
+                IF to_regclass('app_usage_samples') IS NOT NULL THEN
+                    CREATE INDEX IF NOT EXISTS ix_app_usage_router_ip_ts
+                    ON app_usage_samples (router_id, ip_address, timestamp);
+                END IF;
+            END $$;
+            """,
+
     """
             DO $$
             BEGIN

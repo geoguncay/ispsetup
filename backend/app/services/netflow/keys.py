@@ -10,3 +10,8 @@ NETFLOW_SEEN_TTL_SECONDS = 30
 # cambia con cada sesión. TTL corto: si el sondeo deja de renovarla, las sesiones caducan.
 PPP_SESSIONS_KEY = "router:ppp_sessions:{router_id}"
 PPP_SESSIONS_TTL_SECONDS = 30
+
+# DHCP/neighbor identity cache written by the API poller and read by NetFlow.
+IP_DEVICE_MACS_KEY = "router:ip_device_macs:{router_id}"
+IP_DEVICE_MACS_TTL_SECONDS = 30
+IP_DEVICE_NAMES_KEY = "router:ip_device_names:{router_id}"

@@ -19,6 +19,10 @@ class TrafficSample(Base):
     client_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(native_uuid=False), ForeignKey("clients.id", ondelete="CASCADE"), nullable=True
     )
+    # IP observada en el router. Se conserva también antes de que exista un cliente
+    # asignado, para poder mostrar y atribuir después ese tráfico.
+    ip_address: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    device_mac: Mapped[str | None] = mapped_column(String(17), nullable=True)
     interface_name: Mapped[str | None] = mapped_column(
         String(100), nullable=True
     )
@@ -38,12 +42,13 @@ class TrafficSample(Base):
     # de la PK anterior era el índice más caro de mantener (inserciones en posiciones al azar) y
     # ninguna consulta lo usa. Las filas se identifican por (router, cliente/interfaz, instante).
     # El mapper necesita alguna clave lógica; no existe como restricción.
-    __mapper_args__ = {"primary_key": [router_id, client_id, interface_name, timestamp]}
+    __mapper_args__ = {"primary_key": [router_id, client_id, ip_address, interface_name, timestamp]}
 
     __table_args__ = (
         # Consultas por cliente/router + rango de tiempo (migración 0002_traffic_indexes).
         Index("ix_traffic_samples_client_ts", "client_id", "timestamp"),
         Index("ix_traffic_samples_router_ts", "router_id", "timestamp"),
+        Index("ix_traffic_samples_router_ip_ts", "router_id", "ip_address", "timestamp"),
         Index("ix_traffic_samples_ts_brin", "timestamp", postgresql_using="brin"),
         {
             "postgresql_partition_by": "RANGE (timestamp)",

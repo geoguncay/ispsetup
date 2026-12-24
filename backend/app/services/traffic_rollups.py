@@ -23,12 +23,13 @@ from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import Integer, and_, case, cast, func, literal, select
+from sqlalchemy import Integer, and_, case, cast, func, literal, or_, select
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.router_poll_tick import RouterPollTick
+from app.models.static_ip import StaticIP
 from app.models.traffic_rollup import (
     RES_1D,
     RES_1H,
@@ -147,14 +148,17 @@ def client_from_5m_select(db: Session, seconds: int, a: datetime, b: datetime, s
 
 def router_raw_data_select(db: Session, seconds: int, a: datetime, b: datetime,
                            router_id: uuid.UUID | None = None):
-    """Suma de clientes por router y bucket desde el crudo. Columnas = ROUTER_DATA_COLS."""
+    """Suma del tráfico de clientes/equipos por router y bucket desde el crudo."""
     per_tick_q = (
         select(
             TS.router_id.label("router_id"), TS.timestamp.label("ts"),
             func.sum(TS.rx_delta_bytes).label("rxb"), func.sum(TS.tx_delta_bytes).label("txb"),
             func.sum(TS.rx_rate).label("rxr"), func.sum(TS.tx_rate).label("txr"),
         )
-        .where(TS.client_id.is_not(None), TS.timestamp >= a, TS.timestamp < b)
+        .where(
+            or_(TS.client_id.is_not(None), TS.ip_address.is_not(None)),
+            TS.interface_name.is_(None), TS.timestamp >= a, TS.timestamp < b,
+        )
         .group_by(TS.router_id, TS.timestamp)
     )
     if router_id is not None:
@@ -353,7 +357,8 @@ def verify_rollups(db: Session, a: datetime, b: datetime) -> dict:
                for c in set(raw) | set(rolled) if int(raw.get(c) or 0) != int(rolled.get(c) or 0)}
         result[label] = {"rollup_total": int(sum(v or 0 for v in rolled.values())), "mismatched_clients": bad}
     router_raw = int(db.scalar(select(func.sum(TS.rx_delta_bytes + TS.tx_delta_bytes))
-                               .where(TS.client_id.is_not(None), TS.timestamp >= a, TS.timestamp < b)) or 0)
+                               .where(or_(TS.client_id.is_not(None), TS.ip_address.is_not(None)),
+                                      TS.interface_name.is_(None), TS.timestamp >= a, TS.timestamp < b)) or 0)
     for label, res in (("5m", RES_5M), ("1h", RES_1H)):
         total = int(db.scalar(select(func.sum(RR.rx_bytes + RR.tx_bytes))
                               .where(RR.resolution == res, RR.bucket >= a, RR.bucket < b)) or 0)
@@ -390,6 +395,29 @@ def rollups_available(db: Session, resolution: int) -> datetime | None:
     return get_watermark(db, {RES_5M: KEY_5M, RES_1H: KEY_1H, RES_1D: KEY_1D}[resolution])
 
 
+def _pending_ip_buckets(
+    db: Session, a: datetime, b: datetime, router_id: uuid.UUID | None = None,
+) -> dict[datetime, tuple[int, int]]:
+    """Buckets crudos de equipos sin asignar aún ausentes de rollups anteriores al cambio."""
+    if b <= a:
+        return {}
+    bucket = bucket_expr(db, TS.timestamp, RES_5M)
+    stmt = (
+        select(bucket, func.sum(TS.rx_delta_bytes), func.sum(TS.tx_delta_bytes))
+        .where(
+            TS.client_id.is_(None), TS.ip_address.is_not(None), TS.interface_name.is_(None),
+            TS.timestamp >= a, TS.timestamp < b,
+        )
+        .group_by(bucket)
+    )
+    if router_id is not None:
+        stmt = stmt.where(TS.router_id == router_id)
+    return {
+        aware(_to_dt(bucket_at)): (int(rx or 0), int(tx or 0))
+        for bucket_at, rx, tx in db.execute(stmt).all()
+    }
+
+
 def read_client_series(db: Session, client_id: uuid.UUID, start: datetime, end: datetime,
                        resolution: int) -> list[tuple[datetime, int, int]] | None:
     """
@@ -399,6 +427,10 @@ def read_client_series(db: Session, client_id: uuid.UUID, start: datetime, end: 
     """
     wm = rollups_available(db, resolution)
     if wm is None:
+        return None
+    # La asignación puede vincular muestras antiguas después de que el rollup calculó
+    # esos buckets. En ese caso el crudo es la fuente exacta para este cliente.
+    if _has_retroactive_ip_samples(db, start, end, client_ids=[client_id]):
         return None
     a = floor_to(start, resolution)
     rows: dict[datetime, list[int]] = {}
@@ -422,6 +454,24 @@ def read_client_series(db: Session, client_id: uuid.UUID, start: datetime, end: 
             cur[0] += int(rx or 0)
             cur[1] += int(tx or 0)
     return sorted((b, v[0], v[1]) for b, v in rows.items())
+
+
+def _has_retroactive_ip_samples(
+    db: Session,
+    start: datetime,
+    end: datetime,
+    *,
+    client_ids: Collection[uuid.UUID] | None = None,
+) -> bool:
+    query = db.query(TS.timestamp).join(
+        StaticIP,
+        and_(TS.client_id == StaticIP.client_id, TS.router_id == StaticIP.router_id, TS.ip_address == StaticIP.ip),
+    ).filter(TS.timestamp >= start, TS.timestamp < end, TS.timestamp < StaticIP.updated_at)
+    if client_ids is not None:
+        if not client_ids:
+            return False
+        query = query.filter(TS.client_id.in_(client_ids))
+    return query.first() is not None
 
 
 def read_router_series(db: Session, router_id: uuid.UUID, start: datetime, end: datetime,
@@ -568,6 +618,8 @@ def totals_by_client(db: Session, a: datetime, b: datetime,
     wm_1h, wm_5m, wm_1d = get_watermark(db, KEY_1H), get_watermark(db, KEY_5M), get_watermark(db, KEY_1D)
     if wm_5m is None:
         return None
+    if _has_retroactive_ip_samples(db, a, b, client_ids=client_ids):
+        return None
     totals: dict[uuid.UUID, int] = {}
     parts = segments(a, b, wm_1h, wm_5m, wm_1d)
     for index, (res, x, y) in enumerate(parts):
@@ -607,7 +659,8 @@ def bucket_totals(db: Session, a: datetime, b: datetime,
             bucket = bucket_expr(db, TS.timestamp, RES_5M)
             upper = TS.timestamp <= y if last_raw else TS.timestamp < y
             stmt = (select(bucket, func.sum(TS.rx_delta_bytes + TS.tx_delta_bytes))
-                    .where(TS.client_id.is_not(None), TS.timestamp >= x, upper).group_by(bucket))
+                    .where(or_(TS.client_id.is_not(None), TS.ip_address.is_not(None)),
+                           TS.interface_name.is_(None), TS.timestamp >= x, upper).group_by(bucket))
             if router_id is not None:
                 stmt = stmt.where(TS.router_id == router_id)
         else:
@@ -617,6 +670,13 @@ def bucket_totals(db: Session, a: datetime, b: datetime,
                 stmt = stmt.where(RR.router_id == router_id)
         for bucket_value, total in db.execute(stmt).all():
             out.append((aware(_to_dt(bucket_value)), int(total or 0)))
+    wm_5m = get_watermark(db, KEY_5M)
+    if wm_5m is not None:
+        pending = _pending_ip_buckets(db, a, min(b, wm_5m), router_id)
+        merged = {bucket: total for bucket, total in out}
+        for bucket, (rx, tx) in pending.items():
+            merged[bucket] = merged.get(bucket, 0) + rx + tx
+        return sorted(merged.items())
     return out
 
 
@@ -637,7 +697,8 @@ def router_split_buckets(db: Session, a: datetime, b: datetime,
             bucket = bucket_expr(db, TS.timestamp, RES_5M)
             upper = TS.timestamp <= y if last_raw else TS.timestamp < y
             stmt = (select(bucket, func.sum(TS.rx_delta_bytes), func.sum(TS.tx_delta_bytes))
-                    .where(TS.client_id.is_not(None), TS.timestamp >= x, upper, TS.router_id == router_id)
+                    .where(or_(TS.client_id.is_not(None), TS.ip_address.is_not(None)),
+                           TS.interface_name.is_(None), TS.timestamp >= x, upper, TS.router_id == router_id)
                     .group_by(bucket))
         else:
             stmt = (select(RR.bucket, func.sum(RR.rx_bytes), func.sum(RR.tx_bytes))
@@ -645,7 +706,12 @@ def router_split_buckets(db: Session, a: datetime, b: datetime,
                     .group_by(RR.bucket))
         for bucket_value, rx, tx in db.execute(stmt).all():
             out.append((aware(_to_dt(bucket_value)), int(rx or 0), int(tx or 0)))
-    return out
+    pending = _pending_ip_buckets(db, a, min(b, wm_5m), router_id)
+    merged = {bucket: (rx, tx) for bucket, rx, tx in out}
+    for bucket, (rx, tx) in pending.items():
+        old_rx, old_tx = merged.get(bucket, (0, 0))
+        merged[bucket] = (old_rx + rx, old_tx + tx)
+    return [(bucket, rx, tx) for bucket, (rx, tx) in sorted(merged.items())]
 
 
 def totals_by_hour_of_day(db: Session, a: datetime, b: datetime) -> dict[int, int] | None:
@@ -675,6 +741,8 @@ def detailed_totals_by_client(
         return None
     if client_ids is not None and len(client_ids) == 0:
         return {}
+    if _has_retroactive_ip_samples(db, a, b, client_ids=client_ids):
+        return None
     totals: dict[uuid.UUID, list[int]] = {}
     parts = segments(a, b, wm_1h, wm_5m, wm_1d)
     for index, (res, x, y) in enumerate(parts):
@@ -689,7 +757,8 @@ def detailed_totals_by_client(
                     func.max(TS.rx_rate),
                     func.max(TS.tx_rate),
                 )
-                .where(TS.client_id.is_not(None), TS.timestamp >= x, upper)
+                .where(or_(TS.client_id.is_not(None), TS.ip_address.is_not(None)),
+                       TS.interface_name.is_(None), TS.timestamp >= x, upper)
                 .group_by(TS.client_id)
             )
             if client_ids is not None:
@@ -735,6 +804,8 @@ def detailed_bucket_totals(
         return None
     if client_ids is not None and len(client_ids) == 0:
         return []
+    if client_ids is not None and _has_retroactive_ip_samples(db, a, b, client_ids=client_ids):
+        return None
     out: list[tuple[datetime, int, int]] = []
     parts = segments(a, b, wm_1h, wm_5m)
     for index, (res, x, y) in enumerate(parts):
@@ -742,11 +813,15 @@ def detailed_bucket_totals(
         if res == 0:
             bucket = bucket_expr(db, TS.timestamp, RES_5M)
             upper = TS.timestamp <= y if last_raw else TS.timestamp < y
-            stmt = (
-                select(bucket, func.sum(TS.rx_delta_bytes), func.sum(TS.tx_delta_bytes))
-                .where(TS.client_id.is_not(None), TS.timestamp >= x, upper)
-                .group_by(bucket)
-            )
+            stmt = select(bucket, func.sum(TS.rx_delta_bytes), func.sum(TS.tx_delta_bytes))
+            if client_ids is None:
+                stmt = stmt.where(
+                    or_(TS.client_id.is_not(None), TS.ip_address.is_not(None)),
+                    TS.interface_name.is_(None), TS.timestamp >= x, upper,
+                )
+            else:
+                stmt = stmt.where(TS.client_id.is_not(None), TS.timestamp >= x, upper)
+            stmt = stmt.group_by(bucket)
             if router_id is not None:
                 stmt = stmt.where(TS.router_id == router_id)
             if client_ids is not None:
@@ -767,6 +842,13 @@ def detailed_bucket_totals(
                 stmt = stmt.where(RR.router_id == router_id)
         for bucket_value, rx, tx in db.execute(stmt).all():
             out.append((aware(_to_dt(bucket_value)), int(rx or 0), int(tx or 0)))
+    if client_ids is None:
+        pending = _pending_ip_buckets(db, a, min(b, wm_5m), router_id)
+        merged = {bucket: (rx, tx) for bucket, rx, tx in out}
+        for bucket, (rx, tx) in pending.items():
+            old_rx, old_tx = merged.get(bucket, (0, 0))
+            merged[bucket] = (old_rx + rx, old_tx + tx)
+        return [(bucket, rx, tx) for bucket, (rx, tx) in sorted(merged.items())]
     return out
 
 

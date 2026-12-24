@@ -45,6 +45,7 @@ export function useRouterLiveTraffic(
         const payload = JSON.parse(event.data)
         const clients = payload.clients || []
         const interfaces = payload.interfaces || []
+        const deviceNames = payload.device_names || {}
 
         // En modo Traffic Flow, el colector NetFlow (clientes) y el polling
         // de interfaces (poll_traffic) publican mensajes separados en el
@@ -55,6 +56,13 @@ export function useRouterLiveTraffic(
         if (!(isTrafficFlow && interfaces.length > 0)) {
           const sortedClients = [...clients].sort((a: any, b: any) => (b.rx_rate + b.tx_rate) - (a.rx_rate + a.tx_rate))
           setLiveClients(sortedClients)
+        } else if (Object.keys(deviceNames).length > 0) {
+          // El sondeo publica identidades aparte del tráfico; así un cambio de nombre
+          // actualiza la tarjeta aunque NetFlow no haya enviado un flujo nuevo todavía.
+          setLiveClients((previous) => previous.map((client: any) => ({
+            ...client,
+            name: deviceNames[client.ip_address] || client.name,
+          })))
         }
         if (interfaces.length > 0) {
           setInterfaceRates(Object.fromEntries(

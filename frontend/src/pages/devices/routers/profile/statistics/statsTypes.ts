@@ -33,7 +33,7 @@ export interface RouterStats {
   top: {
     ready: boolean
     total_bytes: number
-    clients: Array<{ client_id: string; name: string; plan_name: string | null; total_bytes: number; share_pct: number }>
+    clients: Array<{ client_id: string | null; ip_address?: string | null; name: string; plan_name: string | null; total_bytes: number; share_pct: number }>
   }
 }
 

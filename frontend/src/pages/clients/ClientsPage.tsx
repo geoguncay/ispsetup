@@ -99,6 +99,7 @@ export function ClientsPage() {
   // Modales
   const [formOpen, setFormOpen] = useState(false)
   const [editingClient, setEditingClient] = useState<Client | null>(null)
+  const [trafficPrefill, setTrafficPrefill] = useState<{ routerId: string; ip: string } | null>(null)
   const [importOpen, setImportOpen] = useState(false)
 
   // Consultar Routers, Planes y Sitios para los dropdowns
@@ -171,6 +172,16 @@ export function ClientsPage() {
     setEditingClient(null)
     setFormOpen(true)
   }
+
+  useEffect(() => {
+    const state = location.state as { createClientFromTraffic?: { routerId?: string; ip?: string } } | null
+    const prefill = state?.createClientFromTraffic
+    if (!prefill?.routerId || !prefill.ip) return
+    setEditingClient(null)
+    setTrafficPrefill({ routerId: prefill.routerId, ip: prefill.ip })
+    setFormOpen(true)
+    navigate(location.pathname, { replace: true, state: null })
+  }, [location.pathname, location.state, navigate])
 
   const handlePageChange = (newPage: number) => {
     setPage(newPage)
@@ -638,12 +649,15 @@ export function ClientsPage() {
       {/* Dialog para Crear/Editar Cliente */}
       <ClientFormDialog
         open={formOpen}
-        onClose={() => setFormOpen(false)}
+        onClose={() => { setFormOpen(false); setTrafficPrefill(null) }}
         client={editingClient}
+        initialRouterId={trafficPrefill?.routerId}
+        initialIp={trafficPrefill?.ip}
         onSuccess={() => {
           queryClient.invalidateQueries({ queryKey: ['clients'] })
           setFormOpen(false)
           setEditingClient(null)
+          setTrafficPrefill(null)
         }}
       />
 

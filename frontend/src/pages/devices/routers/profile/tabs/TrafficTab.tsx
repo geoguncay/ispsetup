@@ -75,7 +75,8 @@ function fillConsumptionSlots(
 
 /** Cliente con tráfico en vivo (mensaje del WebSocket del router). */
 export interface LiveClient {
-  client_id: string
+  client_id: string | null
+  ip_address?: string | null
   name: string
   rx_rate: number
   tx_rate: number
@@ -275,7 +276,13 @@ export function TrafficTab({
       )}
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-        <TopClientsCard top={stats?.top} periodLabel={periodLabel} isLoading={loadingStats} />
+        <TopClientsCard
+          routerId={routerId}
+          top={stats?.top}
+          neighbors={topology?.neighbors}
+          periodLabel={periodLabel}
+          isLoading={loadingStats}
+        />
         <AppUsageCard routerId={routerId} period={period} periodLabel={periodLabel} pollingPaused={pollingPaused} />
       </div>
 
@@ -288,7 +295,7 @@ export function TrafficTab({
       <div className="glass-card p-5 border border-border/40 space-y-4 font-sans">
         <h3 className="text-sm font-semibold text-foreground border-b border-border/40 pb-2.5 flex items-center gap-2">
           <Users className="w-4 h-4 text-brand-400" />
-          Tráfico en vivo por cliente (Top 10)
+          Tráfico en vivo por equipo y cliente (Top 10)
         </h3>
 
         {liveClients.length === 0 ? (
@@ -304,23 +311,40 @@ export function TrafficTab({
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Cliente</th>
+                  <th>Equipo / cliente</th>
                   <th>Tasa Descarga (RX)</th>
                   <th>Tasa Subida (TX)</th>
                   <th>Consumo Total</th>
+                  <th />
                 </tr>
               </thead>
               <tbody>
                 {liveClients.slice(0, 10).map((lc) => (
                   <tr
-                    key={lc.client_id}
-                    onClick={() => navigate(`/clients/${lc.client_id}`)}
-                    className="hover:bg-secondary/40 cursor-pointer transition-colors"
+                    key={lc.client_id ?? lc.ip_address ?? lc.name}
+                    onClick={() => lc.client_id && navigate(`/clients/${lc.client_id}`)}
+                    className={`${lc.client_id ? 'cursor-pointer' : ''} hover:bg-secondary/40 transition-colors`}
                   >
-                    <td className="font-semibold text-sm text-foreground">{lc.name}</td>
+                    <td className="font-semibold text-sm text-foreground">
+                      {lc.name || lc.ip_address || 'Equipo detectado'}
+                    </td>
                     <td className="font-mono text-xs text-cyan-400 font-bold">{formatSpeed(lc.rx_rate)}</td>
                     <td className="font-mono text-xs text-violet-400 font-bold">{formatSpeed(lc.tx_rate)}</td>
                     <td className="font-mono text-xs text-muted-foreground">{formatBytes(lc.rx_bytes + lc.tx_bytes)}</td>
+                    <td className="text-right">
+                      {!lc.client_id && lc.ip_address && routerId && (
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            navigate('/clients', { state: { createClientFromTraffic: { routerId, ip: lc.ip_address } } })
+                          }}
+                          className="btn-secondary px-2 py-1 text-[10px]"
+                        >
+                          Asignar cliente
+                        </button>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

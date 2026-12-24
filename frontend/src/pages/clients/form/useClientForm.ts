@@ -20,10 +20,12 @@ interface UseClientFormArgs {
   open: boolean
   client?: FormClient | null
   onSuccess: () => void
+  initialRouterId?: string
+  initialIp?: string
 }
 
 /** Estado, catálogos, cálculos y mutaciones del modal de cliente. Los pasos y la carcasa solo pintan. */
-export function useClientForm({ open, client, onSuccess }: UseClientFormArgs) {
+export function useClientForm({ open, client, onSuccess, initialRouterId, initialIp }: UseClientFormArgs) {
   const isEdit = !!client
   const queryClient = useQueryClient()
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
@@ -337,13 +339,13 @@ export function useClientForm({ open, client, onSuccess }: UseClientFormArgs) {
           address: '',
           latitude: null,
           longitude: null,
-          router_id: '',
+          router_id: initialRouterId ?? '',
           access_point_id: '',
           access_method: 'static',
           medium: '',
           plan_id: '',
           active: true,
-          ip: '',
+          ip: initialIp ?? '',
           mac: '',
           notes_ip: '',
           ppp_username: '',
@@ -368,7 +370,7 @@ export function useClientForm({ open, client, onSuccess }: UseClientFormArgs) {
         handleGetLocation()
       }
     }
-  }, [open, client, reset, setValue, handleGetLocation, formVersion])
+  }, [open, client, initialRouterId, initialIp, reset, setValue, handleGetLocation, formVersion])
 
   // Al cerrar el modal se descarta el aviso de "guardado" y el contador de reinicios.
   useEffect(() => {

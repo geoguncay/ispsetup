@@ -51,6 +51,7 @@ from app.services.router.queue import (
     remove_client_queue,
     sync_client_queue,
 )
+from app.services.traffic_ip_attribution import attribute_pending_ip
 
 logger = logging.getLogger(__name__)
 
@@ -385,6 +386,14 @@ def create_client(payload: ClientCreate, db: DBSession, current_user: AdminOrTec
             notes=payload.notes_ip,
         )
         db.add(static_ip)
+        # El tráfico observado antes del alta se atribuye desde el primer instante al cliente.
+        db.flush()
+        _, _, observed_mac = attribute_pending_ip(
+            db, router_id=payload.router_id, ip=payload.ip,
+            client_id=client.id, client_mac=static_ip.mac,
+        )
+        if not static_ip.mac and observed_mac:
+            static_ip.mac = observed_mac
         
         # Sincronizar con el router síncronamente (address-list y cola simple)
         try:
@@ -735,6 +744,15 @@ def update_client(
             old_router=old_router,
             old_router_id=old_router_id,
         )
+        db.flush()
+        assigned_ip = client.static_ip.ip if client.static_ip else None
+        if assigned_ip:
+            _, _, observed_mac = attribute_pending_ip(
+                db, router_id=client.static_ip.router_id, ip=assigned_ip,
+                client_id=client.id, client_mac=client.static_ip.mac,
+            )
+            if not client.static_ip.mac and observed_mac:
+                client.static_ip.mac = observed_mac
 
     # Si es pppoe o cambia a pppoe, validar y sincronizar secreto
     elif new_access_method == "pppoe":

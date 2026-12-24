@@ -3,6 +3,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.audit_log import AuditLog
@@ -10,7 +11,8 @@ from app.models.client import Client
 from app.models.client_plan import ClientPlan
 from app.models.plan import Plan
 from app.models.system_settings import SystemSettings
-from app.models.traffic_rollup import RES_1H, TrafficClientRollup
+from app.models.traffic_sample import TrafficSample
+from app.models.traffic_rollup import RES_1D, RES_1H, RES_5M, TrafficClientRollup
 from app.services import traffic_rollups
 from app.services.audit_service import AuditAction
 
@@ -84,28 +86,72 @@ def availability(db: Session, router_id: uuid.UUID, start: datetime, end: dateti
 
 
 def top_clients(db: Session, router_id: uuid.UUID, start: datetime, end: datetime, limit: int = TOP_LIMIT) -> dict:
-    """Clientes del router con más consumo en el periodo (descarga + subida) y su peso sobre el total."""
+    """Clientes y equipos aún sin asignar, ordenados por consumo y peso en el router."""
     clients = db.query(Client).filter(Client.router_id == router_id).all()
-    totals = traffic_rollups.totals_by_client(db, start, end, [c.id for c in clients])
+    client_ids = [c.id for c in clients]
+    totals = traffic_rollups.totals_by_client(db, start, end, client_ids)
+    rollups_ready = totals is not None
     if totals is None:
+        totals = dict(db.query(
+            TrafficSample.client_id,
+            func.sum(TrafficSample.rx_delta_bytes + TrafficSample.tx_delta_bytes),
+        ).filter(
+            TrafficSample.router_id == router_id,
+            TrafficSample.client_id.in_(client_ids) if client_ids else False,
+            TrafficSample.timestamp >= start,
+            TrafficSample.timestamp < end,
+            TrafficSample.interface_name.is_(None),
+        ).group_by(TrafficSample.client_id).all())
+        totals = {
+            (cid if isinstance(cid, uuid.UUID) else uuid.UUID(str(cid))): int(used or 0)
+            for cid, used in totals.items()
+        }
+
+    pending = db.query(
+        TrafficSample.ip_address,
+        func.sum(TrafficSample.rx_delta_bytes + TrafficSample.tx_delta_bytes),
+    ).filter(
+        TrafficSample.router_id == router_id,
+        TrafficSample.client_id.is_(None),
+        TrafficSample.ip_address.isnot(None),
+        TrafficSample.interface_name.is_(None),
+        TrafficSample.timestamp >= start,
+        TrafficSample.timestamp < end,
+    ).group_by(TrafficSample.ip_address).all()
+    pending = [(ip, int(used or 0)) for ip, used in pending if used]
+
+    if not rollups_ready and not pending:
         return {"ready": False, "total_bytes": 0, "clients": []}
 
-    grand_total = sum(totals.values())
+    grand_total = sum(totals.values()) + sum(used for _, used in pending)
     by_id = {c.id: c for c in clients}
-    ranked = sorted(((cid, used) for cid, used in totals.items() if used > 0 and cid in by_id),
-                    key=lambda item: item[1], reverse=True)[:limit]
-    plans = _active_plans(db, [cid for cid, _ in ranked])
+    ranked_clients = sorted(((cid, used) for cid, used in totals.items() if used > 0 and cid in by_id),
+                            key=lambda item: item[1], reverse=True)
+    ranked_devices = sorted(pending, key=lambda item: item[1], reverse=True)
+    ranked = sorted(
+        [(used, "client", cid) for cid, used in ranked_clients]
+        + [(used, "device", ip) for ip, used in ranked_devices],
+        key=lambda item: item[0], reverse=True,
+    )[:limit]
+    plans = _active_plans(db, [key for _, kind, key in ranked if kind == "client"])
 
     rows = []
-    for cid, used in ranked:
-        plan = plans.get(cid)
-        rows.append({
-            "client_id": cid,
-            "name": by_id[cid].full_name,
-            "plan_name": plan.name if plan else None,
-            "total_bytes": used,
-            "share_pct": round(used * 100 / grand_total, 1) if grand_total else 0.0,
-        })
+    for used, kind, key in ranked:
+        if kind == "client":
+            client = by_id[key]
+            plan = plans.get(key)
+            rows.append({
+                "client_id": key, "ip_address": client.static_ip.ip if client.static_ip else None,
+                "name": client.full_name, "plan_name": plan.name if plan else None,
+                "total_bytes": used,
+                "share_pct": round(used * 100 / grand_total, 1) if grand_total else 0.0,
+            })
+        else:
+            rows.append({
+                "client_id": None, "ip_address": key, "name": f"🛜 {key}", "plan_name": None,
+                "total_bytes": used,
+                "share_pct": round(used * 100 / grand_total, 1) if grand_total else 0.0,
+            })
     return {"ready": True, "total_bytes": grand_total, "clients": rows}
 
 
@@ -114,7 +160,33 @@ def consumption(db: Session, router_id: uuid.UUID, start: datetime, end: datetim
     Bajada y subida del router por hora o por día (suma de clientes). Mismo formato que los
     balanceadores, con una sola serie "total". Solo aparecen los intervalos con datos.
     """
-    rows = traffic_rollups.router_split_buckets(db, start, end, router_id) or []
+    has_ip_samples = db.query(TrafficSample.timestamp).filter(
+        TrafficSample.router_id == router_id,
+        TrafficSample.ip_address.isnot(None),
+        TrafficSample.interface_name.is_(None),
+        TrafficSample.timestamp >= start,
+        TrafficSample.timestamp < end,
+    ).first() is not None
+    if has_ip_samples:
+        resolution = {"5min": RES_5M, "hour": RES_1H, "day": RES_1D}[unit]
+        bucket = traffic_rollups.bucket_expr(db, TrafficSample.timestamp, resolution)
+        rows = db.execute(
+            select(
+                bucket,
+                func.sum(TrafficSample.rx_delta_bytes),
+                func.sum(TrafficSample.tx_delta_bytes),
+            ).where(
+                TrafficSample.router_id == router_id,
+                TrafficSample.interface_name.is_(None),
+                or_(TrafficSample.client_id.isnot(None), TrafficSample.ip_address.isnot(None)),
+                TrafficSample.timestamp >= start,
+                TrafficSample.timestamp < end,
+            ).group_by(bucket)
+        ).all()
+        rows = [(traffic_rollups.aware(traffic_rollups._to_dt(bucket_at)), int(rx or 0), int(tx or 0))
+                for bucket_at, rx, tx in rows]
+    else:
+        rows = traffic_rollups.router_split_buckets(db, start, end, router_id) or []
     slots: dict[datetime, dict[str, int]] = {}
     for bucket, rx, tx in rows:
         if unit == "5min":

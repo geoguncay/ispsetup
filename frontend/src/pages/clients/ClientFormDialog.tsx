@@ -20,6 +20,8 @@ interface ClientFormDialogProps {
   onClose: () => void
   client?: FormClient | null
   onSuccess: () => void
+  initialRouterId?: string
+  initialIp?: string
 }
 
 const STEPS: Array<{ id: StepId; label: string; icon: ComponentType<{ className?: string }> }> = [
@@ -30,8 +32,8 @@ const STEPS: Array<{ id: StepId; label: string; icon: ComponentType<{ className?
   { id: 5, label: 'Facturación', icon: CreditCard },
 ]
 
-export function ClientFormDialog({ open, onClose, client, onSuccess }: ClientFormDialogProps) {
-  const ctx = useClientForm({ open, client, onSuccess })
+export function ClientFormDialog({ open, onClose, client, onSuccess, initialRouterId, initialIp }: ClientFormDialogProps) {
+  const ctx = useClientForm({ open, client, onSuccess, initialRouterId, initialIp })
   const {
     isEdit, step, setStep, errorMessage, handleSubmit, saveMutation, onFormError, hasChanges,
     stepsWithErrors, savedMessage, setSavedMessage, keepOpenRef,

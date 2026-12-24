@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect, status
-from sqlalchemy import Integer, cast, func, text
+from sqlalchemy import Integer, cast, func, or_, text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -514,7 +514,7 @@ def get_router_traffic_history(
         )
         .filter(
             TrafficSample.router_id == router_id,
-            TrafficSample.client_id.isnot(None),
+            or_(TrafficSample.client_id.isnot(None), TrafficSample.ip_address.isnot(None)),
             TrafficSample.timestamp >= start_time
         )
         .group_by(TrafficSample.timestamp)
@@ -561,7 +561,15 @@ def get_router_traffic_history(
     )
 
     results = None
-    if settings.TRAFFIC_ROLLUP_READS and range != "1h":
+    # Los rollups anteriores a esta dimensión pueden no contener el tráfico IP que luego
+    # se atribuyó a un cliente. Si hay muestras con IP, el crudo es la fuente exacta.
+    has_ip_samples = db.query(TrafficSample.timestamp).filter(
+        TrafficSample.router_id == router_id,
+        TrafficSample.ip_address.isnot(None),
+        TrafficSample.interface_name.is_(None),
+        TrafficSample.timestamp >= start_time,
+    ).first() is not None
+    if settings.TRAFFIC_ROLLUP_READS and range != "1h" and not has_ip_samples:
         resolution = RES_5M if range == "24h" else RES_1H
         series = rollups.read_router_series(db, router_id, start_time, now, resolution)
         if series is not None:

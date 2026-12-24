@@ -36,7 +36,7 @@ class TaskPolicy:
 
 TASK_POLICY: dict[str, TaskPolicy] = {
     # Sondeo cada 5 s: si un tick no se consumió en 5 s ya no sirve (se descarta, no se acumula).
-    "app.workers.traffic.poll_traffic": TaskPolicy(QUEUE_POLL, 20, 30, expires=5),
+    "app.workers.traffic.poll_traffic": TaskPolicy(QUEUE_POLL, 20, 30, expires=10),
     "app.workers.lb_traffic.poll_lb_interfaces": TaskPolicy(QUEUE_POLL, 20, 30, expires=5),
     # Health checks cada 30 s.
     "app.workers.health_check.check_all_routers": TaskPolicy(QUEUE_POLL, 50, 60, expires=30),

@@ -17,6 +17,7 @@ from app.models.traffic_rollup import (
     TrafficRouterRollup,
 )
 from app.models.traffic_sample import TrafficSample
+from app.models.static_ip import StaticIP
 from app.services import traffic_rollups as tr
 
 BASE = datetime(2026, 12, 1, 0, 0, tzinfo=UTC)
@@ -29,7 +30,7 @@ def db():
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine, tables=[
         TrafficSample.__table__, RouterPollTick.__table__, TrafficClientRollup.__table__,
-        TrafficRouterRollup.__table__, TrafficRollupState.__table__,
+        TrafficRouterRollup.__table__, TrafficRollupState.__table__, StaticIP.__table__,
     ])
     session = sessionmaker(bind=engine)()
     yield session
@@ -123,6 +124,29 @@ def test_router_inactivo_con_latido_tiene_fila_sin_bytes(db):
     tr.run_rollup(db, BASE + timedelta(hours=1))
     rows = db.scalars(select(TrafficRouterRollup).where(TrafficRouterRollup.resolution == RES_5M)).all()
     assert len(rows) == 2 and all(r.rx_bytes == 0 and r.ticks_ok == 30 for r in rows)
+
+
+def test_router_rollup_lectures_include_unassigned_ip_samples(db):
+    end = BASE + timedelta(hours=1)
+    db.add_all([
+        TrafficRollupState(key="5m", watermark=end),
+        TrafficRollupState(key="1h", watermark=end),
+        TrafficRouterRollup(
+            resolution=RES_5M, bucket=BASE.replace(tzinfo=None), router_id=ROUTER,
+            rx_bytes=100, tx_bytes=20, rx_rate_sum=0, tx_rate_sum=0,
+            rx_rate_max=0, tx_rate_max=0, ticks_with_data=1, ticks_ok=1,
+        ),
+        TrafficSample(
+            router_id=ROUTER, client_id=None, ip_address="192.0.2.44", interface_name=None,
+            rx_bytes=500, tx_bytes=300, rx_delta_bytes=500, tx_delta_bytes=300,
+            rx_rate=0, tx_rate=0, timestamp=BASE + timedelta(minutes=1),
+        ),
+    ])
+    db.commit()
+
+    assert tr.bucket_totals(db, BASE, BASE + timedelta(minutes=5), ROUTER) == [(BASE, 920)]
+    assert tr.router_split_buckets(db, BASE, BASE + timedelta(minutes=5), ROUTER) == [(BASE, 600, 320)]
+    assert tr.detailed_bucket_totals(db, BASE, BASE + timedelta(minutes=5), router_id=ROUTER) == [(BASE, 600, 320)]
 
 
 def test_muestras_tardias_se_recalculan_dentro_del_solapamiento(db):

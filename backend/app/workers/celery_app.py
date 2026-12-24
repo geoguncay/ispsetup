@@ -145,10 +145,10 @@ celery_app.conf.update(
             "task": "app.workers.suspension.process_scheduled_suspensions",
             "schedule": 60.0,  # segundos
         },
-        # Monitoreo de tráfico cada 5 segundos
-        "poll-traffic-5s": {
+        # El sondeo de tráfico tarda entre 4 y 8 s en CCR con conntrack amplio.
+        "poll-traffic-10s": {
             "task": "app.workers.traffic.poll_traffic",
-            "schedule": 5.0,  # segundos
+            "schedule": 10.0,  # segundos
         },
         # Monitoreo de interfaces de balanceadores de carga cada 5 segundos
         "poll-lb-interfaces-5s": {

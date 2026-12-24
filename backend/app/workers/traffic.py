@@ -10,6 +10,8 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+from librouteros.query import Key
+
 from app.core import database, redis_sync
 from app.core.redis import new_cache_client
 from app.models.app_usage_sample import AppUsageSample
@@ -23,7 +25,14 @@ from app.services import traffic_metrics
 from app.services.apps.catalog import classify
 from app.services.apps.dns_cache import read_dns_cache
 from app.services.bulk_insert import bulk_insert
-from app.services.netflow.keys import NETFLOW_SEEN_KEY, PPP_SESSIONS_KEY, PPP_SESSIONS_TTL_SECONDS
+from app.services.netflow.keys import (
+    IP_DEVICE_MACS_KEY,
+    IP_DEVICE_MACS_TTL_SECONDS,
+    IP_DEVICE_NAMES_KEY,
+    NETFLOW_SEEN_KEY,
+    PPP_SESSIONS_KEY,
+    PPP_SESSIONS_TTL_SECONDS,
+)
 from app.services.partitions import APP_TABLE, ensure_partition_exists, ensure_partitions_ahead  # noqa: F401  (re-export)
 from app.services.router.operation_profiles import PPP_MODES
 from app.services.router.router_pool import router_pool
@@ -35,7 +44,7 @@ from app.workers.locks import single_instance
 
 logger = logging.getLogger(__name__)
 
-POLL_TRAFFIC_GATEWAY_TIMEOUT_SECONDS = 4.5
+POLL_TRAFFIC_GATEWAY_TIMEOUT_SECONDS = 6.0
 # Presupuesto de rollup_traffic: por debajo del soft_time_limit (240 s) de su política.
 ROLLUP_BUDGET_SECONDS = 200
 
@@ -56,6 +65,9 @@ class PollResult:
     connection_counters: list[dict] = field(default_factory=list)
     # Modo 'api': {ip: dominio} de la caché DNS del router en este tick.
     dns_map: dict[str, str] = field(default_factory=dict)
+    # {ip: mac} observado en leases/vecinos; lo comparte con NetFlow.
+    device_macs: dict[str, str] = field(default_factory=dict)
+    device_names: dict[str, str] = field(default_factory=dict)
 
 
 # Nombre de la cola dinámica que RouterOS crea por sesión PPPoE: "<pppoe-usuario>".
@@ -73,6 +85,131 @@ def read_ppp_sessions(api, router: Router, pppoe_users_map: dict) -> dict[str, u
     return sessions
 
 
+def read_device_details(api) -> tuple[dict[str, str], dict[str, str]]:
+    """Lee nombres/MAC solo de segmentos LAN físicos, bridge de clientes y VLAN."""
+    names: dict[str, str] = {}
+    macs: dict[str, str] = {}
+    try:
+        vlans = {str(row.get("name")): str(row.get("interface") or "")
+                 for row in api.path('/interface/vlan') if row.get("name")}
+    except Exception:
+        vlans = {}
+    try:
+        dhcp_rows = [row for row in api.path('/ip/dhcp-server')
+                     if row.get("interface") and row.get("disabled") not in (True, "true")]
+    except Exception:
+        dhcp_rows = []
+    try:
+        routes = list(api.path('/ip/route'))
+    except Exception:
+        routes = []
+    try:
+        addresses = [row for row in api.path('/ip/address') if row.get("interface")]
+    except Exception:
+        addresses = []
+    try:
+        bridge_ports = [row for row in api.path('/interface/bridge/port')
+                        if row.get("bridge") and row.get("interface") and row.get("disabled") not in (True, "true")]
+    except Exception:
+        bridge_ports = []
+    try:
+        bridges = [row for row in api.path('/interface/bridge') if row.get("name")]
+    except Exception:
+        bridges = []
+    try:
+        pppoe_servers = [row for row in api.path('/interface/pppoe-server/server')
+                         if row.get("interface") and row.get("disabled") not in (True, "true")]
+    except Exception:
+        pppoe_servers = []
+
+    # Excluir de forma explícita la salida por defecto, incluso cuando está montada
+    # sobre una VLAN o una interfaz PPPoE.
+    uplinks = set()
+    for route in routes:
+        if route.get("dst-address") != "0.0.0.0/0" or route.get("disabled") in (True, "true"):
+            continue
+        if route.get("active") in (False, "false"):
+            continue
+        immediate = str(route.get("immediate-gw") or "")
+        status = str(route.get("gateway-status") or "")
+        gateway = str(route.get("gateway") or "")
+        iface = immediate.split("%", 1)[1] if "%" in immediate else (
+            status.split(" via ", 1)[1].split()[0].strip(",") if " via " in status else
+            gateway if gateway and not gateway[0].isdigit() else None
+        )
+        if iface:
+            uplinks.add(iface)
+            if iface in vlans:
+                uplinks.add(vlans[iface])
+
+    allowed = set(vlans) - uplinks
+    dhcp_ifaces = set()
+    dhcp_names = set()
+    for server in dhcp_rows:
+        iface = str(server["interface"])
+        # DHCP on a bridge is a LAN segment; a physical LAN or VLAN is also valid.
+        if iface not in uplinks:
+            allowed.add(iface)
+            dhcp_ifaces.add(iface)
+            if server.get("name"):
+                dhcp_names.add(str(server["name"]))
+    try:
+        for row in api.path('/interface'):
+            name = str(row.get("name") or "")
+            kind = str(row.get("type") or "").lower()
+            physical = name.lower().startswith(("ether", "sfp", "qsfp", "combo", "wlan", "wifi")) or kind in ("ether", "wlan", "wifi")
+            has_address = any(address.get("interface") == name for address in addresses)
+            if physical and name not in uplinks and has_address:
+                allowed.add(name)
+    except Exception:
+        pass
+
+    lan_bridges = set(dhcp_ifaces)
+    lan_bridges.update(str(row.get("interface")) for row in pppoe_servers if row.get("interface") not in uplinks)
+    lan_bridges.update(str(row.get("name")) for row in bridges
+                       if any(address.get("interface") == row.get("name") for address in addresses)
+                       and row.get("name") not in uplinks)
+    allowed.update(lan_bridges)
+    for bridge_port in bridge_ports:
+        if str(bridge_port["bridge"]) in lan_bridges and str(bridge_port["interface"]) not in uplinks:
+            allowed.add(str(bridge_port["interface"]))
+    allowed.update(str(row["interface"]) for row in pppoe_servers if row.get("interface") not in uplinks)
+
+    try:
+        for lease in api.path('/ip/dhcp-server/lease'):
+            ip = lease.get("address")
+            if str(lease.get("server") or "") not in dhcp_names:
+                continue
+            name = (lease.get("host-name") or lease.get("comment") or "").strip()
+            if ip and name:
+                names[str(ip)] = str(name)
+            if ip and lease.get("mac-address"):
+                macs[str(ip)] = str(lease["mac-address"]).strip()
+    except Exception:
+        # DHCP no existe o no está habilitado en algunos routers.
+        pass
+    try:
+        for neighbor in api.path('/ip/neighbor'):
+            neighbor_ifaces = {iface.strip() for iface in str(neighbor.get("interface") or "").split(",") if iface.strip()}
+            if not neighbor_ifaces.intersection(allowed):
+                continue
+            ip = neighbor.get("address4") or neighbor.get("address")
+            if ip:
+                # Igual que Topología: mostrar identity y usar la IP como respaldo.
+                names[str(ip)] = str(neighbor.get("identity") or "").strip() or str(ip)
+            if ip and neighbor.get("mac-address"):
+                macs.setdefault(str(ip), str(neighbor["mac-address"]).strip())
+    except Exception:
+        # El descubrimiento de vecinos puede estar deshabilitado.
+        pass
+    return names, macs
+
+
+def read_device_names(api) -> dict[str, str]:
+    """Compatibilidad para lectores que solo necesitan los nombres observados."""
+    return read_device_details(api)[0]
+
+
 def _split_address(value: str) -> tuple[str, int | None]:
     """Separa 'ip:puerto' (o '[ipv6]:puerto') en (ip, puerto). Sin puerto devuelve (valor, None)."""
     if value.startswith("[") and "]" in value:
@@ -87,7 +224,8 @@ def _split_address(value: str) -> tuple[str, int | None]:
 
 def read_connection_counters(
     api, router: Router, static_ips_map: dict, ppp_sessions: dict | None,
-    dns_map: dict[str, str] | None = None,
+    dns_map: dict[str, str] | None = None, device_names: dict[str, str] | None = None,
+    device_macs: dict[str, str] | None = None,
 ) -> list[dict]:
     """
     Modo 'api': contadores acumulados de las conexiones del firewall cuyo origen es un cliente.
@@ -100,7 +238,24 @@ def read_connection_counters(
     counters: list[dict] = []
     ppp_sessions = ppp_sessions or {}
     dns_map = dns_map or {}
-    for conn in api.path('/ip/firewall/connection'):
+    candidate_ips = {
+        ip for (router_id, ip) in static_ips_map if router_id == router.id
+    } | set(ppp_sessions) | set(device_macs or {})
+    if not candidate_ips:
+        return counters
+
+    # Limitar la respuesta en RouterOS y pedir solo columnas que usamos. Descargar la tabla
+    # completa de conntrack puede tardar >10 s en routers con muchos flujos.
+    path = api.path('/ip/firewall/connection')
+    try:
+        source_address = Key('src-address')
+        rows = path.select('.id', 'src-address', 'dst-address', 'orig-bytes', 'repl-bytes', 'protocol').where(
+            source_address.In(*sorted(candidate_ips))
+        )
+    except AttributeError:
+        # Fakes/legacy adapters sin Query API; el filtro de IP de abajo conserva el resultado.
+        rows = path
+    for conn in rows:
         conn_id = conn.get('.id')
         src = str(conn.get('src-address', ''))
         # src-address llega como "ip:puerto" (IPv4), a veces solo "ip". IPv6 se omite.
@@ -108,8 +263,10 @@ def read_connection_counters(
             continue
         ip = src.split(':', 1)[0]
         client_id = static_ips_map.get((router.id, ip)) or ppp_sessions.get(ip)
-        if not client_id:
+        if not client_id and ip not in (device_macs or {}):
+            # IPs no asignadas solo se conservan si el router las observó en una LAN/VLAN.
             continue
+        # Guardar también conexiones cuya IP todavía no corresponde a un cliente.
         try:
             orig = int(conn.get('orig-bytes', 0) or 0)
             repl = int(conn.get('repl-bytes', 0) or 0)
@@ -119,29 +276,37 @@ def read_connection_counters(
         protocol = str(conn.get('protocol', '') or '') or None
         app, category = classify(dns_map.get(dst_ip), protocol, dst_port, dst_ip)
         counters.append({
-            "id": conn_id, "client_id": client_id, "orig": orig, "repl": repl,
-            "app": app, "category": category,
+            "id": conn_id, "client_id": client_id, "ip_address": ip, "orig": orig, "repl": repl,
+            "app": app, "category": category, "name": (device_names or {}).get(ip),
+            "device_mac": (device_macs or {}).get(ip),
         })
     return counters
 
 
 def aggregate_app_usage(counters: list[dict]) -> list[dict]:
-    """Suma los deltas de cada conexión por (cliente, app). Requiere `up_delta`/`down_delta`."""
+    """Suma los deltas por (cliente o IP, app), incluidos equipos sin asignar."""
     totals: dict[tuple, dict] = {}
     for c in counters:
         if "up_delta" not in c:
             continue
-        key = (str(c["client_id"]), c["app"])
+        client_id = str(c["client_id"]) if c.get("client_id") else None
+        ip_address = c.get("ip_address")
+        key = (client_id or ip_address, c["app"])
         row = totals.setdefault(key, {
-            "client_id": str(c["client_id"]), "app": c["app"], "category": c["category"],
+            "client_id": client_id,
+            "app": c["app"], "category": c["category"],
             "tx_bytes": 0, "rx_bytes": 0,
         })
+        if ip_address:
+            row["ip_address"] = ip_address
+        if c.get("device_mac"):
+            row["device_mac"] = c["device_mac"]
         row["tx_bytes"] += c["up_delta"]
         row["rx_bytes"] += c["down_delta"]
     return list(totals.values())
 
 
-CONN_BYTES_KEY = "router:conn_bytes:{router_id}"
+CONN_BYTES_KEY = "router:conn_bytes:v2:{router_id}"
 CONN_BYTES_TTL_SECONDS = 86400
 
 
@@ -203,9 +368,14 @@ async def calculate_connection_deltas(
             up, down = c["orig"], c["repl"]
 
         c["up_delta"], c["down_delta"] = up, down
-        agg = totals.setdefault(c["client_id"], [0, 0])
-        agg[0] += up
-        agg[1] += down
+        ip_address = c.get("ip_address")
+        key_id = c.get("client_id") or ip_address
+        agg = totals.setdefault(key_id, {
+            "client_id": c.get("client_id"), "ip_address": ip_address,
+            "name": c.get("name"), "device_mac": c.get("device_mac"), "bytes": [0, 0],
+        })
+        agg["bytes"][0] += up
+        agg["bytes"][1] += down
 
     await redis_conn.setex(
         key,
@@ -215,14 +385,18 @@ async def calculate_connection_deltas(
 
     elapsed = (now_ts - prev_ts) if prev_ts else 0
     samples: list[dict] = []
-    for client_id, (up, down) in totals.items():
+    for agg in totals.values():
+        client_id, ip_address = agg["client_id"], agg["ip_address"]
+        up, down = agg["bytes"]
         # up = bytes enviados por el cliente (tx); down = recibidos (rx), igual que en colas.
         rx_rate = int(down * 8 / elapsed) if elapsed > 0.1 else 0
         tx_rate = int(up * 8 / elapsed) if elapsed > 0.1 else 0
         samples.append({
             "router_id": router_id,
             "client_id": client_id,
-            "name": None,
+            "ip_address": ip_address,
+            "device_mac": agg["device_mac"],
+            "name": agg["name"],
             "rx_bytes": down,
             "tx_bytes": up,
             "rx_rate": rx_rate,
@@ -248,6 +422,8 @@ def sync_poll_router(
 
     try:
         with router_pool.connect_to(router) as api:
+            result.device_names, result.device_macs = read_device_details(api)
+            device_names = result.device_names
             # 0. Sesiones PPPoE activas: la IP de un cliente PPPoE la asigna el router en cada
             # sesión, así que se relaciona con el cliente por el nombre de usuario.
             pppoe_users_map = pppoe_users_map or {}
@@ -281,8 +457,7 @@ def sync_poll_router(
                             pppoe_match = _PPPOE_QUEUE_NAME.match(name)
                             if pppoe_match:
                                 client_id = pppoe_users_map.get((router.id, pppoe_match.group(1)))
-
-                        if not client_id:
+                        if not client_id and ip not in result.device_macs:
                             continue
 
                         # Parsear tasas (Simple Queues en MikroTik reporta: upload/download)
@@ -299,6 +474,8 @@ def sync_poll_router(
                         client_samples.append({
                             "router_id": router.id,
                             "client_id": client_id,
+                            "ip_address": ip,
+                            "device_mac": result.device_macs.get(ip),
                             "name": name,
                             "rx_bytes": rx_bytes,
                             "tx_bytes": tx_bytes,
@@ -321,7 +498,8 @@ def sync_poll_router(
                     logger.warning(f"No se pudo leer la caché DNS de {router.name}: {edns}")
                 try:
                     result.connection_counters = read_connection_counters(
-                        api, router, static_ips_map, result.ppp_sessions, result.dns_map
+                        api, router, static_ips_map, result.ppp_sessions, result.dns_map,
+                        device_names, result.device_macs,
                     )
                 except Exception as ec:
                     result.error = "connections"
@@ -436,7 +614,8 @@ async def calculate_client_deltas(
     now_ts = now.timestamp()
 
     for sample in client_samples:
-        cache_key = f"router:client_bytes:{router_id}:{sample['client_id']}"
+        identity = sample.get("client_id") or f"ip:{sample.get('ip_address', 'unknown')}"
+        cache_key = f"router:client_bytes:{router_id}:{identity}"
         previous_raw = await redis_conn.get(cache_key)
         rx_delta = 0
         tx_delta = 0
@@ -610,7 +789,26 @@ def poll_traffic():
                             )
                         except Exception as ppp_err:
                             logger.warning(f"No se pudieron guardar las sesiones PPPoE de {r.name}: {ppp_err}")
+                    if result.device_macs:
+                        try:
+                            await local_redis.setex(
+                                IP_DEVICE_MACS_KEY.format(router_id=r.id),
+                                IP_DEVICE_MACS_TTL_SECONDS,
+                                json.dumps(result.device_macs),
+                            )
+                        except Exception as identity_err:
+                            logger.warning(f"No se pudieron guardar las MAC observadas de {r.name}: {identity_err}")
+                    if result.device_names:
+                        try:
+                            await local_redis.setex(
+                                IP_DEVICE_NAMES_KEY.format(router_id=r.id),
+                                IP_DEVICE_MACS_TTL_SECONDS,
+                                json.dumps(result.device_names),
+                            )
+                        except Exception as name_err:
+                            logger.warning(f"No se pudieron guardar los nombres observados de {r.name}: {name_err}")
                     client_samples, interface_samples = result.client_samples, result.interface_samples
+                    device_names = result.device_names
 
                     if r.traffic_accounting == 'api':
                         # Si no se pudieron leer las conexiones, no se toca el estado guardado:
@@ -625,7 +823,9 @@ def poll_traffic():
                                 if row["rx_bytes"] or row["tx_bytes"]:
                                     app_records.append({
                                         "router_id": r.id,
-                                        "client_id": uuid.UUID(row["client_id"]),
+                                        "client_id": uuid.UUID(row["client_id"]) if row["client_id"] else None,
+                                        "ip_address": row["ip_address"],
+                                        "device_mac": row.get("device_mac"),
                                         "app": row["app"],
                                         "category": row["category"],
                                         "rx_bytes": row["rx_bytes"],
@@ -641,8 +841,12 @@ def poll_traffic():
                             r.id, client_samples, now, local_redis
                         )
                     for cs in client_samples:
-                        if not cs.get("name"):
-                            cs["name"] = client_names.get(str(cs["client_id"]))
+                        if cs.get("client_id"):
+                            if not cs.get("name"):
+                                cs["name"] = client_names.get(str(cs["client_id"]))
+                        else:
+                            ip = cs.get("ip_address")
+                            cs["name"] = device_names.get(ip) or ip or "Equipo detectado"
                     published_clients += len(client_samples)
 
                     # Enriquecer interfaces con tasas bps calculadas
@@ -654,6 +858,8 @@ def poll_traffic():
                         db_records.append({
                             "router_id": cs["router_id"],
                             "client_id": cs["client_id"],
+                            "ip_address": cs.get("ip_address"),
+                            "device_mac": cs.get("device_mac"),
                             "interface_name": None,
                             "rx_bytes": cs["rx_bytes"],
                             "tx_bytes": cs["tx_bytes"],
@@ -668,6 +874,8 @@ def poll_traffic():
                         db_records.append({
                             "router_id": ifs["router_id"],
                             "client_id": None,
+                            "ip_address": None,
+                            "device_mac": None,
                             "interface_name": ifs["interface_name"],
                             "rx_bytes": ifs["rx_bytes"],
                             "tx_bytes": ifs["tx_bytes"],
@@ -682,9 +890,12 @@ def poll_traffic():
                     pub_payload = {
                         "router_id": str(r.id),
                         "timestamp": now.isoformat(),
+                        "device_names": result.device_names,
                         "clients": [
                             {
-                                "client_id": str(cs["client_id"]),
+                                "client_id": str(cs["client_id"]) if cs["client_id"] else None,
+                                "ip_address": cs.get("ip_address"),
+                                "device_mac": cs.get("device_mac"),
                                 "name": cs["name"],
                                 "rx_bytes": cs["rx_bytes"],
                                 "tx_bytes": cs["tx_bytes"],

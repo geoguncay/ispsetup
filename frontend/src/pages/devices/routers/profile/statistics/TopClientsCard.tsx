@@ -2,19 +2,22 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Trophy } from 'lucide-react'
 import { formatBytes } from '@/pages/devices/shared/formatBytes'
+import type { DetectedDevice } from '../topologyTypes'
 import type { RouterStats } from './statsTypes'
 
 const ROW_LIMIT_OPTIONS = [10, 20] as const
 type RowLimit = (typeof ROW_LIMIT_OPTIONS)[number]
 
 interface TopClientsCardProps {
+  routerId?: string
   top: RouterStats['top'] | undefined
+  neighbors?: DetectedDevice[]
   periodLabel: string
   isLoading: boolean
 }
 
 /** Clientes con más consumo del periodo y su peso sobre el total del router. */
-export function TopClientsCard({ top, periodLabel, isLoading }: TopClientsCardProps) {
+export function TopClientsCard({ routerId, top, neighbors, periodLabel, isLoading }: TopClientsCardProps) {
   const navigate = useNavigate()
   const [limit, setLimit] = useState<RowLimit>(10)
   const visibleClients = top?.clients.slice(0, limit) ?? []
@@ -53,16 +56,23 @@ export function TopClientsCard({ top, periodLabel, isLoading }: TopClientsCardPr
         </p>
       ) : (
         <ol className="space-y-2.5">
-          {visibleClients.map((client, index) => (
-            <li key={client.client_id}>
-              <button
-                type="button"
-                onClick={() => navigate(`/clients/${client.client_id}`)}
-                className="w-full text-left rounded-md px-1 py-0.5 hover:bg-secondary/40 transition-colors"
-              >
+          {visibleClients.map((client, index) => {
+            const device = !client.client_id
+              ? neighbors?.find((neighbor) => neighbor.address === client.ip_address)
+              : undefined
+            const name = device?.identity ?? device?.address ?? client.name
+            return (
+              <li key={client.client_id ?? client.ip_address ?? client.name}>
+              <div className="flex items-start gap-2 rounded-md px-1 py-0.5 hover:bg-secondary/40 transition-colors">
+                <button
+                  type="button"
+                  disabled={!client.client_id}
+                  onClick={() => client.client_id && navigate(`/clients/${client.client_id}`)}
+                  className="min-w-0 flex-1 text-left disabled:cursor-default"
+                >
                 <div className="flex items-baseline justify-between gap-3">
                   <span className="truncate text-sm font-medium text-foreground">
-                    <span className="mr-2 font-mono text-xs text-muted-foreground">{index + 1}</span>{client.name}
+                    <span className="mr-2 font-mono text-xs text-muted-foreground">{index + 1}</span>{name}
                   </span>
                   <span className="shrink-0 font-mono text-xs text-foreground">
                     {formatBytes(client.total_bytes)} <span className="text-muted-foreground">· {client.share_pct}%</span>
@@ -72,9 +82,18 @@ export function TopClientsCard({ top, periodLabel, isLoading }: TopClientsCardPr
                   <div className="h-full rounded-full bg-brand-500" style={{ width: `${Math.min(100, client.share_pct)}%` }} />
                 </div>
                 <p className="mt-0.5 text-[11px] text-muted-foreground">{client.plan_name ?? 'Sin plan'}</p>
-              </button>
-            </li>
-          ))}
+                </button>
+                {!client.client_id && client.ip_address && routerId && (
+                  <button
+                    type="button"
+                    onClick={() => navigate('/clients', { state: { createClientFromTraffic: { routerId, ip: client.ip_address } } })}
+                    className="btn-secondary shrink-0 px-2 py-1 text-[10px]"
+                  >Asignar</button>
+                )}
+              </div>
+              </li>
+            )
+          })}
         </ol>
       )}
     </section>
