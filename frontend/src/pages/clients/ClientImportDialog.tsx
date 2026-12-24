@@ -22,6 +22,10 @@ import { STEP_LABELS, FIELDS, ALIASES, normalizeText, normalizeMedium, normalize
 
 // ── Componente ────────────────────────────────────────────────────────────────
 
+// Valores por defecto estables: un `[]` nuevo en cada render hace que useDepsChanged se dispare sin fin.
+const EMPTY_ROUTER_OPTIONS: RouterOption[] = []
+const EMPTY_PLAN_OPTIONS: PlanOption[] = []
+
 export function ClientImportDialog({ isOpen, onClose, onSuccess, embedded = false, onBack, fixedRouterId }: ClientImportDialogProps) {
   const [step, setStep] = useState<1 | 2 | 3>(1)
   const [fileName, setFileName] = useState('')
@@ -55,13 +59,13 @@ export function ClientImportDialog({ isOpen, onClose, onSuccess, embedded = fals
   const validationSeq = useRef(0)
   const autoFilteredRef = useRef(false)
 
-  const { data: dbMikroTiks = [] } = useQuery<RouterOption[]>({
+  const { data: dbMikroTiks = EMPTY_ROUTER_OPTIONS } = useQuery<RouterOption[]>({
     queryKey: ['routers-import-dropdown'],
     queryFn: async () => { const { data } = await api.get('/routers'); return data },
     enabled: isOpen,
   })
 
-  const { data: dbPlans = [] } = useQuery<PlanOption[]>({
+  const { data: dbPlans = EMPTY_PLAN_OPTIONS } = useQuery<PlanOption[]>({
     queryKey: ['plans-import-dropdown'],
     queryFn: async () => { const { data } = await api.get('/plans'); return data },
     enabled: isOpen,
