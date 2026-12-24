@@ -1015,3 +1015,66 @@ def test_poll_traffic_skips_routers_with_traffic_accounting_none(mock_connect_to
     assert db.query(TrafficSample).filter(TrafficSample.router_id == router_id).count() == 0
     assert db.query(RouterPollTick).filter(RouterPollTick.router_id == router_id).count() == 0
     db.close()
+
+
+def test_get_router_interface_history_api(client: TestClient):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@test.com", "password": "adminpass123"},
+    )
+    token = login.json()["access_token"]
+
+    db = TestingSessionLocal()
+    router = db.query(Router).first()
+
+    # Ventanas alineadas al minuto para que dos muestras caigan en el mismo intervalo de 1 minuto.
+    base = datetime.now(UTC).replace(second=0, microsecond=0) - timedelta(minutes=10)
+    samples = [
+        ("ether9", base + timedelta(seconds=10), 1_000_000, 200_000),
+        ("ether9", base + timedelta(seconds=40), 3_000_000, 400_000),
+        ("ether10", base + timedelta(seconds=10), 5_000_000, 600_000),
+    ]
+    for name, ts, rx, tx in samples:
+        db.add(TrafficSample(
+            router_id=router.id,
+            client_id=None,
+            interface_name=name,
+            rx_bytes=0,
+            tx_bytes=0,
+            rx_rate=rx,
+            tx_rate=tx,
+            timestamp=ts,
+        ))
+    # Una muestra de cliente no debe aparecer en el histórico por interfaz.
+    db.add(TrafficSample(
+        router_id=router.id,
+        client_id=None,
+        interface_name=None,
+        rx_bytes=0,
+        tx_bytes=0,
+        rx_rate=9_999_999,
+        tx_rate=9_999_999,
+        timestamp=base + timedelta(seconds=10),
+    ))
+    router_id = router.id
+    db.commit()
+    db.close()
+
+    response = client.get(
+        f"/api/traffic/router/{router_id}/interfaces",
+        params={"range": "1h"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert {p["interface_name"] for p in body} == {"ether9", "ether10"}
+    assert all(p["rx_rate"] < 9_999_999 for p in body)
+
+    ether9 = [p for p in body if p["interface_name"] == "ether9"]
+    assert len(ether9) == 1, "dos muestras en el mismo minuto deben promediarse en un punto"
+    # Promedio: rx (1M + 3M) / 2 = 2M, tx (200k + 400k) / 2 = 300k.
+    assert ether9[0]["rx_rate"] == pytest.approx(2_000_000)
+    assert ether9[0]["tx_rate"] == pytest.approx(300_000)
+
+    ether10 = [p for p in body if p["interface_name"] == "ether10"]
+    assert ether10[0]["rx_rate"] == pytest.approx(5_000_000)

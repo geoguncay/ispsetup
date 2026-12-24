@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect, status
-from sqlalchemy import func, text
+from sqlalchemy import Integer, cast, func, text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -25,6 +25,7 @@ from app.models.user import User
 from app.schemas.traffic import (
     AppUsageRow,
     ClientTrafficHistory,
+    InterfaceTrafficPoint,
     TrafficDataPoint,
     TrafficGap,
     TrafficVolumePoint,
@@ -597,3 +598,74 @@ def get_router_traffic_history(
         ))
 
     return samples
+
+
+_INTERFACE_SPANS = {
+    "1h": timedelta(hours=1),
+    "24h": timedelta(hours=24),
+    "7d": timedelta(days=7),
+    "30d": timedelta(days=30),
+}
+_INTERFACE_BUCKET_SECONDS = {"1h": 60, "24h": 300, "7d": 3600, "30d": 14400}
+
+
+@router.get("/router/{router_id}/interfaces", response_model=list[InterfaceTrafficPoint])
+def get_router_interface_history(
+    router_id: uuid.UUID,
+    db: DBSession,
+    _: AdminOrTechnician,
+    range: str = Query("1h", pattern="^(1h|24h|7d|30d)$"),
+):
+    """
+    Histórico de tráfico por interfaz del router (muestras sin cliente con interface_name),
+    promediado por intervalo. Las tasas ya están en bps en la tabla.
+    """
+    start_time = datetime.now(UTC) - _INTERFACE_SPANS[range]
+    seconds = _INTERFACE_BUCKET_SECONDS[range]
+
+    if db.bind.dialect.name == "sqlite":
+        # Epoch redondeado al intervalo: entero en segundos desde 1970.
+        epoch = cast(func.strftime("%s", TrafficSample.timestamp), Integer)
+        # CAST antes de multiplicar: fuerza división entera (sin CAST el resultado sale como NUMERIC).
+        bucket = (cast(epoch / seconds, Integer) * seconds).label("bucket")
+    else:
+        bucket = func.date_bin(
+            text(f"interval '{seconds} seconds'"),
+            TrafficSample.timestamp,
+            text("timestamp '2000-01-01'"),
+        ).label("bucket")
+
+    rows = (
+        db.query(
+            TrafficSample.interface_name,
+            bucket,
+            func.avg(TrafficSample.rx_rate).label("rx_rate"),
+            func.avg(TrafficSample.tx_rate).label("tx_rate"),
+        )
+        .filter(
+            TrafficSample.router_id == router_id,
+            TrafficSample.client_id.is_(None),
+            TrafficSample.interface_name.isnot(None),
+            TrafficSample.timestamp >= start_time,
+        )
+        .group_by(TrafficSample.interface_name, text("bucket"))
+        .order_by(TrafficSample.interface_name, text("bucket"))
+        .all()
+    )
+
+    points: list[InterfaceTrafficPoint] = []
+    for row in rows:
+        ts = row.bucket
+        if isinstance(ts, (int, float)):
+            ts_dt = datetime.fromtimestamp(int(ts), UTC)
+        elif isinstance(ts, datetime):
+            ts_dt = ts if ts.tzinfo else ts.replace(tzinfo=UTC)
+        else:
+            continue
+        points.append(InterfaceTrafficPoint(
+            interface_name=row.interface_name,
+            timestamp=ts_dt,
+            rx_rate=float(row.rx_rate or 0),
+            tx_rate=float(row.tx_rate or 0),
+        ))
+    return points

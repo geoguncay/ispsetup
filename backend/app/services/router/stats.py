@@ -117,7 +117,10 @@ def consumption(db: Session, router_id: uuid.UUID, start: datetime, end: datetim
     rows = traffic_rollups.router_split_buckets(db, start, end, router_id) or []
     slots: dict[datetime, dict[str, int]] = {}
     for bucket, rx, tx in rows:
-        if unit == "hour":
+        if unit == "5min":
+            utc = bucket.astimezone(UTC)
+            slot = utc.replace(minute=utc.minute // 5 * 5, second=0, microsecond=0)
+        elif unit == "hour":
             slot = bucket.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
         else:
             slot = bucket.astimezone(local).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -133,7 +136,7 @@ def consumption(db: Session, router_id: uuid.UUID, start: datetime, end: datetim
 def router_stats(db: Session, router_id: uuid.UUID, period: str, now: datetime | None = None) -> dict:
     now = now or datetime.now(UTC)
     start = now - PERIODS[period]
-    unit = "hour" if period in ("1h", "24h") else "day"
+    unit = {"1h": "5min", "24h": "hour"}.get(period, "day")
     return {
         "period": period,
         "start": start,

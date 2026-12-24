@@ -20,8 +20,9 @@ RS = RouterResourceSample
 LBRS = LoadBalancerResourceSample
 # Segundos por punto de la gráfica según el periodo (máx. ~300 puntos).
 BIN_SECONDS = {"1h": 60, "24h": 300, "7d": 3600, "30d": 4 * 3600}
-# Segundos por barra del gráfico compacto de latencia (~48-60 barras en todo el periodo).
-LATENCY_BAR_SECONDS = {"1h": 60, "24h": 1800, "7d": 3 * 3600, "30d": 12 * 3600}
+# Segundos por barra del gráfico compacto de latencia (~60-180 barras en todo el periodo).
+# El worker muestrea cada 60 s: con barras de 30 s, la mitad quedará sin muestra.
+LATENCY_BAR_SECONDS = {"1h": 30, "24h": 600, "7d": 3600, "30d": 4 * 3600}
 PERIOD_DELTA = {"1h": timedelta(hours=1), "24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30)}
 TEMPERATURE_NAMES = ("cpu-temperature", "temperature", "board-temperature")
 PING_COUNT = 3

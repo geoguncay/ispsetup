@@ -1,6 +1,6 @@
 """Consumo por hora / por día de un router: agrupación de los buckets de rollup en slots."""
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from app.services import traffic_rollups
@@ -43,3 +43,17 @@ def test_no_rollup_yields_empty_buckets(monkeypatch):
     out = stats.consumption(None, uuid.uuid4(), datetime(2026, 12, 17, tzinfo=UTC),
                             datetime(2026, 12, 18, tzinfo=UTC), "hour", ZoneInfo("UTC"))
     assert out == {"unit": "hour", "buckets": []}
+
+
+def test_five_minute_unit_groups_into_five_minute_slots(monkeypatch):
+    t0 = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
+    rows = [
+        (t0.replace(minute=0), 100, 10),
+        (t0.replace(minute=5), 200, 20),
+        (t0.replace(minute=7), 50, 5),
+    ]
+    _rows(monkeypatch, rows)
+    out = stats.consumption(None, uuid.uuid4(), t0, t0.replace(hour=11), "5min", ZoneInfo("UTC"))
+    assert out["unit"] == "5min"
+    assert [b["timestamp"] for b in out["buckets"]] == [t0.replace(minute=0), t0.replace(minute=5)]
+    assert out["buckets"][1]["interfaces"]["total"] == {"download_bytes": 250, "upload_bytes": 25}

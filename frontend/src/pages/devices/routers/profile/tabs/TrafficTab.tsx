@@ -18,6 +18,8 @@ import { DeviceLatencyCard } from '@/pages/devices/shared/DeviceLatencyCard'
 import type { DeviceResources } from '@/pages/devices/shared/ResourcesCard'
 import { useTimeFormat } from '@/hooks/useDateFormat'
 import { AppUsageCard } from '../statistics/AppUsageCard'
+import { InterfaceHistoryCard } from '../statistics/InterfaceHistoryCard'
+import type { InterfaceTrafficPoint } from '@/types/api'
 
 const PERIOD_SPAN_MS: Record<StatsPeriod, number> = {
   '1h': 3_600_000,
@@ -38,17 +40,18 @@ function fillConsumptionSlots(
   const endMs = endIso ? new Date(endIso).getTime() : Date.now()
   const startMs = startIso ? new Date(startIso).getTime() : endMs - PERIOD_SPAN_MS[period]
 
-  if (consumption.unit === 'hour') {
-    const byHour = new Map<number, ConsumptionData['buckets'][number]['interfaces']>()
+  if (consumption.unit === 'hour' || consumption.unit === '5min') {
+    const step = consumption.unit === '5min' ? 300_000 : 3_600_000
+    const bySlot = new Map<number, ConsumptionData['buckets'][number]['interfaces']>()
     for (const b of consumption.buckets) {
-      const slot = Math.floor(new Date(b.timestamp).getTime() / 3_600_000) * 3_600_000
-      byHour.set(slot, b.interfaces)
+      const slot = Math.floor(new Date(b.timestamp).getTime() / step) * step
+      bySlot.set(slot, b.interfaces)
     }
     const buckets: ConsumptionData['buckets'] = []
-    for (let at = Math.floor(startMs / 3_600_000) * 3_600_000; at < endMs; at += 3_600_000) {
-      buckets.push({ timestamp: new Date(at).toISOString(), interfaces: byHour.get(at) ?? {} })
+    for (let at = Math.floor(startMs / step) * step; at < endMs; at += step) {
+      buckets.push({ timestamp: new Date(at).toISOString(), interfaces: bySlot.get(at) ?? {} })
     }
-    return { unit: 'hour', buckets }
+    return { unit: consumption.unit, buckets }
   }
 
   const dayKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -151,6 +154,11 @@ export function TrafficTab({
     queryFn: async () => (await api.get(`/traffic/router/${routerId}`, { params: { range: period } })).data,
     refetchInterval: pollingPaused ? false : 60_000,
   })
+  const { data: routerInterfaceSeries = [], isLoading: loadingInterfaceSeries } = useQuery<InterfaceTrafficPoint[]>({
+    queryKey: ['router-interface-history', routerId, period],
+    queryFn: async () => (await api.get(`/traffic/router/${routerId}/interfaces`, { params: { range: period } })).data,
+    refetchInterval: pollingPaused ? false : 60_000,
+  })
   const { data: topology } = useQuery<RouterTopology>({
     queryKey: ['router-topology', routerId],
     queryFn: async () => (await api.get(`/routers/${routerId}/topology`)).data,
@@ -248,6 +256,8 @@ export function TrafficTab({
           peakUpBps={peak('tx_rate')}
         />
       </div>
+
+      <InterfaceHistoryCard points={routerInterfaceSeries} period={period} isLoading={loadingInterfaceSeries} />
 
       <DeviceLatencyCard
         latency={resources?.latency}

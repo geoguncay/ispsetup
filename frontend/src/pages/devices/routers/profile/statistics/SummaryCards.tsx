@@ -32,7 +32,7 @@ interface TrafficSummaryProps {
 export function TrafficSummaryCards(props: TrafficSummaryProps) {
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-      <Card label="Tráfico ahora" hint="Suma de los clientes">{rates(props.liveDownload, props.liveUpload)}</Card>
+      <Card label="Tráfico ahora">{rates(props.liveDownload, props.liveUpload)}</Card>
       <Card label={`Pico · ${props.periodLabel}`}>{rates(props.peakDownload, props.peakUpload)}</Card>
       <Card label={`Consumo · ${props.periodLabel}`} hint="Descarga + subida">
         {props.volumeBytes === null ? '—' : formatBytes(props.volumeBytes)}

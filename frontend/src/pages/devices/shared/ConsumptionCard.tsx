@@ -3,7 +3,7 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import { formatBytes } from '@/pages/devices/shared/formatBytes'
 /** Consumo por intervalo: cada bucket trae bytes de bajada y subida por serie (interfaz o "total"). */
 export interface ConsumptionData {
-  unit: 'hour' | 'day'
+  unit: '5min' | 'hour' | 'day'
   buckets: Array<{ timestamp: string; interfaces: Record<string, { download_bytes: number; upload_bytes: number }> }>
 }
 
@@ -60,7 +60,7 @@ export function ConsumptionCard({ consumption, items, allNames, periodLabel, hou
   const total = (row: Record<string, number>) => series.reduce((acc, s) => acc + (row[s.key] ?? 0), 0)
 
   const formatSlot = (at: number) =>
-    consumption.unit === 'hour'
+    consumption.unit !== 'day'
       ? new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12 })
       : new Date(at).toLocaleDateString([], { day: '2-digit', month: 'short' })
 
@@ -69,7 +69,7 @@ export function ConsumptionCard({ consumption, items, allNames, periodLabel, hou
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="text-sm font-semibold text-foreground">
-            Consumo por {consumption.unit === 'hour' ? 'hora' : 'día'}
+            {consumption.unit === '5min' ? 'Consumo cada 5 min' : `Consumo por ${consumption.unit === 'hour' ? 'hora' : 'día'}`}
           </h3>
           <p className="text-[11px] text-muted-foreground">
             {single ? `${items[0].label || items[0].name} · ` : 'Descarga más subida por interfaz · '}{periodLabel}
@@ -96,7 +96,7 @@ export function ConsumptionCard({ consumption, items, allNames, periodLabel, hou
           <table className="data-table">
             <thead>
               <tr>
-                <th>{consumption.unit === 'hour' ? 'Hora' : 'Día'}</th>
+                <th>{consumption.unit === '5min' ? 'Intervalo' : consumption.unit === 'hour' ? 'Hora' : 'Día'}</th>
                 {series.map((s) => <th key={s.key}>{s.label}</th>)}
                 <th>Total</th>
               </tr>

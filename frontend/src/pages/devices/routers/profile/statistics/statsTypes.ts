@@ -20,7 +20,7 @@ export interface RouterStats {
   end?: string
   /** Bajada y subida del router por hora o por día (suma de clientes). */
   consumption: {
-    unit: 'hour' | 'day'
+    unit: '5min' | 'hour' | 'day'
     buckets: Array<{ timestamp: string; interfaces: Record<string, { download_bytes: number; upload_bytes: number }> }>
   }
   availability: {

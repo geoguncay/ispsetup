@@ -80,7 +80,6 @@ export function TrafficHistoryCard({
           <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
             <Activity className="h-4 w-4 text-brand-400" /> Tráfico en el tiempo
           </h3>
-          <p className="text-[11px] text-muted-foreground">Descarga y subida promedio de todos los clientes del router.</p>
         </div>
         {(liveDownload != null || liveUpload != null) && (
           <div className="flex flex-wrap items-center gap-4 font-mono text-xs">

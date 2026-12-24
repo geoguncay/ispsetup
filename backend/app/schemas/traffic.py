@@ -23,6 +23,13 @@ class TrafficDataPoint(BaseModel):
     tx_bytes: int
 
 
+class InterfaceTrafficPoint(BaseModel):
+    interface_name: str
+    timestamp: datetime
+    rx_rate: float  # bps, promedio del intervalo
+    tx_rate: float  # bps, promedio del intervalo
+
+
 class TrafficVolumePoint(BaseModel):
     timestamp: datetime
     download_bytes: int
