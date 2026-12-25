@@ -7,12 +7,14 @@ export interface DeviceLatencyBar {
   ms: number | null
   max_ms: number | null
   loss_pct: number | null
+  jitter_ms: number | null
 }
 
 export interface DeviceLatencyReport {
   target: string
   bar_seconds: number
   current_ms: number | null
+  current_jitter_ms: number | null
   min_ms: number | null
   max_ms: number | null
   loss_pct: number | null
@@ -51,6 +53,13 @@ function maxTone(ms: number | null | undefined): string {
   if (ms === null || ms === undefined) return 'text-muted-foreground'
   if (ms >= 100) return 'text-rose-400'
   if (ms >= 40) return 'text-amber-400'
+  return 'text-emerald-400'
+}
+
+function jitterTone(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined) return 'text-muted-foreground'
+  if (ms >= 30) return 'text-rose-400'
+  if (ms >= 10) return 'text-amber-400'
   return 'text-emerald-400'
 }
 
@@ -188,6 +197,18 @@ export function DeviceLatencyCard({ latency, fallbackTarget = '1.1.1.1' }: Devic
               </div>
             )}
 
+            {bar.jitter_ms !== null && bar.jitter_ms !== undefined && (
+              <div className="flex items-center justify-between gap-5">
+                <span className="flex items-center gap-1.5 text-muted-foreground font-medium">
+                  <span className="w-2 h-2 rounded-full bg-sky-400" />
+                  Jitter
+                </span>
+                <span className={`font-mono font-semibold ${jitterTone(bar.jitter_ms)}`}>
+                  {fmtDetailMs(bar.jitter_ms)}
+                </span>
+              </div>
+            )}
+
             {bar.loss_pct !== null && bar.loss_pct !== undefined && (
               <div className="flex items-center justify-between gap-5">
                 <span className="flex items-center gap-1.5 text-muted-foreground font-medium">
@@ -230,6 +251,12 @@ export function DeviceLatencyCard({ latency, fallbackTarget = '1.1.1.1' }: Devic
               {fmtMs(latency?.max_ms)}
             </strong>{' '}
             <span className="text-muted-foreground">max</span>
+          </span>
+          <span>
+            <strong className={`text-sm font-semibold ${jitterTone(latency?.current_jitter_ms)}`}>
+              {fmtMs(latency?.current_jitter_ms)}
+            </strong>{' '}
+            <span className="text-muted-foreground">jitter</span>
           </span>
           <span>
             <strong className={`text-sm font-semibold ${lossTone(latency?.loss_pct)}`}>

@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.models.load_balancer_resource_sample import LoadBalancerResourceSample
 from app.models.router_resource_sample import RETENTION_DAYS, RouterResourceSample
 from app.services import traffic_rollups
-from app.services.router.client_presence import parse_rtt
+from app.services.router.client_presence import jitter, parse_rtt
 from app.services.router.router_pool import router_pool
 
 logger = logging.getLogger(__name__)
@@ -21,8 +21,9 @@ LBRS = LoadBalancerResourceSample
 # Segundos por punto de la gráfica según el periodo (máx. ~300 puntos).
 BIN_SECONDS = {"1h": 60, "24h": 300, "7d": 3600, "30d": 4 * 3600}
 # Segundos por barra del gráfico compacto de latencia (~60-180 barras en todo el periodo).
-# El worker muestrea cada 60 s: con barras de 30 s, la mitad quedará sin muestra.
-LATENCY_BAR_SECONDS = {"1h": 30, "24h": 600, "7d": 3600, "30d": 4 * 3600}
+# El worker muestrea cada 60 s: la barra debe ser de 60 s o más. Con barras de 30 s, la mitad
+# quedaba sin muestra y dos barras del mismo minuto se veían con la misma hora en el tooltip.
+LATENCY_BAR_SECONDS = {"1h": 60, "24h": 600, "7d": 3600, "30d": 4 * 3600}
 PERIOD_DELTA = {"1h": timedelta(hours=1), "24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30)}
 TEMPERATURE_NAMES = ("cpu-temperature", "temperature", "board-temperature")
 PING_COUNT = 3
@@ -48,8 +49,8 @@ def resolve_ping_target(device: Any) -> str:
     return direct or "1.1.1.1"
 
 
-def measure_ping(api: Any, target: str) -> tuple[float | None, int | None]:
-    """Ejecuta ping rápido desde RouterOS hacia `target` y devuelve (latency_ms, packet_loss_pct)."""
+def measure_ping(api: Any, target: str) -> tuple[float | None, int | None, float | None]:
+    """Ping rápido desde RouterOS hacia `target`: (latency_ms, packet_loss_pct, jitter_ms)."""
     rows = None
     for path, interval in (("/ping", "0.2"), ("/tool/ping", "0.2s")):
         try:
@@ -58,11 +59,12 @@ def measure_ping(api: Any, target: str) -> tuple[float | None, int | None]:
         except Exception:
             continue
     if rows is None:
-        return None, None
+        return None, None, None
     if not rows:
-        return None, 100
+        return None, 100, None
 
     times = [t for r in rows if (t := parse_rtt(r.get("time"))) is not None]
+    jitter_ms = jitter(times)
     summary = next((r for r in reversed(rows) if r.get("packet-loss") is not None), None)
     if summary is not None:
         loss = _as_int(summary.get("packet-loss"))
@@ -70,11 +72,11 @@ def measure_ping(api: Any, target: str) -> tuple[float | None, int | None]:
         avg_rtt = parse_rtt(summary.get("avg-rtt")) if loss_pct < 100 else None
         if avg_rtt is None and times:
             avg_rtt = round(sum(times) / len(times), 2)
-        return (round(avg_rtt, 2) if avg_rtt is not None else None), loss_pct
+        return (round(avg_rtt, 2) if avg_rtt is not None else None), loss_pct, jitter_ms
 
     loss_pct = max(0, 100 - int(round(100 * len(times) / PING_COUNT)))
     avg_rtt = round(sum(times) / len(times), 2) if times else None
-    return avg_rtt, loss_pct
+    return avg_rtt, loss_pct, jitter_ms
 
 
 def read_sample(api) -> dict:
@@ -113,9 +115,10 @@ def collect(device: Any) -> dict | None:
     try:
         with router_pool.connect_to(device) as api:
             sample = read_sample(api)
-            latency_ms, packet_loss = measure_ping(api, target)
+            latency_ms, packet_loss, jitter_ms = measure_ping(api, target)
             sample["latency_ms"] = latency_ms
             sample["packet_loss"] = packet_loss
+            sample["jitter_ms"] = jitter_ms
             sample["ping_target"] = target
             return sample
     except Exception as exc:
@@ -161,6 +164,7 @@ def _build_latency_report(
             func.min(sample_model.latency_ms),
             func.max(sample_model.latency_ms),
             func.avg(sample_model.packet_loss),
+            func.avg(sample_model.jitter_ms),
         )
         .where(
             id_column == device_id,
@@ -177,7 +181,7 @@ def _build_latency_report(
     min_vals: list[float] = []
     max_vals: list[float] = []
     loss_vals: list[float] = []
-    for raw_at, avg_ms, min_ms, max_ms, avg_loss in bar_rows:
+    for raw_at, avg_ms, min_ms, max_ms, avg_loss, avg_jitter in bar_rows:
         dt = traffic_rollups.aware(traffic_rollups._to_dt(raw_at))
         slot = int(math.floor(dt.timestamp() / bar_seconds) * bar_seconds)
         if min_ms is not None:
@@ -190,6 +194,7 @@ def _build_latency_report(
             "ms": round(float(avg_ms), 1) if avg_ms is not None else None,
             "max_ms": round(float(max_ms), 1) if max_ms is not None else None,
             "loss_pct": round(float(avg_loss)) if avg_loss is not None else None,
+            "jitter_ms": round(float(avg_jitter), 1) if avg_jitter is not None else None,
         }
 
     start_slot = int(math.floor(start.timestamp() / bar_seconds) * bar_seconds)
@@ -203,6 +208,7 @@ def _build_latency_report(
             "ms": found["ms"] if found else None,
             "max_ms": found["max_ms"] if found else None,
             "loss_pct": found["loss_pct"] if found else None,
+            "jitter_ms": found["jitter_ms"] if found else None,
         })
         at_epoch += bar_seconds
 
@@ -234,10 +240,16 @@ def _build_latency_report(
         if last_for_target is not None and getattr(last_for_target, "packet_loss", None) is not None
         else (round(sum(loss_vals) / len(loss_vals)) if loss_vals else None)
     )
+    current_jitter = (
+        round(float(last_for_target.jitter_ms), 1)
+        if last_for_target is not None and getattr(last_for_target, "jitter_ms", None) is not None
+        else None
+    )
     return {
         "target": target,
         "bar_seconds": bar_seconds,
         "current_ms": current_ms,
+        "current_jitter_ms": current_jitter,
         "min_ms": round(min(min_vals), 1) if min_vals else current_ms,
         "max_ms": round(max(max_vals), 1) if max_vals else current_ms,
         "loss_pct": current_loss,

@@ -44,6 +44,7 @@ class LoadBalancerResourceSample(Base):
     dhcp_leases: Mapped[int | None] = mapped_column(Integer, nullable=True)
     latency_ms: Mapped[float | None] = mapped_column(Float, nullable=True)          # ms
     packet_loss: Mapped[int | None] = mapped_column(Integer, nullable=True)         # %
+    jitter_ms: Mapped[float | None] = mapped_column(Float, nullable=True)           # ms
     ping_target: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     __table_args__ = (

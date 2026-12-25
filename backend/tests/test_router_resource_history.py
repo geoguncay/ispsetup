@@ -134,8 +134,10 @@ def test_measure_ping_and_latency_bars(db):
                 {"time": "18ms", "packet-loss": "0", "avg-rtt": "18ms"},
             ])
 
-    ms, loss = resources.measure_ping(PingApi(), "1.1.1.1")
+    ms, loss, jit = resources.measure_ping(PingApi(), "1.1.1.1")
     assert ms == 18.0 and loss == 0
+    # jitter = media de |RTT(i) - RTT(i-1)| = (|20-16| + |18-20|) / 2
+    assert jit == 3.0
 
     for minutes_ago, lat in ((1, 18.0), (2, 16.0), (5, 52.0)):
         db.add(RouterResourceSample(
