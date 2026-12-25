@@ -5,7 +5,7 @@ import logging
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
@@ -54,6 +54,7 @@ from app.core.logging_config import configure_logging
 from app.core.metrics import build_registry
 from app.core.migrations import schema_is_current
 from app.core.redis import redis_client
+from app.services.ip_whitelist import verificar_lista_blanca
 
 configure_logging("api")
 logger = logging.getLogger(__name__)
@@ -94,6 +95,8 @@ app = FastAPI(
     redoc_url=None if settings.ENVIRONMENT == "production" else "/api/redoc",
     openapi_url=None if settings.ENVIRONMENT == "production" else "/api/openapi.json",
     lifespan=lifespan,
+    # Lista blanca de IPs (Ajustes > Seguridad): se aplica a todas las rutas.
+    dependencies=[Depends(verificar_lista_blanca)],
 )
 
 # Ensure upload directory exists

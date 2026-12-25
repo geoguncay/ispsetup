@@ -14561,6 +14561,8 @@ export interface components {
              * @default bearer
              */
             token_type: string;
+            /** Refresh Token */
+            refresh_token?: string | null;
         };
         /** TopConsumerPoint */
         TopConsumerPoint: {

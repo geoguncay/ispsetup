@@ -8,10 +8,15 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError
 from sqlalchemy.orm import Session
+from starlette.requests import HTTPConnection
 
 from app.core.database import SessionLocal
 from app.core.security import decode_token
 from app.models.user import User
+from app.services.password_policy import (
+    contrasena_expirada,
+    rutas_permitidas_con_contrasena_vencida,
+)
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -30,6 +35,7 @@ DBSession = Annotated[Session, Depends(get_db)]
 
 # ── Autenticación ──────────────────────────────────────────────────────────────
 def get_current_user(
+    conn: HTTPConnection,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
     db: DBSession,
 ) -> User:
@@ -56,6 +62,16 @@ def get_current_user(
     user = db.query(User).filter(User.id == user_id).first()
     if user is None or not user.active:
         raise credentials_exception
+
+    # Contraseña vencida: solo se permite ver la sesión, cerrarla o cambiar la propia contraseña.
+    if contrasena_expirada(db, user) and not rutas_permitidas_con_contrasena_vencida(
+        conn.url.path, getattr(conn, "method", "GET"), user.id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Su contraseña ha expirado. Cámbiela para continuar.",
+            headers={"X-Password-Expired": "1"},
+        )
 
     return user
 

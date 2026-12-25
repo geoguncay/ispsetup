@@ -7,6 +7,7 @@ Formas de crear el admin:
   2. Seed por .env (app/core/seed.py), solo si ADMIN_SEED_PASSWORD está definida
   3. POST /api/auth/setup — automatización; requiere ADMIN_SEED_KEY
 """
+import uuid
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -18,7 +19,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.config import settings
 from app.core.deps import CurrentUser, DBSession
-from app.core.redis import REFRESH_TOKEN_PREFIX, REFRESH_TOKEN_TTL, sessions_client
+from app.core.redis import REFRESH_TOKEN_PREFIX, sessions_client
 from app.core.security import (
     create_access_token,
     create_refresh_token,
@@ -31,8 +32,34 @@ from app.models.system_settings import SystemSettings
 from app.models.user import User
 from app.schemas.user import LoginRequest, RefreshRequest, TokenResponse, UserRead
 from app.services.audit_service import AuditAction, audit_detail, log_event
+from app.services.password_policy import validar_password
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+# Bloqueo por intentos fallidos (Ajustes > Seguridad): contador y marca de bloqueo por email.
+LOGIN_FAILS_PREFIX = "auth:login_fails:"
+LOGIN_LOCK_PREFIX = "auth:login_lock:"
+LOGIN_LOCK_VALOR = "1"
+SESION_MINUTOS_POR_DEFECTO = 30
+
+
+async def _guardar_refresh_token(db, user_id: str, refresh_token: str) -> None:
+    """Guarda el refresh token durante el tiempo de sesión configurado (Ajustes > Seguridad)."""
+    cfg = db.query(SystemSettings).first()
+    minutos = cfg.sec_default_session_timeout_minutes if cfg else SESION_MINUTOS_POR_DEFECTO
+    await sessions_client.setex(f"{REFRESH_TOKEN_PREFIX}{user_id}", minutos * 60, refresh_token)
+
+
+async def _registrar_fallo_login(clave_email: str, max_intentos: int, segundos_bloqueo: int) -> None:
+    """Suma un fallo; al alcanzar el máximo bloquea el email durante `segundos_bloqueo`."""
+    clave_fallos = f"{LOGIN_FAILS_PREFIX}{clave_email}"
+    intentos = int(await sessions_client.incr(clave_fallos))
+    if intentos == 1:
+        # La ventana de conteo expira junto con el bloqueo: sin fallos sostenidos no hay bloqueo.
+        await sessions_client.expire(clave_fallos, segundos_bloqueo)
+    if intentos >= max_intentos:
+        await sessions_client.setex(f"{LOGIN_LOCK_PREFIX}{clave_email}", segundos_bloqueo, LOGIN_LOCK_VALOR)
+        await sessions_client.delete(clave_fallos)
 
 DEFAULT_PAYMENT_METHODS: list[dict] = [
     {"value": "cash", "label": "Efectivo", "isSystem": True},
@@ -64,7 +91,7 @@ class FirstRunRequest(BaseModel):
     # Paso 1 — Administrador (obligatorio)
     name: str = Field(min_length=2, max_length=120)
     email: EmailStr
-    password: str = Field(min_length=8, max_length=128)
+    password: str = Field(min_length=4, max_length=128)
 
     # Paso 2 — Empresa (opcional)
     company_name: str | None = Field(default=None, max_length=120)
@@ -129,9 +156,27 @@ async def login(payload: LoginRequest, db: DBSession, request: Request) -> Token
     Autentica al usuario con email/password.
     Devuelve access_token (Bearer) y almacena refresh_token en Redis.
     """
+    clave_email = payload.email.lower()
+    cfg = db.query(SystemSettings).first()
+    max_intentos = cfg.sec_max_login_attempts if cfg else 5
+    segundos_bloqueo = (cfg.sec_lockout_duration_minutes if cfg else 15) * 60
+
+    if await sessions_client.get(f"{LOGIN_LOCK_PREFIX}{clave_email}") == LOGIN_LOCK_VALOR:
+        log_event(
+            db, AuditAction.USER_LOGIN_FAILED,
+            entity_type="User", entity_id=payload.email, entity_name=payload.email,
+            detail=audit_detail("Inicio de sesión rechazado", reason="account_locked"),
+            ip_address=request.client.host if request.client else None,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_423_LOCKED,
+            detail="Cuenta bloqueada temporalmente por demasiados intentos fallidos. Intente más tarde.",
+        )
+
     user: User | None = db.query(User).filter(User.email == payload.email).first()
 
     if not user or not verify_password(payload.password, user.hashed_password):
+        await _registrar_fallo_login(clave_email, max_intentos, segundos_bloqueo)
         log_event(
             db, AuditAction.USER_LOGIN_FAILED,
             entity_type="User", entity_id=payload.email, entity_name=payload.email,
@@ -142,6 +187,7 @@ async def login(payload: LoginRequest, db: DBSession, request: Request) -> Token
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Email o contraseña incorrectos",
         )
+    await sessions_client.delete(f"{LOGIN_FAILS_PREFIX}{clave_email}")
     if not user.active:
         log_event(
             db, AuditAction.USER_LOGIN_FAILED,
@@ -159,12 +205,7 @@ async def login(payload: LoginRequest, db: DBSession, request: Request) -> Token
     access_token = create_access_token({"sub": user_id, "role": user.role})
     refresh_token = create_refresh_token(user_id)
 
-    # Guardar refresh token en Redis con TTL de 7 días
-    await sessions_client.setex(
-        f"{REFRESH_TOKEN_PREFIX}{user_id}",
-        REFRESH_TOKEN_TTL,
-        refresh_token,
-    )
+    await _guardar_refresh_token(db, user_id, refresh_token)
 
     log_event(
         db,
@@ -202,19 +243,18 @@ async def refresh(payload: RefreshRequest, db: DBSession) -> TokenResponse:
     if stored != payload.refresh_token:
         raise credentials_exception
 
-    user = db.get(User, user_id)
+    try:
+        user = db.get(User, uuid.UUID(user_id))  # la columna Uuid exige UUID, no str
+    except ValueError:
+        raise credentials_exception from None
     if not user or not user.active:
         raise credentials_exception
 
     new_access = create_access_token({"sub": user_id, "role": user.role})
     new_refresh = create_refresh_token(user_id)
 
-    # Rotar refresh token
-    await sessions_client.setex(
-        f"{REFRESH_TOKEN_PREFIX}{user_id}",
-        REFRESH_TOKEN_TTL,
-        new_refresh,
-    )
+    # Rotar refresh token (cada uso renueva el tiempo de sesión: es una caducidad por inactividad)
+    await _guardar_refresh_token(db, user_id, new_refresh)
 
     return TokenResponse(access_token=new_access, refresh_token=new_refresh)
 
@@ -321,6 +361,8 @@ async def first_run(payload: FirstRunRequest, db: DBSession, request: Request) -
         db.rollback()
         raise already
 
+    validar_password(db, payload.password)
+
     admin = User(
         name=payload.name.strip(),
         email=payload.email,
@@ -341,7 +383,7 @@ async def first_run(payload: FirstRunRequest, db: DBSession, request: Request) -
     user_id = str(admin.id)
     access_token = create_access_token({"sub": user_id, "role": admin.role})
     refresh_token = create_refresh_token(user_id)
-    await sessions_client.setex(f"{REFRESH_TOKEN_PREFIX}{user_id}", REFRESH_TOKEN_TTL, refresh_token)
+    await _guardar_refresh_token(db, user_id, refresh_token)
 
     log_event(
         db, AuditAction.USER_CREATE,

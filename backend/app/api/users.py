@@ -2,6 +2,7 @@
 Endpoints CRUD de usuarios (solo admin).
 """
 import uuid
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, File, HTTPException, UploadFile, status
 from sqlalchemy.exc import IntegrityError
@@ -12,6 +13,7 @@ from app.core.security import hash_password
 from app.models.user import User
 from app.schemas.user import UserCreate, UserRead, UserUpdate
 from app.services.audit_service import AuditAction, audit_detail, changed_fields, log_event
+from app.services.password_policy import validar_password
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -23,6 +25,7 @@ def list_users(db: DBSession, _: AdminOnly) -> list[User]:
 
 @router.post("", response_model=UserRead, status_code=status.HTTP_201_CREATED)
 def create_user(payload: UserCreate, db: DBSession, current_user: AdminOnly) -> User:
+    validar_password(db, payload.password)
     user = User(
         name=payload.name,
         email=payload.email,
@@ -84,7 +87,9 @@ def update_user(
     update_data = payload.model_dump(exclude_unset=True)
     before = {key: getattr(user, key, None) for key in update_data if key != "password"}
     if "password" in update_data:
+        validar_password(db, update_data["password"])
         update_data["hashed_password"] = hash_password(update_data.pop("password"))
+        update_data["password_changed_at"] = datetime.now(UTC)
 
     # Proteger contra dejar el sistema sin admin activo
     if user.role == "admin":

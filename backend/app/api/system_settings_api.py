@@ -3,7 +3,7 @@ Endpoints para configuración global del sistema (SystemSettings).
 """
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Request, status
 
 from app.core.database import _is_sqlite
 from app.core.deps import AdminOnly, CurrentUser, DBSession
@@ -48,6 +48,7 @@ from app.schemas.system_settings import (
     TelegramTestResult,
 )
 from app.services.audit_service import AuditAction, audit_detail, log_event
+from app.services.ip_whitelist import asegurar_acceso_propio, ip_del_cliente, normalizar_lista
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
@@ -271,10 +272,14 @@ def update_notification_settings(
 
 @router.put("/system/security", response_model=SecuritySettingsRead)
 def update_security_settings(
-    payload: SecuritySettings, db: DBSession, current_user: AdminOnly
+    payload: SecuritySettings, request: Request, db: DBSession, current_user: AdminOnly
 ) -> SecuritySettingsRead:
     cfg = _get_or_create(db)
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    cambios = payload.model_dump(exclude_unset=True)
+    if cambios.get("sec_ip_whitelist") is not None:
+        cambios["sec_ip_whitelist"] = normalizar_lista(cambios["sec_ip_whitelist"])
+        asegurar_acceso_propio(ip_del_cliente(request), cambios["sec_ip_whitelist"])
+    for field, value in cambios.items():
         setattr(cfg, field, value)
     db.commit()
     db.refresh(cfg)

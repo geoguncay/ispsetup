@@ -247,6 +247,9 @@ POSTGRES_PATCHES: tuple[str, ...] = (
 
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS inactivity_timeout INTEGER DEFAULT 0;",
 
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMP WITH TIME ZONE;",
+    "UPDATE users SET password_changed_at = created_at WHERE password_changed_at IS NULL;",
+
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS operator_type VARCHAR(50);",
 
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS router_permissions VARCHAR(255);",

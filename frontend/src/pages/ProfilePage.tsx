@@ -7,6 +7,7 @@ import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { useMutation } from '@tanstack/react-query'
+import { useSearchParams } from 'react-router-dom'
 import {
   User, Lock, Save, Loader2, CheckCircle2, XCircle, Camera, Shield, Wrench, Eye
 } from 'lucide-react'
@@ -42,6 +43,8 @@ type ProfileFormData = z.infer<typeof profileSchema>
 
 export function ProfilePage() {
   const { user, fetchMe } = useAuthStore()
+  const [searchParams] = useSearchParams()
+  const contrasenaExpirada = searchParams.get('expirada') === '1'
   const fileInputRef = useRef<HTMLInputElement>(null)
   const lastTimeoutRef = useRef(30)
   const [avatarUploading, setAvatarUploading] = useState(false)
@@ -153,6 +156,15 @@ export function ProfilePage() {
       <div>
         <h1 className="text-2xl font-bold text-foreground">Mi Perfil</h1>
       </div>
+
+      {contrasenaExpirada && (
+        <div className="rounded-xl p-4 flex items-start gap-3 border bg-amber-500/10 border-amber-500/30 text-amber-400">
+          <XCircle className="w-5 h-5 flex-shrink-0" />
+          <span className="text-sm font-medium">
+            Su contraseña ha expirado. Cámbiela en la sección de abajo para continuar usando el sistema.
+          </span>
+        </div>
+      )}
 
       {/* Status Alert */}
       {statusMessage && (

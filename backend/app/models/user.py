@@ -2,7 +2,7 @@
 Modelo SQLAlchemy: User
 """
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import JSON, Boolean, DateTime, Enum, Integer, String, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column
@@ -21,6 +21,10 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Fecha del último cambio de contraseña: base de la expiración (Ajustes > Seguridad).
+    password_changed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, default=lambda: datetime.now(UTC)
+    )
     role: Mapped[str] = mapped_column(
         Enum("admin", "technician", "viewer", name="user_role"),
         nullable=False,

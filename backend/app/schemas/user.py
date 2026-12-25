@@ -17,6 +17,8 @@ class LoginRequest(BaseModel):
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
+    # Login, refresh y primer arranque lo devuelven: el cliente lo necesita para renovar la sesión.
+    refresh_token: str | None = None
 
 
 class RefreshRequest(BaseModel):
@@ -30,7 +32,8 @@ UserRole = Literal["admin", "technician", "viewer"]
 class UserCreate(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     email: EmailStr
-    password: str = Field(min_length=8, max_length=128)
+    # Longitud real: validar_password (Ajustes > Seguridad). Aquí solo el piso del ajuste (4).
+    password: str = Field(min_length=4, max_length=128)
     role: UserRole = "viewer"
     active: bool = True
     inactivity_timeout: int = 0
@@ -43,7 +46,7 @@ class UserCreate(BaseModel):
 class UserUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=120)
     email: EmailStr | None = None
-    password: str | None = Field(default=None, min_length=8, max_length=128)
+    password: str | None = Field(default=None, min_length=4, max_length=128)
     role: UserRole | None = None
     active: bool | None = None
     inactivity_timeout: int | None = None

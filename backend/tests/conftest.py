@@ -119,3 +119,41 @@ def fake_task_lock_redis(monkeypatch):
     monkeypatch.setattr(locks, "_get_client", lambda: fake)
     monkeypatch.setattr(circuit_breaker, "_get_client", lambda: fake)
     return fake
+
+
+class FakeAsyncSessionsRedis:
+    """Subconjunto asíncrono de redis para sesiones y bloqueo de login, en memoria."""
+
+    def __init__(self):
+        self.store: dict[str, str] = {}
+
+    async def get(self, key):
+        return self.store.get(key)
+
+    async def set(self, key, value, ex=None, nx=False):
+        if nx and key in self.store:
+            return None
+        self.store[key] = str(value)
+        return True
+
+    async def setex(self, key, _ttl, value):
+        self.store[key] = str(value)
+        return True
+
+    async def incr(self, key):
+        self.store[key] = str(int(self.store.get(key, 0)) + 1)
+        return int(self.store[key])
+
+    async def expire(self, key, _seconds):
+        return key in self.store
+
+    async def delete(self, *keys):
+        return sum(self.store.pop(k, None) is not None for k in keys)
+
+
+@pytest.fixture(autouse=True)
+def sessions_redis_en_memoria(monkeypatch):
+    """Evita que el estado de login (contadores, bloqueos, refresh) se filtre entre tests vía Redis real."""
+    fake = FakeAsyncSessionsRedis()
+    monkeypatch.setattr("app.api.auth.sessions_client", fake)
+    return fake

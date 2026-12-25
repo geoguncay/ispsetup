@@ -38,6 +38,14 @@ api.interceptors.response.use(
   async (error: AxiosError) => {
     const originalRequest = error.config as typeof error.config & { _retry?: boolean }
 
+    // Contraseña expirada: el backend solo permite cambiarla; llevamos al usuario a su perfil.
+    if (error.response?.status === 403 && error.response.headers?.['x-password-expired'] === '1') {
+      if (!window.location.pathname.startsWith('/profile')) {
+        window.location.assign('/profile?expirada=1')
+      }
+      return Promise.reject(error)
+    }
+
     if (error.response?.status === 401 && !originalRequest._retry) {
       if (isRefreshing) {
         return new Promise((resolve, reject) => {
