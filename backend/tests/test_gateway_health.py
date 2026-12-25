@@ -217,3 +217,79 @@ async def test_a_blip_does_not_write_a_connectivity_event(_mock_redis, _no_delay
     await health.check_router_health(router)
 
     assert logged == []
+
+
+@pytest.fixture
+def _audit_db(monkeypatch):
+    """BD en memoria para el historial de auditoría que lee el health-check."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    from app.core import database as db_module
+    from app.core.database import Base
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(bind=engine)
+    session_factory = sessionmaker(bind=engine)
+    monkeypatch.setattr(db_module, "SessionLocal", session_factory)
+    yield session_factory
+    Base.metadata.drop_all(bind=engine)
+
+
+def _add_connectivity_event(session_factory, router, action, at):
+    from app.models.audit_log import AuditLog
+
+    db = session_factory()
+    try:
+        db.add(AuditLog(action=action, entity_type="Router", entity_id=str(router.id),
+                        entity_name=router.name, detail={}, created_at=at))
+        db.commit()
+    finally:
+        db.close()
+
+
+def _capture_connectivity(monkeypatch):
+    logged = []
+    monkeypatch.setattr(
+        "app.services.audit_service.log_connectivity_change", lambda *args, **kwargs: logged.append(args)
+    )
+    return logged
+
+
+@pytest.mark.asyncio
+async def test_recovery_is_logged_when_cache_expired_but_audit_shows_offline(
+    _mock_redis, _no_delay, _audit_db, monkeypatch
+):
+    """Caché de Redis caducada + última auditoría 'caído' => la vuelta a línea se registra igualmente."""
+    from datetime import datetime, timedelta
+
+    from app.services.audit_service import AuditAction
+
+    router = _router()
+    _add_connectivity_event(_audit_db, router, AuditAction.GATEWAY_OFFLINE, datetime.now(UTC) - timedelta(hours=2))
+    _mock_redis.get = AsyncMock(return_value=None)
+    _flaky_connection(monkeypatch, ["ok"])
+    logged = _capture_connectivity(monkeypatch)
+
+    status = await health.check_router_health(router)
+
+    assert status.status == "online"
+    assert len(logged) == 1 and logged[0][2] == AuditAction.GATEWAY_ONLINE
+
+
+@pytest.mark.asyncio
+async def test_no_event_is_logged_when_audit_already_says_online(_mock_redis, _no_delay, _audit_db, monkeypatch):
+    from datetime import datetime, timedelta
+
+    from app.services.audit_service import AuditAction
+
+    router = _router()
+    _add_connectivity_event(_audit_db, router, AuditAction.GATEWAY_ONLINE, datetime.now(UTC) - timedelta(hours=2))
+    _mock_redis.get = AsyncMock(return_value=None)
+    _flaky_connection(monkeypatch, ["ok"])
+    logged = _capture_connectivity(monkeypatch)
+
+    await health.check_router_health(router)
+
+    assert logged == []

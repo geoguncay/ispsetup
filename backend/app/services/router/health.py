@@ -21,6 +21,36 @@ from app.services.router.router_pool import router_pool
 logger = logging.getLogger(__name__)
 
 
+def _last_connectivity_online(router_id: str) -> bool | None:
+    """Último estado de conectividad registrado en auditoría: True=en línea, False=caído, None=sin historial."""
+    from sqlalchemy import select
+
+    from app.core.database import SessionLocal
+    from app.models.audit_log import AuditLog
+    from app.services.audit_service import AuditAction
+
+    db = SessionLocal()
+    try:
+        last_action = db.execute(
+            select(AuditLog.action)
+            .where(
+                AuditLog.entity_type == "Router",
+                AuditLog.entity_id == router_id,
+                AuditLog.action.in_([AuditAction.GATEWAY_ONLINE, AuditAction.GATEWAY_OFFLINE]),
+            )
+            .order_by(AuditLog.created_at.desc())
+            .limit(1)
+        ).scalar()
+    except Exception as exc:  # sin historial legible: se cae a la caché de Redis
+        logger.warning("No se pudo leer el último evento de conectividad de %s: %s", router_id, exc)
+        return None
+    finally:
+        db.close()
+    if last_action is None:
+        return None
+    return last_action == AuditAction.GATEWAY_ONLINE
+
+
 def _check_zerotier_tunnel_sync(node_id: str) -> bool | None:
     """
     Consulta a ZeroTier Central si el nodo vinculado a un Router está online.
@@ -276,11 +306,15 @@ async def check_router_health(router: Router, cache=None) -> RouterStatus:
     # ── Detectar cambio de conectividad y registrar en audit log ────────────
     # Se compara el booleano "en línea" (no el string) para que las
     # transiciones offline ↔ tunnel_down no generen ruido en la auditoría.
-    if old_data:
+    # El estado previo sale del último evento de auditoría (fuente de verdad): si la caché de
+    # Redis expiró, una caída ya registrada se cierra igualmente al volver el router.
+    is_online = new_status_val in ("online", "degraded", "no_internet")
+    previous_online = await asyncio.to_thread(_last_connectivity_online, str(router.id))
+    if previous_online is None and old_data:
+        previous_online = was_online
+    if previous_online is not None:
         try:
-            old_cached_obj = old_cached or RouterStatus.model_validate_json(old_data)
-            is_online = new_status_val in ("online", "degraded", "no_internet")
-            if was_online != is_online:
+            if previous_online != is_online:
                 from app.services.audit_service import AuditAction, log_connectivity_change
                 action = AuditAction.GATEWAY_ONLINE if is_online else AuditAction.GATEWAY_OFFLINE
                 reason = new_status_val if not is_online else None
@@ -298,7 +332,7 @@ async def check_router_health(router: Router, cache=None) -> RouterStatus:
                 )
                 logger.info(
                     f"Connectivity change logged: {router.name} "
-                    f"{old_cached_obj.status} → {new_status_val}"
+                    f"{'online' if previous_online else 'offline'} → {new_status_val}"
                 )
 
                 # ── Al recuperar conexión, procesar la cola de sync pendiente ──

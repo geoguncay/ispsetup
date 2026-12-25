@@ -21,7 +21,7 @@ export function RouterOutagesCard({ availability, periodLabel }: { availability:
           <tbody className="font-mono text-xs">
             {outages.map((outage) => (
               <tr key={outage.started_at}>
-                <td>{moment(outage.started_at)}</td>
+                <td>{outage.started_before_period ? <span className="text-muted-foreground">Antes del periodo</span> : moment(outage.started_at)}</td>
                 <td>{outage.ongoing ? <span className="text-red-400">En curso</span> : moment(outage.ended_at as string)}</td>
                 <td className="text-foreground">{formatDuration(outage.duration_seconds)}</td>
               </tr>

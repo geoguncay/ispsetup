@@ -47,24 +47,27 @@ def availability(db: Session, router_id: uuid.UUID, start: datetime, end: dateti
     state = previous.action if previous else None
     cursor = start if previous else None
     down_since: datetime | None = start if state == offline else None
+    # Una caída que ya estaba abierta al empezar el periodo se recorta: su inicio real es anterior.
+    clipped = down_since is not None
     down_seconds = 0.0
     observed_start: datetime | None = start if previous else None
     outages: list[dict] = []
 
     def close_outage(at: datetime) -> None:
-        nonlocal down_since, down_seconds
+        nonlocal down_since, down_seconds, clipped
         if down_since is not None:
             down_seconds += (at - down_since).total_seconds()
             outages.append({"started_at": down_since, "ended_at": at,
-                            "duration_seconds": int((at - down_since).total_seconds()), "ongoing": False})
-            down_since = None
+                            "duration_seconds": int((at - down_since).total_seconds()), "ongoing": False,
+                            "started_before_period": clipped})
+            down_since, clipped = None, False
 
     for event in events:
         at = _aware(event.created_at)
         if cursor is None:  # primer evento: desde aquí se conoce el estado
             observed_start, cursor = at, at
         if event.action == offline and state != offline:
-            down_since = at
+            down_since, clipped = at, False
         elif event.action == online and state == offline:
             close_outage(at)
         state = event.action
@@ -72,7 +75,8 @@ def availability(db: Session, router_id: uuid.UUID, start: datetime, end: dateti
     if down_since is not None:
         down_seconds += (end - down_since).total_seconds()
         outages.append({"started_at": down_since, "ended_at": None,
-                        "duration_seconds": int((end - down_since).total_seconds()), "ongoing": True})
+                        "duration_seconds": int((end - down_since).total_seconds()), "ongoing": True,
+                        "started_before_period": clipped})
 
     observed = (end - observed_start).total_seconds() if observed_start else 0.0
     outages.sort(key=lambda o: o["started_at"], reverse=True)

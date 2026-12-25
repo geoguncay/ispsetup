@@ -12,6 +12,8 @@ export interface RouterOutage {
   ended_at: string | null
   duration_seconds: number
   ongoing: boolean
+  /** true si la caída ya estaba abierta al inicio del periodo: `started_at` es el inicio del periodo, no el real. */
+  started_before_period: boolean
 }
 
 export interface RouterStats {

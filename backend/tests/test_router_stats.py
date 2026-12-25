@@ -58,6 +58,17 @@ def test_outage_that_started_before_the_period_counts_from_its_start(db):
     result = stats.availability(db, ROUTER_ID, START, NOW)
 
     assert result["down_seconds"] == 2 * 3600 and result["outages"] == 1
+    # El inicio mostrado es el del periodo, no el real: se marca para no presentarlo como inicio verdadero.
+    assert result["recent_outages"][0]["started_before_period"] is True
+
+
+def test_outage_that_starts_inside_the_period_is_not_marked_as_clipped(db):
+    _event(db, AuditAction.GATEWAY_ONLINE, START - timedelta(days=1))
+    _event(db, AuditAction.GATEWAY_OFFLINE, START + timedelta(hours=3))
+
+    result = stats.availability(db, ROUTER_ID, START, NOW)
+
+    assert result["recent_outages"][0]["started_before_period"] is False
 
 
 def test_ongoing_outage_runs_until_now(db):
