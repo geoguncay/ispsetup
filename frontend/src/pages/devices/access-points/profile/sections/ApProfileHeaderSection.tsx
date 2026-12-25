@@ -34,9 +34,7 @@ export function ApProfileHeaderSection({ ap, navigate, hasCoords, pollMutation, 
               <h1 className="text-xl font-bold text-foreground">{ap.name}</h1>
               <span
                 className={`text-[11px] font-semibold px-2 py-0.5 rounded border ${ap.link_mode === 'ptp'
-                  ? ap.role === 'station'
-                    ? 'bg-teal-500/10 text-teal-400 border-teal-500/25'
-                    : 'bg-amber-500/10 text-amber-400 border-amber-500/25'
+                  ? 'bg-teal-500/10 text-teal-400 border-teal-500/25'
                   : 'bg-orange-500/10 text-orange-400 border-orange-500/25'
                   }`}
               >

@@ -18,6 +18,8 @@ import {
 import type { SiteItem } from '@/components/SiteFormModal'
 import type { NodeRef } from '@/pages/maps/mapTypes'
 import { SingleApLocationMap } from './ApLocationMapPicker'
+import { DEFAULT_BEAMWIDTH_DEG, DEFAULT_COVERAGE_RADIUS_M } from './ApCoverageLayers'
+import { PtpDeviceFormDialog } from './PtpDeviceFormDialog'
 import { Overlay } from '@/components/ui/Overlay'
 
 interface RouterLite {
@@ -57,6 +59,20 @@ const parseRef = (v: string): NodeRef | null => {
 
 export function ApDeviceFormDialog(props: Props) {
   if (!props.open) return null
+  // Un equipo PtP se edita como enlace completo, con el mismo formulario que "Agregar enlace PtP"
+  if (props.ap?.link_mode === 'ptp') {
+    return (
+      <PtpDeviceFormDialog
+        open
+        onClose={props.onClose}
+        ap={props.ap}
+        allAps={props.allAps}
+        canDelete={props.canDelete}
+        onDelete={props.onDelete}
+        onSuccess={({ ap }) => props.onSuccess(ap)}
+      />
+    )
+  }
   return <ApDeviceFormDialogContent key={props.ap?.id ?? 'new'} {...props} />
 }
 
@@ -72,8 +88,9 @@ function ApDeviceFormDialogContent({
   const isEdit = Boolean(ap)
 
   const [name, setName] = useState(ap?.name ?? '')
-  const [linkMode, setLinkMode] = useState<LinkMode>(ap?.link_mode ?? 'ptmp')
-  const [role, setRole] = useState<ApRole>(ap?.role ?? 'ap')
+  // El tipo de enlace y el rol vienen del AP guardado; no se cambian desde este formulario
+  const linkMode: LinkMode = ap?.link_mode ?? 'ptmp'
+  const role: ApRole = ap?.role ?? 'ap'
   const [siteId, setSiteId] = useState(ap?.site_id ?? '')
   const [routerId, setRouterId] = useState(ap?.router_id ?? '')
   const [connectTo, setConnectTo] = useState(ap?.connect_to ? `${ap.connect_to.type}:${ap.connect_to.id}` : '')
@@ -87,6 +104,8 @@ function ApDeviceFormDialogContent({
   const [latitude, setLatitude] = useState(ap?.latitude != null ? String(ap.latitude) : '')
   const [longitude, setLongitude] = useState(ap?.longitude != null ? String(ap.longitude) : '')
   const [rotationDeg, setRotationDeg] = useState(ap?.rotation_deg ?? 0)
+  const [beamwidth, setBeamwidth] = useState(String(ap?.beamwidth_deg ?? DEFAULT_BEAMWIDTH_DEG))
+  const [coverageRadius, setCoverageRadius] = useState(String(ap?.coverage_radius_m ?? DEFAULT_COVERAGE_RADIUS_M))
   const [webHttps, setWebHttps] = useState(ap?.web_https ?? true)
   const [webPort, setWebPort] = useState(ap?.web_port != null ? String(ap.web_port) : '')
   const [snmpEnabled, setSnmpEnabled] = useState(ap?.snmp_enabled ?? true)
@@ -220,6 +239,8 @@ function ApDeviceFormDialogContent({
         latitude: parseNum(latitude),
         longitude: parseNum(longitude),
         rotation_deg: rotationDeg,
+        beamwidth_deg: parseIntOrNull(beamwidth),
+        coverage_radius_m: parseIntOrNull(coverageRadius),
         web_https: webHttps,
         web_port: parseIntOrNull(webPort),
         snmp_enabled: snmpEnabled,
@@ -312,7 +333,7 @@ function ApDeviceFormDialogContent({
                       ) : (
                         <Sparkles className="w-3.5 h-3.5" />
                       )}
-                      {probeMutation.isPending ? 'Probando...' : 'Probar'}
+                      {probeMutation.isPending ? 'Probando...' : 'Probar SNMP'}
                     </button>
                   </div>
                 </div>
@@ -348,33 +369,16 @@ function ApDeviceFormDialogContent({
                 </div>
               )}
 
-              <div className={`grid grid-cols-1 ${isEdit ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3`}>
-                {isEdit && (
-                  <div>
-                    <label className="block text-xs font-medium text-foreground mb-1">Tipo de enlace</label>
-                    <select
-                      value={linkMode}
-                      onChange={(e) => setLinkMode(e.target.value as LinkMode)}
-                      className="input-field cursor-pointer"
-                    >
-                      <option value="ptmp">PtMP (Sector / Multipunto)</option>
-                      <option value="ptp">PtP (Punto a Punto)</option>
-                    </select>
-                  </div>
-                )}
-                {isEdit && linkMode === 'ptp' && (
-                  <div>
-                    <label className="block text-xs font-medium text-foreground mb-1">Rol PtP</label>
-                    <select
-                      value={role}
-                      onChange={(e) => setRole(e.target.value as ApRole)}
-                      className="input-field cursor-pointer"
-                    >
-                      <option value="ap">AP (Emisor)</option>
-                      <option value="station">Estación (Receptor)</option>
-                    </select>
-                  </div>
-                )}
+              {/* En PtP el equipo editado es un extremo fijo del enlace (su rol no se cambia desde aquí) */}
+              {isEdit && linkMode === 'ptp' && (
+                <div className={`rounded-xl border p-3 ${role === 'station' ? 'border-teal-500/30 bg-teal-500/5' : 'border-brand-500/30 bg-brand-500/5'}`}>
+                  <p className={`text-xs font-bold uppercase tracking-wider ${role === 'station' ? 'text-teal-400' : 'text-brand-400'}`}>
+                    {role === 'station' ? 'Extremo B · Estación (Receptor)' : 'Extremo A · AP (Emisor)'}
+                  </p>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-foreground mb-1">Fabricante</label>
                   <select
@@ -382,13 +386,13 @@ function ApDeviceFormDialogContent({
                     onChange={(e) => setVendor(e.target.value)}
                     className="input-field cursor-pointer"
                   >
-                    <option value="">Detectar por SNMP</option>
+                    <option value="">Sin especificar</option>
                     {AP_VENDOR_OPTIONS.map((v) => (
                       <option key={v.value} value={v.value}>{v.label}</option>
                     ))}
                   </select>
                 </div>
-                <div className={isEdit && linkMode === 'ptp' ? 'sm:col-span-3' : ''}>
+                <div>
                   <label className="block text-xs font-medium text-foreground mb-1">Modelo de equipo</label>
                   <input
                     value={model}
@@ -515,80 +519,6 @@ function ApDeviceFormDialogContent({
               </div>
             </div>
 
-            {/* Sección 2.5: Ubicación geográfica con mapa interactivo */}
-            <div className="space-y-3 pt-3 border-t border-border/50">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-400">Ubicación geográfica</h3>
-                {selectedSite?.latitude != null && selectedSite?.longitude != null && (
-                  <button
-                    type="button"
-                    onClick={copySiteCoords}
-                    className="inline-flex items-center gap-1.5 text-xs text-brand-400 hover:text-brand-300 cursor-pointer"
-                  >
-                    <MapPin className="w-3.5 h-3.5" />
-                    Copiar coordenadas de "{selectedSite.name}"
-                  </button>
-                )}
-              </div>
-
-              <SingleApLocationMap
-                lat={parseNum(latitude)}
-                lng={parseNum(longitude)}
-                role={linkMode === 'ptp' ? role : 'ap'}
-                rotationDeg={rotationDeg}
-                flyTarget={mapFlyTarget}
-                onSelect={(lat, lng) => {
-                  setLatitude(String(lat))
-                  setLongitude(String(lng))
-                }}
-                onUseCurrentLocation={handleGetLocation}
-                onClear={() => {
-                  setLatitude('')
-                  setLongitude('')
-                }}
-              />
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-                <div>
-                  <label className="block text-xs font-medium text-foreground mb-1">Latitud</label>
-                  <input
-                    type="number"
-                    step="0.000001"
-                    value={latitude}
-                    onChange={(e) => setLatitude(e.target.value)}
-                    placeholder="-0.180653"
-                    className="input-field font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-foreground mb-1">Longitud</label>
-                  <input
-                    type="number"
-                    step="0.000001"
-                    value={longitude}
-                    onChange={(e) => setLongitude(e.target.value)}
-                    placeholder="-78.467834"
-                    className="input-field font-mono"
-                  />
-                </div>
-                {linkMode === 'ptmp' && (
-                  <div className="space-y-1">
-                    <label className="block text-xs font-medium text-foreground">
-                      Orientación sector: <span className="font-mono text-brand-400">{rotationDeg}°</span>
-                    </label>
-                    <input
-                      type="range"
-                      min={0}
-                      max={359}
-                      value={rotationDeg}
-                      onChange={(e) => setRotationDeg(parseInt(e.target.value, 10))}
-                      className="w-full cursor-pointer"
-                    />
-                  </div>
-                )}
-              </div>
-            </div>
-
             {/* Sección 3: Monitoreo SNMP */}
             <div className="space-y-3 pt-3 border-t border-border/50">
               <div className="flex items-center justify-between">
@@ -656,6 +586,107 @@ function ApDeviceFormDialogContent({
                 placeholder="Altura en torre, antena conectada, observaciones de mantenimiento..."
                 className="input-field resize-none"
               />
+            </div>
+
+            {/* Sección 2.5: Ubicación geográfica con mapa interactivo */}
+            <div className="space-y-3 pt-3 border-t border-border/50">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-400">Ubicación geográfica</h3>
+                {selectedSite?.latitude != null && selectedSite?.longitude != null && (
+                  <button
+                    type="button"
+                    onClick={copySiteCoords}
+                    className="inline-flex items-center gap-1.5 text-xs text-brand-400 hover:text-brand-300 cursor-pointer"
+                  >
+                    <MapPin className="w-3.5 h-3.5" />
+                    Copiar coordenadas de "{selectedSite.name}"
+                  </button>
+                )}
+              </div>
+
+              <SingleApLocationMap
+                lat={parseNum(latitude)}
+                lng={parseNum(longitude)}
+                role={linkMode === 'ptp' ? role : 'ap'}
+                rotationDeg={rotationDeg}
+                beamwidthDeg={parseIntOrNull(beamwidth)}
+                coverageRadiusM={parseIntOrNull(coverageRadius)}
+                flyTarget={mapFlyTarget}
+                onSelect={(lat, lng) => {
+                  setLatitude(String(lat))
+                  setLongitude(String(lng))
+                }}
+                onUseCurrentLocation={handleGetLocation}
+                onClear={() => {
+                  setLatitude('')
+                  setLongitude('')
+                }}
+              />
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                <div>
+                  <label className="block text-xs font-medium text-foreground mb-1">Latitud</label>
+                  <input
+                    type="number"
+                    step="0.000001"
+                    value={latitude}
+                    onChange={(e) => setLatitude(e.target.value)}
+                    placeholder="-0.180653"
+                    className="input-field font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-foreground mb-1">Longitud</label>
+                  <input
+                    type="number"
+                    step="0.000001"
+                    value={longitude}
+                    onChange={(e) => setLongitude(e.target.value)}
+                    placeholder="-78.467834"
+                    className="input-field font-mono"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-xs font-medium text-foreground">
+                    Orientación sector: <span className="font-mono text-brand-400">{rotationDeg}°</span>
+                  </label>
+                  <input
+                    type="range"
+                    min={0}
+                    max={359}
+                    value={rotationDeg}
+                    onChange={(e) => setRotationDeg(parseInt(e.target.value, 10))}
+                    className="w-full cursor-pointer"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-foreground mb-1">Ancho de haz (°)</label>
+                  <input
+                    type="number"
+                    min={5}
+                    max={360}
+                    value={beamwidth}
+                    onChange={(e) => setBeamwidth(e.target.value)}
+                    placeholder="60"
+                    className="input-field font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-foreground mb-1">Radio de cobertura (m)</label>
+                  <input
+                    type="number"
+                    min={50}
+                    max={100000}
+                    value={coverageRadius}
+                    onChange={(e) => setCoverageRadius(e.target.value)}
+                    placeholder="500"
+                    className="input-field font-mono"
+                  />
+                </div>
+              </div>
             </div>
 
             {error && (

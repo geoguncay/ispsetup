@@ -1,21 +1,25 @@
 /**
- * PtpDeviceFormDialog — Crear un enlace PtP completo (AP emisor + Estación receptora) de una vez.
+ * PtpDeviceFormDialog — Crear un enlace PtP completo (AP emisor + Estación receptora) de una vez,
+ * o editar uno existente (ambos extremos).
  */
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, ArrowLeftRight, CheckCircle2, Loader2, MapPin, Sparkles, X } from 'lucide-react'
+import { AlertTriangle, ArrowLeftRight, CheckCircle2, Loader2, MapPin, Sparkles, Trash2, X } from 'lucide-react'
 import api from '@/services/api'
 import {
   AP_VENDOR_OPTIONS,
   CHANNEL_WIDTH_OPTIONS,
   createPtpPair,
+  getAccessPoint,
   probeAccessPoint,
+  updatePtpPair,
   type AccessPointDevice,
+  type PtpDeviceCreatePayload,
 } from '@/services/accessPoints'
 import type { SiteItem } from '@/components/SiteFormModal'
-import type { NodeRef } from '@/pages/maps/mapTypes'
 import { PtpLocationMap } from './ApLocationMapPicker'
 import { Overlay } from '@/components/ui/Overlay'
+import { parseIntOrNull, parseNum, parseRef, ptpEditTarget, ptpFormInitial } from './ptpFormModel'
 
 interface RouterLite {
   id: string
@@ -26,69 +30,72 @@ interface Props {
   open: boolean
   onClose: () => void
   allAps?: AccessPointDevice[]
-  onSuccess: (created: { ap: AccessPointDevice; station: AccessPointDevice }) => void
-}
-
-const parseNum = (v: string): number | null => {
-  const t = v.trim()
-  if (!t) return null
-  const n = Number(t)
-  return Number.isFinite(n) ? n : null
-}
-
-const parseIntOrNull = (v: string): number | null => {
-  const t = v.trim()
-  if (!t) return null
-  const n = parseInt(t, 10)
-  return Number.isFinite(n) ? n : null
-}
-
-const parseRef = (v: string): NodeRef | null => {
-  if (!v) return null
-  const [type, id] = v.split(':')
-  return { type: type as NodeRef['type'], id }
+  /** Equipo de un enlace PtP existente que se edita; sin él, el formulario crea un enlace nuevo. */
+  ap?: AccessPointDevice | null
+  canDelete?: boolean
+  onDelete?: (id: string) => void
+  onSuccess: (saved: { ap: AccessPointDevice; station: AccessPointDevice }) => void
 }
 
 export function PtpDeviceFormDialog(props: Props) {
+  // El otro extremo se busca en la lista; si no está ahí, se pide por su id antes de abrir el formulario
+  const partnerId = props.ap?.peer?.id ?? ''
+  const partnerInList = props.allAps?.find((a) => a.id === partnerId) ?? null
+  const partnerQuery = useQuery<AccessPointDevice>({
+    queryKey: ['access-point', partnerId],
+    queryFn: () => getAccessPoint(partnerId),
+    enabled: props.open && Boolean(partnerId) && !partnerInList,
+  })
   if (!props.open) return null
-  return <PtpDeviceFormDialogContent {...props} />
+  const partner = partnerInList ?? partnerQuery.data ?? null
+  if (partnerId && !partner && partnerQuery.isPending) {
+    return (
+      <Overlay overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" panelClassName="glass-card flex items-center gap-2 p-5 text-sm text-muted-foreground">
+        <Loader2 className="w-4 h-4 animate-spin" /> Cargando enlace PtP...
+      </Overlay>
+    )
+  }
+  return <PtpDeviceFormDialogContent key={props.ap?.id ?? 'new'} {...props} partner={partner} />
 }
 
-function PtpDeviceFormDialogContent({ onClose, allAps = [], onSuccess }: Props) {
+function PtpDeviceFormDialogContent({ onClose, allAps = [], ap = null, partner, canDelete = false, onDelete, onSuccess }: Props & { partner: AccessPointDevice | null }) {
   const queryClient = useQueryClient()
+  const isEdit = Boolean(ap)
+  const edit = ap ? ptpEditTarget(ap, partner) : null
+  const init = ptpFormInitial(edit)
 
   // Extremo A (AP)
-  const [apName, setApName] = useState('')
-  const [apIp, setApIp] = useState('')
-  const [apSiteId, setApSiteId] = useState('')
-  const [apRouterId, setApRouterId] = useState('')
-  const [apModel, setApModel] = useState('')
-  const [apMac, setApMac] = useState('')
-  const [apWebHttps, setApWebHttps] = useState(true)
-  const [apLat, setApLat] = useState('')
-  const [apLng, setApLng] = useState('')
+  const [apName, setApName] = useState(init.apName)
+  const [apIp, setApIp] = useState(init.apIp)
+  const [apSiteId, setApSiteId] = useState(init.apSiteId)
+  const [apRouterId, setApRouterId] = useState(init.apRouterId)
+  const [apModel, setApModel] = useState(init.apModel)
+  const [apMac, setApMac] = useState(init.apMac)
+  const [apWebHttps, setApWebHttps] = useState(init.apWebHttps)
+  const [apLat, setApLat] = useState(init.apLat)
+  const [apLng, setApLng] = useState(init.apLng)
 
   // Extremo B (Estación)
-  const [stName, setStName] = useState('')
-  const [stIp, setStIp] = useState('')
-  const [stSiteId, setStSiteId] = useState('')
-  const [stRouterId, setStRouterId] = useState('')
-  const [stModel, setStModel] = useState('')
-  const [stMac, setStMac] = useState('')
-  const [stWebHttps, setStWebHttps] = useState(true)
-  const [stLat, setStLat] = useState('')
-  const [stLng, setStLng] = useState('')
+  const [stName, setStName] = useState(init.stName)
+  const [stIp, setStIp] = useState(init.stIp)
+  const [stSiteId, setStSiteId] = useState(init.stSiteId)
+  const [stRouterId, setStRouterId] = useState(init.stRouterId)
+  const [stModel, setStModel] = useState(init.stModel)
+  const [stMac, setStMac] = useState(init.stMac)
+  const [stWebHttps, setStWebHttps] = useState(init.stWebHttps)
+  const [stLat, setStLat] = useState(init.stLat)
+  const [stLng, setStLng] = useState(init.stLng)
 
   // Parámetros compartidos
-  const [vendor, setVendor] = useState('')
-  const [ssid, setSsid] = useState('')
-  const [frequencyMhz, setFrequencyMhz] = useState('')
-  const [channelWidthMhz, setChannelWidthMhz] = useState('')
-  const [connectTo, setConnectTo] = useState('')
-  const [snmpEnabled, setSnmpEnabled] = useState(true)
-  const [snmpCommunity, setSnmpCommunity] = useState('')
-  const [snmpPort, setSnmpPort] = useState('')
-  const [notes, setNotes] = useState('')
+  const [vendor, setVendor] = useState(init.vendor)
+  const [ssid, setSsid] = useState(init.ssid)
+  const [frequencyMhz, setFrequencyMhz] = useState(init.frequencyMhz)
+  const [channelWidthMhz, setChannelWidthMhz] = useState(init.channelWidthMhz)
+  const [connectTo, setConnectTo] = useState(init.connectTo)
+  const [snmpEnabled, setSnmpEnabled] = useState(init.snmpEnabled)
+  const [snmpCommunity, setSnmpCommunity] = useState(init.snmpCommunity)
+  const [snmpPort, setSnmpPort] = useState(init.snmpPort)
+  const [notes, setNotes] = useState(init.notes)
   const [error, setError] = useState<string | null>(null)
   const [probingSide, setProbingSide] = useState<'ap' | 'station' | null>(null)
   const [probeMsg, setProbeMsg] = useState<Record<'ap' | 'station', { type: 'success' | 'error'; text: string } | null>>({
@@ -205,8 +212,8 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], onSuccess }: Props) 
   })
 
   const mutation = useMutation({
-    mutationFn: () =>
-      createPtpPair({
+    mutationFn: () => {
+      const payload: PtpDeviceCreatePayload = {
         ap: {
           name: apName.trim(),
           ip: apIp.trim() || null,
@@ -238,7 +245,10 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], onSuccess }: Props) 
         snmp_port: parseIntOrNull(snmpPort),
         notes: notes.trim() || null,
         connect_to: parseRef(connectTo),
-      }),
+      }
+      if (edit) return updatePtpPair(edit.apId, payload)
+      return createPtpPair(payload)
+    },
     onSuccess: (created) => {
       for (const key of ['access-points', 'map-access-points', 'map-links', 'settings-devices']) {
         queryClient.invalidateQueries({ queryKey: [key] })
@@ -247,7 +257,7 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], onSuccess }: Props) 
     },
     onError: (err: unknown) => {
       const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail
-      setError(detail || 'No se pudo crear el enlace PtP.')
+      setError(detail || (isEdit ? 'No se pudo guardar el enlace PtP.' : 'No se pudo crear el enlace PtP.'))
     },
   })
 
@@ -255,11 +265,11 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], onSuccess }: Props) 
       <Overlay overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" panelClassName="glass-card flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden border border-border/50 animate-fade-in">
         <div className="flex shrink-0 items-center justify-between border-b border-border p-5">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-amber-500/15 border border-amber-500/30 flex items-center justify-center">
-              <ArrowLeftRight className="w-4 h-4 text-amber-400" />
+            <div className="w-8 h-8 rounded-lg bg-teal-500/15 border border-teal-500/30 flex items-center justify-center">
+              <ArrowLeftRight className="w-4 h-4 text-teal-400" />
             </div>
             <div>
-              <h2 className="text-lg font-semibold text-foreground">Agregar enlace PtP</h2>
+              <h2 className="text-lg font-semibold text-foreground">{isEdit ? `Editar enlace PtP · ${ap?.name}` : 'Agregar enlace PtP'}</h2>
             </div>
           </div>
           <button type="button" onClick={onClose} className="text-muted-foreground hover:text-foreground">
@@ -271,6 +281,10 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], onSuccess }: Props) 
           onSubmit={(e) => {
             e.preventDefault()
             if (!apName.trim() || !stName.trim()) return
+            if (edit && !edit.apId) {
+              setError('No se encontró el extremo AP del enlace.')
+              return
+            }
             mutation.mutate()
           }}
           className="flex min-h-0 flex-1 flex-col"
@@ -302,7 +316,7 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], onSuccess }: Props) 
                       title="Probar SNMP y rellenar campos automáticamente"
                     >
                       {probingSide === 'ap' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                      Probar
+                      Probar SNMP
                     </button>
                   </div>
                   {probeMsg.ap && (
@@ -386,7 +400,7 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], onSuccess }: Props) 
                       title="Probar SNMP y rellenar campos automáticamente"
                     >
                       {probingSide === 'station' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                      Probar
+                      Probar SNMP
                     </button>
                   </div>
                   {probeMsg.station && (
@@ -448,30 +462,6 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], onSuccess }: Props) 
               </div>
             </div>
 
-            {/* Mapa interactivo para ubicar Extremo A y Extremo B */}
-            <div className="space-y-3 pt-2 border-t border-border/50">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-400">Ubicación geográfica del enlace</h3>
-              <PtpLocationMap
-                apLat={parseNum(apLat)}
-                apLng={parseNum(apLng)}
-                stLat={parseNum(stLat)}
-                stLng={parseNum(stLng)}
-                activeSide={mapActiveSide}
-                onActiveSideChange={setMapActiveSide}
-                flyTarget={mapFlyTarget}
-                onSelect={(side, lat, lng) => {
-                  if (side === 'ap') {
-                    setApLat(String(lat))
-                    setApLng(String(lng))
-                  } else {
-                    setStLat(String(lat))
-                    setStLng(String(lng))
-                  }
-                }}
-                onUseCurrentLocation={handleUseCurrentLocation}
-              />
-            </div>
-
             {/* Parámetros compartidos */}
             <div className="space-y-3 pt-2 border-t border-border/50">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-400">Parámetros compartidos del enlace</h3>
@@ -479,7 +469,7 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], onSuccess }: Props) 
                 <div>
                   <label className="block text-xs font-medium text-foreground mb-1">Fabricante</label>
                   <select value={vendor} onChange={(e) => setVendor(e.target.value)} className="input-field cursor-pointer">
-                    <option value="">Detectar por SNMP</option>
+                    <option value="">Sin especificar</option>
                     {AP_VENDOR_OPTIONS.map((v) => <option key={v.value} value={v.value}>{v.label}</option>)}
                   </select>
                 </div>
@@ -553,6 +543,32 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], onSuccess }: Props) 
               </div>
             </div>
 
+
+            {/* Mapa interactivo para ubicar Extremo A y Extremo B */}
+            <div className="space-y-3 pt-2 border-t border-border/50">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-400">Ubicación geográfica del enlace</h3>
+              <PtpLocationMap
+                apLat={parseNum(apLat)}
+                apLng={parseNum(apLng)}
+                stLat={parseNum(stLat)}
+                stLng={parseNum(stLng)}
+                activeSide={mapActiveSide}
+                onActiveSideChange={setMapActiveSide}
+                flyTarget={mapFlyTarget}
+                onSelect={(side, lat, lng) => {
+                  if (side === 'ap') {
+                    setApLat(String(lat))
+                    setApLng(String(lng))
+                  } else {
+                    setStLat(String(lat))
+                    setStLng(String(lng))
+                  }
+                }}
+                onUseCurrentLocation={handleUseCurrentLocation}
+              />
+            </div>
+
+
             {error && (
               <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
                 {error}
@@ -561,10 +577,21 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], onSuccess }: Props) 
           </div>
 
           <div className="flex shrink-0 justify-end gap-3 border-t border-border/50 px-5 py-4">
+            {isEdit && canDelete && onDelete && ap && (
+              <button
+                type="button"
+                onClick={() => onDelete(ap.id)}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-destructive hover:text-red-400 cursor-pointer mr-auto"
+              >
+                <Trash2 className="w-4 h-4" />
+                Desactivar
+              </button>
+            )}
+            <span className="flex-1" />
             <button type="button" onClick={onClose} className="btn-secondary">Cancelar</button>
             <button type="submit" disabled={mutation.isPending} className="btn-primary">
               {mutation.isPending && <Loader2 className="w-4 h-4 animate-spin" />}
-              {mutation.isPending ? 'Creando enlace...' : 'Crear enlace PtP'}
+              {mutation.isPending ? (isEdit ? 'Guardando...' : 'Creando enlace...') : (isEdit ? 'Guardar cambios' : 'Crear enlace PtP')}
             </button>
           </div>
         </form>

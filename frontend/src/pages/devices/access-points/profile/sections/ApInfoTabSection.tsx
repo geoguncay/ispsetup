@@ -4,11 +4,14 @@
 import { Dispatch, SetStateAction } from 'react'
 import { NavigateFunction } from 'react-router-dom'
 import { Activity, AlertTriangle, ArrowLeftRight, Cpu, MapPin, Radio, Router as RouterIcon } from 'lucide-react'
-import { MapContainer, Marker, TileLayer } from 'react-leaflet'
-import { formatBps, type AccessPointDeviceDetail } from '@/services/accessPoints'
+import { MapContainer, Marker, Polyline, TileLayer } from 'react-leaflet'
+import { useQuery } from '@tanstack/react-query'
+import { formatBps, getAccessPoint, type AccessPointDeviceDetail } from '@/services/accessPoints'
 import { dbm, formatUptime, mbps, pct, signalTone, TONE_TEXT } from '@/pages/clients/snmpFormat'
 import { timeAgo } from '@/pages/clients/connectionStatus'
 import { apIcon, stationIcon } from '@/pages/maps/radio/radioIcons'
+import { bearingDeg } from '@/pages/maps/radio/geo'
+import { ApCoverageCone, ApRotatedMarker, DEFAULT_BEAMWIDTH_DEG, DEFAULT_COVERAGE_RADIUS_M, FitBoundsOnce } from '../../ApCoverageLayers'
 import type { ApTab } from '../apProfileTypes'
 import { InfoRow } from '../apProfileShared'
 interface ApInfoTabSectionProps {
@@ -26,6 +29,23 @@ interface ApInfoTabSectionProps {
 }
 
 export function ApInfoTabSection({ ap, effectiveTab, freq, width, ssid, mac, vendorLabel, m, hasCoords, setEditOpen, navigate }: ApInfoTabSectionProps) {
+  const isPtp = ap.link_mode === 'ptp'
+  // El resumen de pareja no trae coordenadas: se piden por id para orientar el enlace
+  const peerQuery = useQuery({
+    queryKey: ['access-point', ap.peer?.id ?? ''],
+    queryFn: () => getAccessPoint(ap.peer!.id),
+    enabled: isPtp && Boolean(ap.peer),
+  })
+  const peer = peerQuery.data
+  const peerCoords: [number, number] | null =
+    peer?.latitude != null && peer?.longitude != null ? [peer.latitude, peer.longitude] : null
+  const ptpDirection = isPtp && hasCoords && peerCoords !== null
+  const ptpBearing = ptpDirection ? bearingDeg([ap.latitude!, ap.longitude!], peerCoords) : 0
+  // PtMP: el sector sigue la orientación configurada. PtP: cada extremo apunta a su pareja.
+  const rotation = isPtp ? ptpBearing : ap.rotation_deg
+  const showCone = hasCoords && ((ap.role === 'ap' && ap.link_mode === 'ptmp') || ptpDirection)
+  const beamwidth = ap.beamwidth_deg ?? DEFAULT_BEAMWIDTH_DEG
+  const radiusM = ap.coverage_radius_m ?? DEFAULT_COVERAGE_RADIUS_M
   return (
     <>
       {/* ── TAB: INFORMACIÓN ── */}
@@ -153,7 +173,7 @@ export function ApInfoTabSection({ ap, effectiveTab, freq, width, ssid, mac, ven
                     <button
                       type="button"
                       onClick={() => navigate(`/access-points/${ap.peer!.id}`)}
-                      className="inline-flex items-center gap-1.5 text-amber-400 hover:underline cursor-pointer"
+                      className="inline-flex items-center gap-1.5 text-teal-400 hover:underline cursor-pointer"
                     >
                       <ArrowLeftRight className="w-3.5 h-3.5" />
                       <span>{ap.peer.name}</span>
@@ -215,10 +235,48 @@ export function ApInfoTabSection({ ap, effectiveTab, freq, width, ssid, mac, ven
                       className="h-full w-full"
                     >
                       <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
-                      <Marker position={[ap.latitude!, ap.longitude!]} icon={ap.role === 'station' ? stationIcon : apIcon} />
+                      {showCone && (
+                        <ApCoverageCone
+                          lat={ap.latitude!}
+                          lng={ap.longitude!}
+                          rotationDeg={rotation}
+                          beamwidthDeg={beamwidth}
+                          radiusM={radiusM}
+                        />
+                      )}
+                      {ptpDirection && peerCoords && (
+                        <>
+                          <Polyline
+                            positions={[[ap.latitude!, ap.longitude!], peerCoords]}
+                            pathOptions={{ color: '#14b8a6', weight: 2, dashArray: '6 6', opacity: 0.9 }}
+                          />
+                          <Marker position={peerCoords} icon={peer?.role === 'station' ? stationIcon : apIcon} />
+                          <FitBoundsOnce points={[[ap.latitude!, ap.longitude!], peerCoords]} />
+                        </>
+                      )}
+                      <ApRotatedMarker
+                        position={[ap.latitude!, ap.longitude!]}
+                        icon={ap.role === 'station' ? stationIcon : apIcon}
+                        rotationDeg={showCone ? rotation : 0}
+                      />
                     </MapContainer>
                   </div>
-                ) : (
+                ) : null}
+                {hasCoords && showCone && (
+                  <p className="text-[11px] text-muted-foreground">
+                    {isPtp
+                      ? `Enlace PtP hacia ${ap.peer?.name ?? '—'} · rumbo ${Math.round(rotation)}°`
+                      : `Orientación ${ap.rotation_deg}°`}
+                    {` · haz ${beamwidth}° · radio ${radiusM} m`}
+                  </p>
+                )}
+                {isPtp && hasCoords && !ap.peer && (
+                  <p className="text-[11px] text-muted-foreground">Sin estación enlazada: no hay pareja para orientar el enlace.</p>
+                )}
+                {isPtp && hasCoords && ap.peer && !peerCoords && (
+                  <p className="text-[11px] text-muted-foreground">La pareja no tiene coordenadas: no se puede orientar el enlace.</p>
+                )}
+                {!hasCoords && (
                   <div className="py-8 text-center text-xs text-muted-foreground border border-dashed border-border/50 rounded-xl">
                     <p>Este AP no tiene coordenadas configuradas.</p>
                     <button

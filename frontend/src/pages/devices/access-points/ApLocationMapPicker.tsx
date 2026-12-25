@@ -8,6 +8,8 @@ import type L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { Crosshair, MapPin, Trash2 } from 'lucide-react'
 import { apIcon, setRadioIconRotation, stationIcon } from '@/pages/maps/radio/radioIcons'
+import { bearingDeg } from '@/pages/maps/radio/geo'
+import { ApCoverageCone, DEFAULT_BEAMWIDTH_DEG, DEFAULT_COVERAGE_RADIUS_M } from './ApCoverageLayers'
 
 // Centrado por defecto en Quito, Ecuador (igual que RouterFormDialog y LoadBalancerFormDialog)
 const DEFAULT_MAP_CENTER: [number, number] = [-0.180653, -78.467834]
@@ -103,6 +105,9 @@ interface SingleProps {
   lng: number | null
   role?: 'ap' | 'station'
   rotationDeg?: number
+  /** Ancho de haz y radio del cono de cobertura (solo AP). */
+  beamwidthDeg?: number | null
+  coverageRadiusM?: number | null
   flyTarget: [number, number] | null
   onSelect: (lat: number, lng: number) => void
   onUseCurrentLocation: () => void
@@ -116,6 +121,8 @@ export function SingleApLocationMap({
   lng,
   role = 'ap',
   rotationDeg = 0,
+  beamwidthDeg,
+  coverageRadiusM,
   flyTarget,
   onSelect,
   onUseCurrentLocation,
@@ -169,6 +176,15 @@ export function SingleApLocationMap({
           />
           <MapClickHandler onPick={onSelect} />
           <MapFlyController flyTarget={flyTarget} />
+          {hasCoords && role === 'ap' && (
+            <ApCoverageCone
+              lat={lat}
+              lng={lng}
+              rotationDeg={rotationDeg}
+              beamwidthDeg={beamwidthDeg ?? DEFAULT_BEAMWIDTH_DEG}
+              radiusM={coverageRadiusM ?? DEFAULT_COVERAGE_RADIUS_M}
+            />
+          )}
           {hasCoords && (
             <RotatableMarker
               position={[lat, lng]}
@@ -218,6 +234,9 @@ export function PtpLocationMap({
       : DEFAULT_MAP_CENTER
 
   const distance = hasAp && hasSt ? haversineMeters(apLat, apLng, stLat, stLng) : null
+  // Cada antena apunta hacia la otra; se recalcula al mover cualquiera de los dos marcadores
+  const apBearing = hasAp && hasSt ? bearingDeg([apLat, apLng], [stLat, stLng]) : 0
+  const stBearing = hasAp && hasSt ? bearingDeg([stLat, stLng], [apLat, apLng]) : 0
 
   return (
     <div className="space-y-2.5">
@@ -294,6 +313,7 @@ export function PtpLocationMap({
             <RotatableMarker
               position={[apLat, apLng]}
               icon={apIcon}
+              rotationDeg={apBearing}
               label="Extremo A · AP"
               onDragEnd={(lat, lng) => onSelect('ap', lat, lng)}
             />
@@ -302,6 +322,7 @@ export function PtpLocationMap({
             <RotatableMarker
               position={[stLat, stLng]}
               icon={stationIcon}
+              rotationDeg={stBearing}
               label="Extremo B · Estación"
               onDragEnd={(lat, lng) => onSelect('station', lat, lng)}
             />

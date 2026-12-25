@@ -144,6 +144,8 @@ export interface AccessPointDevice {
   latitude: number | null
   longitude: number | null
   rotation_deg: number
+  beamwidth_deg: number | null
+  coverage_radius_m: number | null
   web_port: number | null
   web_https: boolean
   snmp_enabled: boolean
@@ -224,6 +226,8 @@ export interface AccessPointCreatePayload {
   latitude?: number | null
   longitude?: number | null
   rotation_deg?: number
+  beamwidth_deg?: number | null
+  coverage_radius_m?: number | null
   web_port?: number | null
   web_https?: boolean
   snmp_enabled?: boolean
@@ -317,6 +321,15 @@ export async function createPtpPair(payload: PtpDeviceCreatePayload): Promise<{ 
 
 export async function updateAccessPoint(id: string, payload: AccessPointUpdatePayload): Promise<AccessPointDevice> {
   const { data } = await api.put(`/access-points/${id}`, payload)
+  return data
+}
+
+/**
+ * Actualiza un enlace PtP desde su extremo AP. Si el AP aún no tenía estación enlazada
+ * (pasó de PtMP a PtP), el backend crea la estación y el enlace.
+ */
+export async function updatePtpPair(apId: string, payload: PtpDeviceCreatePayload): Promise<{ ap: AccessPointDevice; station: AccessPointDevice }> {
+  const { data } = await api.put(`/access-points/ptp/${apId}`, payload)
   return data
 }
 

@@ -146,6 +146,9 @@ class AccessPointDeviceCreate(BaseModel):
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)
     rotation_deg: int = Field(default=0, ge=0, le=359)
+    # Cono de cobertura (PtMP): ancho de haz en grados y radio en metros; None = valores por defecto de la UI
+    beamwidth_deg: int | None = Field(default=None, ge=5, le=360)
+    coverage_radius_m: int | None = Field(default=None, ge=50, le=100000)
     antenna_height_m: float | None = Field(default=None, ge=0.5, le=500)
     web_port: int | None = Field(default=None, ge=1, le=65535)
     web_https: bool = True
@@ -173,6 +176,8 @@ class AccessPointDeviceUpdate(BaseModel):
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)
     rotation_deg: int | None = Field(default=None, ge=0, le=359)
+    beamwidth_deg: int | None = Field(default=None, ge=5, le=360)
+    coverage_radius_m: int | None = Field(default=None, ge=50, le=100000)
     antenna_height_m: float | None = Field(default=None, ge=0.5, le=500)
     web_port: int | None = Field(default=None, ge=1, le=65535)
     web_https: bool | None = None
@@ -232,6 +237,8 @@ class AccessPointDeviceRead(BaseModel):
     latitude: float | None = None
     longitude: float | None = None
     rotation_deg: int = 0
+    beamwidth_deg: int | None = None
+    coverage_radius_m: int | None = None
     antenna_height_m: float | None = None
     web_port: int | None = None
     web_https: bool = True

@@ -45,6 +45,7 @@ from app.schemas.access_point import (
     ApStatsSummary,
     LinkMode,
     PtpDeviceCreate,
+    PtpDeviceEndCreate,
     PtpDeviceRead,
     StationIpSource,
     StationLinkStatus,
@@ -215,6 +216,8 @@ def _to_read(
         latitude=ap.latitude,
         longitude=ap.longitude,
         rotation_deg=ap.rotation_deg or 0,
+        beamwidth_deg=ap.beamwidth_deg,
+        coverage_radius_m=ap.coverage_radius_m,
         antenna_height_m=ap.antenna_height_m,
         web_port=ap.web_port,
         web_https=bool(ap.web_https),
@@ -738,6 +741,8 @@ def create_access_point(
         latitude=payload.latitude,
         longitude=payload.longitude,
         rotation_deg=payload.rotation_deg,
+        beamwidth_deg=payload.beamwidth_deg,
+        coverage_radius_m=payload.coverage_radius_m,
         antenna_height_m=payload.antenna_height_m,
         web_port=payload.web_port,
         web_https=payload.web_https,
@@ -780,6 +785,56 @@ def create_access_point(
     return _to_read(ap, peer_map, connect_map, client_ids_map)
 
 
+def _ptp_end_values(end: PtpDeviceEndCreate, role: str) -> dict:
+    """Campos propios de un extremo (AP o estación) de un enlace PtP."""
+    return {
+        "name": end.name.strip(),
+        "link_mode": "ptp",
+        "role": role,
+        "site_id": end.site_id,
+        "router_id": end.router_id,
+        "ip": _clean_ip(end.ip),
+        "model": _clean_str(end.model),
+        "mac_address": _clean_str(end.mac_address),
+        "latitude": end.latitude,
+        "longitude": end.longitude,
+        "antenna_height_m": end.antenna_height_m,
+        "web_port": end.web_port,
+        "web_https": end.web_https,
+    }
+
+
+def _ptp_shared_values(payload: PtpDeviceCreate) -> dict:
+    """Parámetros compartidos por los dos extremos de un enlace PtP."""
+    return {
+        "vendor": _clean_str(payload.vendor),
+        "ssid": _clean_str(payload.ssid),
+        "frequency_mhz": payload.frequency_mhz,
+        "channel_width_mhz": payload.channel_width_mhz,
+        "snmp_enabled": payload.snmp_enabled,
+        "snmp_port": payload.snmp_port,
+        "notes": _clean_str(payload.notes),
+    }
+
+
+def _ptp_peer(db, ap: MapAccessPoint) -> MapAccessPoint | None:
+    """Devuelve la estación enlazada por PtP con `ap`, o None si no tiene enlace PtP registrado."""
+    link = (
+        db.query(MapLink)
+        .filter(
+            MapLink.kind == "ptp",
+            MapLink.source_type == "ap",
+            MapLink.target_type == "ap",
+            (MapLink.source_id == ap.id) | (MapLink.target_id == ap.id),
+        )
+        .first()
+    )
+    if not link:
+        return None
+    peer_id = link.target_id if link.source_id == ap.id else link.source_id
+    return db.get(MapAccessPoint, peer_id)
+
+
 @router.post("/ptp", response_model=PtpDeviceRead, status_code=status.HTTP_201_CREATED)
 def create_ptp_pair(
     payload: PtpDeviceCreate, db: DBSession, current_user: AdminOrTechnician
@@ -791,58 +846,20 @@ def create_ptp_pair(
     if payload.connect_to:
         _check_node(db, payload.connect_to)
 
-    ap_ip = _clean_ip(payload.ap.ip)
-    st_ip = _clean_ip(payload.station.ip)
     community = _clean_str(payload.snmp_community)
     community_enc = encrypt_secret(community) if community else None
 
     ap = MapAccessPoint(
-        name=payload.ap.name.strip(),
-        link_mode="ptp",
-        role="ap",
         active=True,
-        site_id=payload.ap.site_id,
-        router_id=payload.ap.router_id,
-        ip=ap_ip,
-        vendor=_clean_str(payload.vendor),
-        model=_clean_str(payload.ap.model),
-        ssid=_clean_str(payload.ssid),
-        mac_address=_clean_str(payload.ap.mac_address),
-        frequency_mhz=payload.frequency_mhz,
-        channel_width_mhz=payload.channel_width_mhz,
-        latitude=payload.ap.latitude,
-        longitude=payload.ap.longitude,
-        antenna_height_m=payload.ap.antenna_height_m,
-        web_port=payload.ap.web_port,
-        web_https=payload.ap.web_https,
-        snmp_enabled=payload.snmp_enabled,
         snmp_community_encrypted=community_enc,
-        snmp_port=payload.snmp_port,
-        notes=_clean_str(payload.notes),
+        **_ptp_end_values(payload.ap, "ap"),
+        **_ptp_shared_values(payload),
     )
     station = MapAccessPoint(
-        name=payload.station.name.strip(),
-        link_mode="ptp",
-        role="station",
         active=True,
-        site_id=payload.station.site_id,
-        router_id=payload.station.router_id,
-        ip=st_ip,
-        vendor=_clean_str(payload.vendor),
-        model=_clean_str(payload.station.model),
-        ssid=_clean_str(payload.ssid),
-        mac_address=_clean_str(payload.station.mac_address),
-        frequency_mhz=payload.frequency_mhz,
-        channel_width_mhz=payload.channel_width_mhz,
-        latitude=payload.station.latitude,
-        longitude=payload.station.longitude,
-        antenna_height_m=payload.station.antenna_height_m,
-        web_port=payload.station.web_port,
-        web_https=payload.station.web_https,
-        snmp_enabled=payload.snmp_enabled,
         snmp_community_encrypted=community_enc,
-        snmp_port=payload.snmp_port,
-        notes=_clean_str(payload.notes),
+        **_ptp_end_values(payload.station, "station"),
+        **_ptp_shared_values(payload),
     )
     db.add_all([ap, station])
     db.flush()
@@ -868,6 +885,84 @@ def create_ptp_pair(
                 peer=station.name if created.id == ap.id else ap.name,
             ),
         )
+
+    loaded = (
+        db.query(MapAccessPoint)
+        .options(
+            selectinload(MapAccessPoint.site),
+            selectinload(MapAccessPoint.router),
+            selectinload(MapAccessPoint.snmp_status),
+        )
+        .filter(MapAccessPoint.id.in_([ap.id, station.id]))
+        .all()
+    )
+    by_id = {x.id: x for x in loaded}
+    peer_map, connect_map, client_ids_map = _links_context(db, {ap.id, station.id})
+    return PtpDeviceRead(
+        ap=_to_read(by_id[ap.id], peer_map, connect_map, client_ids_map),
+        station=_to_read(by_id[station.id], peer_map, connect_map, client_ids_map),
+    )
+
+
+@router.put("/ptp/{ap_id}", response_model=PtpDeviceRead)
+def update_ptp_pair(
+    ap_id: uuid.UUID, payload: PtpDeviceCreate, db: DBSession, current_user: AdminOrTechnician
+) -> PtpDeviceRead:
+    """
+    Actualiza un enlace PtP desde su extremo AP. Si el AP no tiene estación enlazada
+    (por ejemplo, pasó de PtMP a PtP), crea la estación y el enlace `ptp`.
+    """
+    ap = db.get(MapAccessPoint, ap_id)
+    if not ap:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="AP no encontrado")
+    # Un AP PtMP también puede convertirse en PtP; una estación no es punto de entrada del enlace
+    if ap.role != "ap":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Solo se edita un enlace PtP desde su extremo AP")
+    for end in (payload.ap, payload.station):
+        _check_site(db, end.site_id)
+        _check_router(db, end.router_id)
+    if payload.connect_to:
+        _check_node(db, payload.connect_to)
+
+    community = _clean_str(payload.snmp_community)
+    community_enc = encrypt_secret(community) if community else None
+    shared = _ptp_shared_values(payload)
+
+    for attr, value in {**_ptp_end_values(payload.ap, "ap"), **shared}.items():
+        setattr(ap, attr, value)
+    if community_enc:
+        ap.snmp_community_encrypted = community_enc
+
+    station = _ptp_peer(db, ap)
+    if station is None:
+        station = MapAccessPoint(
+            active=True,
+            snmp_community_encrypted=ap.snmp_community_encrypted,
+            **_ptp_end_values(payload.station, "station"),
+            **shared,
+        )
+        db.add(station)
+        db.flush()
+        db.add(MapLink(kind="ptp", source_type="ap", source_id=ap.id, target_type="ap", target_id=station.id))
+    else:
+        for attr, value in {**_ptp_end_values(payload.station, "station"), **shared}.items():
+            setattr(station, attr, value)
+        if community_enc:
+            station.snmp_community_encrypted = community_enc
+
+    _apply_connect_link(db, ap.id, payload.connect_to)
+    db.commit()
+
+    log_event(
+        db,
+        AuditAction.UPDATE_ACCESS_POINT,
+        entity_type="AccessPoint",
+        entity_id=ap.id,
+        entity_name=ap.name,
+        user_id=current_user.id,
+        user_name=current_user.name,
+        detail=audit_detail("Enlace PtP actualizado", ip=ap.ip, peer=station.name),
+    )
 
     loaded = (
         db.query(MapAccessPoint)
@@ -934,7 +1029,8 @@ def update_access_point(
             setattr(ap, str_field, _clean_str(getattr(payload, str_field)))
     for plain_field in (
         "frequency_mhz", "channel_width_mhz", "latitude", "longitude",
-        "rotation_deg", "antenna_height_m", "web_port", "web_https", "snmp_enabled", "snmp_port",
+        "rotation_deg", "beamwidth_deg", "coverage_radius_m",
+        "antenna_height_m", "web_port", "web_https", "snmp_enabled", "snmp_port",
     ):
         if plain_field in fields_set:
             val = getattr(payload, plain_field)

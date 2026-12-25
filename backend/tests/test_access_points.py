@@ -834,3 +834,68 @@ def test_poll_targets_timeout_falls_back_to_degraded_when_tcp_open(monkeypatch):
     assert r.reachable is False
     assert r.status == "degraded"
     assert "tiempo límite" in (r.error or "")
+
+
+def test_ptmp_ap_converted_to_ptp_creates_station_and_link(client: TestClient):
+    tech_h = _login(client, "tech@aptest.com", "techpass123")
+
+    # Un AP PtMP que después se edita como PtP: aún no tiene estación enlazada
+    ap_res = client.post("/api/access-points", headers=tech_h, json={
+        "name": "BH1", "link_mode": "ptmp", "ip": "10.30.0.1",
+    })
+    assert ap_res.status_code == 201, ap_res.text
+    ap_id = ap_res.json()["id"]
+    assert ap_res.json()["peer"] is None
+
+    body = {
+        "ap": {"name": "BH1", "ip": "10.30.0.1", "latitude": -0.1, "longitude": -78.4},
+        "station": {"name": "BH1 Estación", "ip": "10.30.0.2", "latitude": -0.2, "longitude": -78.5},
+        "vendor": "ubiquiti",
+        "ssid": "BH1-LINK",
+    }
+    res = client.put(f"/api/access-points/ptp/{ap_id}", headers=tech_h, json=body)
+    assert res.status_code == 200, res.text
+    pair = res.json()
+    assert pair["ap"]["id"] == ap_id
+    assert pair["ap"]["link_mode"] == "ptp" and pair["ap"]["role"] == "ap"
+    assert pair["station"]["name"] == "BH1 Estación"
+    assert pair["station"]["role"] == "station"
+    assert pair["ap"]["peer"]["id"] == pair["station"]["id"]
+    assert pair["station"]["peer"]["id"] == ap_id
+
+    # Segunda edición: actualiza la misma estación, no crea otra
+    body["station"]["name"] = "BH1 Estación 2"
+    res2 = client.put(f"/api/access-points/ptp/{ap_id}", headers=tech_h, json=body)
+    assert res2.status_code == 200, res2.text
+    assert res2.json()["station"]["id"] == pair["station"]["id"]
+    assert res2.json()["station"]["name"] == "BH1 Estación 2"
+    assert len(client.get("/api/access-points", headers=tech_h).json()) == 2
+
+
+def test_ptp_update_rejects_station_as_entry_point(client: TestClient):
+    tech_h = _login(client, "tech@aptest.com", "techpass123")
+    created = client.post("/api/access-points/ptp", headers=tech_h, json={
+        "ap": {"name": "Par X A", "ip": "10.31.0.1"},
+        "station": {"name": "Par X B", "ip": "10.31.0.2"},
+    })
+    assert created.status_code == 201, created.text
+    station_id = created.json()["station"]["id"]
+    body = {"ap": {"name": "Par X B"}, "station": {"name": "Par X A"}}
+    res = client.put(f"/api/access-points/ptp/{station_id}", headers=tech_h, json=body)
+    assert res.status_code == 400
+
+
+def test_ptmp_coverage_cone_fields_roundtrip(client: TestClient):
+    tech_h = _login(client, "tech@aptest.com", "techpass123")
+    created = client.post("/api/access-points", headers=tech_h, json={
+        "name": "Sector Cono", "link_mode": "ptmp", "ip": "10.40.0.1",
+        "latitude": -0.1, "longitude": -78.4, "rotation_deg": 120,
+        "beamwidth_deg": 60, "coverage_radius_m": 800,
+    })
+    assert created.status_code == 201, created.text
+    ap = created.json()
+    assert ap["beamwidth_deg"] == 60 and ap["coverage_radius_m"] == 800
+
+    res = client.put(f"/api/access-points/{ap['id']}", headers=tech_h, json={"beamwidth_deg": 90})
+    assert res.status_code == 200, res.text
+    assert res.json()["beamwidth_deg"] == 90 and res.json()["coverage_radius_m"] == 800

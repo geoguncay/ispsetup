@@ -126,16 +126,16 @@ export function AccessPointsPage() {
             onClick={() => setPtpDialogOpen(true)}
             className="btn-secondary cursor-pointer"
           >
-            <ArrowLeftRight className="w-4 h-4 text-amber-400" />
+            <ArrowLeftRight className="w-4 h-4 text-teal-400" />
             Agregar PtP
           </button>
           <button
             type="button"
             id="add-ap"
             onClick={() => { setEditingAp(null); setApDialogOpen(true) }}
-            className="bg-primary hover:bg-primary-hover text-primary-foreground font-semibold px-4 py-2.5 rounded-lg flex items-center justify-center gap-2 transition-all shadow-lg shadow-primary/20 cursor-pointer text-sm"
+            className="btn-secondary font-semibold px-4 py-2.5 rounded-lg flex items-center justify-center gap-2 transition-all  cursor-pointer text-sm"
           >
-            <PlusCircle className="w-4 h-4" />
+            <PlusCircle className="w-4 h-4 text-orange-400" />
             Agregar AP
           </button>
         </div>
@@ -245,11 +245,11 @@ export function AccessPointsPage() {
           </p>
           <div className="flex flex-wrap justify-center gap-3">
             <button type="button" onClick={() => { setEditingAp(null); setApDialogOpen(true) }} className="btn-primary">
-              <PlusCircle className="w-4 h-4" />
+              <PlusCircle className="w-4 h-4 text-emerald-300" />
               Agregar AP PtMP
             </button>
             <button type="button" onClick={() => setPtpDialogOpen(true)} className="btn-secondary">
-              <ArrowLeftRight className="w-4 h-4 text-amber-400" />
+              <ArrowLeftRight className="w-4 h-4 text-teal-400" />
               Agregar enlace PtP
             </button>
           </div>
@@ -293,9 +293,7 @@ export function AccessPointsPage() {
                       <div className="flex items-center gap-3">
                         <div
                           className={`w-8 h-8 rounded-lg flex items-center justify-center border shrink-0 ${ap.link_mode === 'ptp'
-                            ? ap.role === 'station'
-                              ? 'bg-teal-900/30 border-teal-700/40 text-teal-400'
-                              : 'bg-amber-900/30 border-amber-700/40 text-amber-400'
+                            ? 'bg-teal-900/30 border-teal-700/40 text-teal-400'
                             : 'bg-orange-900/30 border-orange-700/40 text-orange-400'
                             }`}
                         >
@@ -310,10 +308,8 @@ export function AccessPointsPage() {
                             <p className="font-medium text-foreground text-sm truncate">{ap.name}</p>
                             <span
                               className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${ap.link_mode === 'ptp'
-                                ? ap.role === 'station'
-                                  ? 'bg-teal-500/10 text-teal-400 border-teal-500/25'
-                                  : 'bg-amber-500/10 text-amber-400 border-amber-500/25'
-                                : 'bg-orange-500/10 text-orange-400 border-orange-500/25'
+                                ? 'bg-teal-900/30 border-teal-700/40 text-teal-400'
+                                : 'bg-orange-900/30 border-orange-700/40 text-orange-400'
                                 }`}
                             >
                               {ap.link_mode === 'ptp' ? (ap.role === 'station' ? 'PtP · Estación' : 'PtP · AP') : 'PtMP'}
