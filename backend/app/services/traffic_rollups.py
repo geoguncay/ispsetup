@@ -488,16 +488,20 @@ def read_router_series(db: Session, router_id: uuid.UUID, start: datetime, end: 
 
     def slot(bucket) -> dict:
         return rows.setdefault(aware(_to_dt(bucket)),
-                               {"rx_rate_sum": 0, "tx_rate_sum": 0, "ticks_ok": 0, "ticks_with_data": 0})
+                               {"rx_rate_sum": 0, "tx_rate_sum": 0, "rx_bytes": 0, "tx_bytes": 0,
+                                "ticks_ok": 0, "ticks_with_data": 0})
 
     if a < wm:
-        for bucket, rxs, txs, ok, data in db.execute(
-            select(RR.bucket, RR.rx_rate_sum, RR.tx_rate_sum, RR.ticks_ok, RR.ticks_with_data)
+        for bucket, rxs, txs, ok, data, rxb, txb in db.execute(
+            select(RR.bucket, RR.rx_rate_sum, RR.tx_rate_sum, RR.ticks_ok, RR.ticks_with_data,
+                   RR.rx_bytes, RR.tx_bytes)
             .where(RR.router_id == router_id, RR.resolution == resolution, RR.bucket >= a, RR.bucket < min(end, wm))
         ).all():
             cur = slot(bucket)
             cur["rx_rate_sum"] += int(rxs or 0)
             cur["tx_rate_sum"] += int(txs or 0)
+            cur["rx_bytes"] += int(rxb or 0)
+            cur["tx_bytes"] += int(txb or 0)
             cur["ticks_ok"] += int(ok or 0)
             cur["ticks_with_data"] += int(data or 0)
     tail_from = max(a, wm)
@@ -506,6 +510,8 @@ def read_router_series(db: Session, router_id: uuid.UUID, start: datetime, end: 
             cur = slot(row[1])
             cur["rx_rate_sum"] += int(row[5] or 0)
             cur["tx_rate_sum"] += int(row[6] or 0)
+            cur["rx_bytes"] += int(row[3] or 0)
+            cur["tx_bytes"] += int(row[4] or 0)
             cur["ticks_with_data"] += int(row[9] or 0)
         for row in db.execute(router_raw_ticks_select(db, resolution, tail_from, end, router_id)).all():
             slot(row[1])["ticks_ok"] += int(row[3] or 0)
@@ -534,6 +540,16 @@ def client_volume_points(series: list[tuple[datetime, int, int]], bin_seconds: i
         cur[0] += rx
         cur[1] += tx
     return sorted((b, v[0], v[1]) for b, v in grouped.items())
+
+
+def router_volume_points(series: list[dict], bin_seconds: int) -> list[tuple[datetime, float, float]]:
+    """Tasa media del router por grupo calculada desde el volumen: bytes del grupo * 8 / segundos."""
+    grouped: dict[datetime, list[int]] = {}
+    for point in series:
+        cur = grouped.setdefault(bin_start(point["bucket"], bin_seconds), [0, 0])
+        cur[0] += point["rx_bytes"]
+        cur[1] += point["tx_bytes"]
+    return [(b, rx * 8 / bin_seconds, tx * 8 / bin_seconds) for b, (rx, tx) in sorted(grouped.items())]
 
 
 def router_rate_points(series: list[dict], bin_seconds: int) -> list[tuple[datetime, float, float]]:

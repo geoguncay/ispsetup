@@ -198,6 +198,29 @@ async def test_delta_for_known_connection_and_new_connection():
 
 
 @pytest.mark.asyncio
+async def test_tick_after_a_gap_only_sets_the_base_without_catch_up():
+    """Tras un hueco de muestreo, los bytes del intervalo perdido no se suman a un solo tick."""
+    redis = FakeRedis()
+    router_id = uuid.uuid4()
+    client = uuid.uuid4()
+    await calculate_connection_deltas(
+        router_id, [{"id": "*1", "client_id": client, "orig": 1000, "repl": 9000}], _at(0), redis
+    )
+
+    # 110 s sin ticks: el contador creció mucho, pero ese volumen no entra en el primer tick tras el hueco.
+    gap = await calculate_connection_deltas(
+        router_id, [{"id": "*1", "client_id": client, "orig": 900_000, "repl": 9_000_000}], _at(110), redis
+    )
+    assert all(s["rx_delta_bytes"] == 0 and s["tx_delta_bytes"] == 0 for s in gap)
+
+    # El siguiente tick normal cuenta solo lo nuevo desde la base fijada tras el hueco.
+    after = await calculate_connection_deltas(
+        router_id, [{"id": "*1", "client_id": client, "orig": 900_500, "repl": 9_000_800}], _at(120), redis
+    )
+    assert after[0]["tx_delta_bytes"] == 500 and after[0]["rx_delta_bytes"] == 800
+
+
+@pytest.mark.asyncio
 async def test_counter_reset_counts_current_value():
     redis = FakeRedis()
     router_id = uuid.uuid4()

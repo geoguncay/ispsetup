@@ -323,6 +323,9 @@ def summarize_app_classification(counters: list[dict]) -> dict:
 
 CONN_BYTES_KEY = "router:conn_bytes:v2:{router_id}"
 CONN_BYTES_TTL_SECONDS = 86400
+# Un tick normal dura ~10 s (poll-traffic-10s). Si pasan más de esto desde el último tick guardado,
+# hubo un hueco (timeouts del router): el primer tick tras el hueco solo fija la base, sin sumar bytes.
+CONN_BYTES_GAP_SECONDS = 15
 
 
 APP_USAGE_KEY = "router:app_usage:{router_id}"
@@ -351,6 +354,8 @@ async def calculate_connection_deltas(
     - Conexión nueva desde el tick anterior: todo su contador es tráfico nuevo, se suma entero.
     - Primer tick del router (sin estado): no hay base, se registra estado y no se suma nada,
       así no se importa el histórico de conexiones abiertas.
+    - Tick tras un hueco (más de CONN_BYTES_GAP_SECONDS desde el último guardado): se descarta el
+      catch-up, igual que en el primer tick; solo se fija la base.
     - Conexión que cierra entre dos ticks: su último tramo se pierde (limitación del modo).
     """
     now_ts = now.timestamp()
@@ -367,13 +372,14 @@ async def calculate_connection_deltas(
         except (TypeError, ValueError, json.JSONDecodeError):
             previous, prev_ts = {}, None
     first_tick = not raw
+    gap_tick = prev_ts is not None and (now_ts - prev_ts) > CONN_BYTES_GAP_SECONDS
 
     totals: dict = {}
     current: dict = {}
     for c in counters:
         conn_id = c["id"]
         current[conn_id] = [c["orig"], c["repl"]]
-        if first_tick:
+        if first_tick or gap_tick:
             up, down = 0, 0
         elif conn_id in previous:
             p_orig, p_repl = previous[conn_id]

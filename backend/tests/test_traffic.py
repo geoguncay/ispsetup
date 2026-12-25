@@ -526,6 +526,7 @@ def test_get_router_traffic_history_api(client: TestClient):
         rx_bytes=1000,
         tx_bytes=500,
         rx_rate=500000,
+        rx_delta_bytes=3750000,
         tx_rate=200000,
         timestamp=ts1
     ))
@@ -535,6 +536,7 @@ def test_get_router_traffic_history_api(client: TestClient):
         rx_bytes=500,
         tx_bytes=300,
         rx_rate=300000,
+        rx_delta_bytes=2250000,
         tx_rate=100000,
         timestamp=ts1
     ))
@@ -546,6 +548,7 @@ def test_get_router_traffic_history_api(client: TestClient):
         rx_bytes=2000,
         tx_bytes=1000,
         rx_rate=600000,
+        rx_delta_bytes=4500000,
         tx_rate=300000,
         timestamp=ts2
     ))
@@ -555,6 +558,7 @@ def test_get_router_traffic_history_api(client: TestClient):
         rx_bytes=1000,
         tx_bytes=600,
         rx_rate=400000,
+        rx_delta_bytes=3000000,
         tx_rate=200000,
         timestamp=ts2
     ))
@@ -809,9 +813,12 @@ def test_historial_de_router_con_rollups_da_la_misma_tasa(client: TestClient, mo
     rolled = client.get(f"/api/traffic/router/{router_id}", params={"range": "24h"}, headers=headers).json()
 
     assert raw and rolled
-    assert {p["rx_rate"] for p in raw} == {4000.0}
-    assert {p["rx_rate"] for p in rolled} == {4000.0}
-    assert {p["tx_rate"] for p in rolled} == {2000.0}
+    # Tasa por volumen: 100 bytes por muestra de 1 min = 100 * 8 / 60 bps (igual en crudo y rollup de 5 min).
+    assert all(p["rx_rate"] == pytest.approx(100 * 8 / 60) for p in raw)
+    # Los bordes del rango no cubren un bucket completo de 5 min: quedan por debajo de la tasa plena.
+    assert max(p["rx_rate"] for p in rolled) == pytest.approx(100 * 8 / 60)
+    assert all(p["rx_rate"] <= 100 * 8 / 60 + 1e-9 for p in rolled)
+    assert max(p["tx_rate"] for p in rolled) == pytest.approx(50 * 8 / 60)
 
 
 def test_sin_rollups_la_bandera_activa_sigue_leyendo_el_crudo(client: TestClient, monkeypatch):

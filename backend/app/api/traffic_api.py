@@ -484,6 +484,13 @@ def get_client_app_usage(
     return _app_usage(db, _period_start(range), router_id, client_id)
 
 
+def _volume_bin_seconds(dialect: str, range_: str) -> int:
+    """Segundos de cada grupo del histórico del router (según cómo agrupa cada motor de BD)."""
+    if dialect == "sqlite":
+        return {"1h": 60, "24h": 60}.get(range_, 3600)
+    return {"1h": 60, "24h": 300, "7d": 3600}.get(range_, 14400)
+
+
 @router.get("/router/{router_id}", response_model=list[TrafficDataPoint])
 def get_router_traffic_history(
     router_id: uuid.UUID,
@@ -509,8 +516,10 @@ def get_router_traffic_history(
     subquery = (
         db.query(
             TrafficSample.timestamp.label("sample_ts"),
-            func.sum(TrafficSample.rx_rate).label("sum_rx"),
-            func.sum(TrafficSample.tx_rate).label("sum_tx"),
+            # Volumen del tick (bytes transferidos desde el tick anterior), no su tasa: así un hueco
+            # de muestreo no concentra el tráfico acumulado en un solo tick con tasa inflada.
+            func.sum(TrafficSample.rx_delta_bytes).label("sum_rx_bytes"),
+            func.sum(TrafficSample.tx_delta_bytes).label("sum_tx_bytes"),
         )
         .filter(
             TrafficSample.router_id == router_id,
@@ -550,11 +559,13 @@ def get_router_traffic_history(
                 text("timestamp '2000-01-01'")
             )
 
+    # Tasa media del intervalo = bytes del intervalo * 8 / segundos del intervalo.
+    volume_bin = _volume_bin_seconds(db.bind.dialect.name, range)
     query = (
         db.query(
             group_expr.label("interval_time"),
-            func.avg(subquery.c.sum_rx).label("rx_rate"),
-            func.avg(subquery.c.sum_tx).label("tx_rate"),
+            (func.sum(subquery.c.sum_rx_bytes) * 8.0 / volume_bin).label("rx_rate"),
+            (func.sum(subquery.c.sum_tx_bytes) * 8.0 / volume_bin).label("tx_rate"),
         )
         .group_by(text("interval_time"))
         .order_by(text("interval_time"))
@@ -576,7 +587,7 @@ def get_router_traffic_history(
             bin_seconds = {"24h": 300, "7d": 3600}.get(range, 14400)
             results = [
                 SimpleNamespace(interval_time=b, rx_rate=rx, tx_rate=tx)
-                for b, rx, tx in rollups.router_rate_points(series, bin_seconds)
+                for b, rx, tx in rollups.router_volume_points(series, bin_seconds)
             ]
     if results is None:
         results = query.all()
