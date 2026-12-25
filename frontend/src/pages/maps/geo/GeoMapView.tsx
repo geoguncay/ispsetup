@@ -293,15 +293,8 @@ export function GeoMapView({
 
   // Orientación dinámica de un AP: si pertenece a un PtP apunta a su pareja
   const rotationOf = (ap: SnapshotAccessPoint): number => {
-    const ptp = filtered.links.find(
-      (l) =>
-        l.kind === 'ptp' &&
-        l.source_type === 'ap' &&
-        l.target_type === 'ap' &&
-        (l.source_id === ap.id || l.target_id === ap.id),
-    )
-    if (ptp) {
-      const peerId = ptp.source_id === ap.id ? ptp.target_id : ptp.source_id
+    const peerId = filtered.ptpPeerByApId.get(ap.id)
+    if (peerId) {
       const from = coordByKey.get(makeNodeKey('ap', ap.id))
       const to = coordByKey.get(makeNodeKey('ap', peerId))
       if (from && to) return bearingDeg(from, to)
@@ -394,6 +387,7 @@ export function GeoMapView({
           coordByKey={coordByKey}
           darkTilesActive={darkTilesActive}
           geoAps={geoAps}
+          rotationOf={rotationOf}
           selectedNodeKey={selectedNodeKey}
           filtered={filtered}
           filters={filters}
@@ -583,7 +577,7 @@ export function GeoMapView({
         isLight={isLight}
         presentation={presentation}
         movingNode={movingNode}
-        showRfLegend={filters.showSectors && geoAps.some((ap) => !filtered.ptpApIds.has(ap.id))}
+        showRfLegend={filters.showSectors && geoAps.length > 0}
         invertRfPalette={filters.sectorInvertPalette}
         onToggleInvertRfPalette={onToggleInvertSectorPalette}
         onCancelMoving={onCancelMoving}

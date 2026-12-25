@@ -9,6 +9,7 @@ interface GeoRfCoverageSectionProps {
   coordByKey: Map<string, [number, number]>
   darkTilesActive: boolean
   geoAps: SnapshotAccessPoint[]
+  rotationOf: (ap: SnapshotAccessPoint) => number
   selectedNodeKey: string | null
   filtered: GeoMapViewProps['filtered']
   filters: GeoMapViewProps['filters']
@@ -23,13 +24,12 @@ interface GeoRfCoverageSectionProps {
   geoTool: GeoMapViewProps['geoTool']
 }
 
-export function GeoRfCoverageSection({ closeTowerOverlays, coordByKey, darkTilesActive, geoAps, selectedNodeKey, filtered, filters, mapStyle, editing, presentation, onSelect, liveCoverage, onPreviewApCoverage, onUpdateApCoverage, movingNode, geoTool }: GeoRfCoverageSectionProps) {
+export function GeoRfCoverageSection({ closeTowerOverlays, coordByKey, darkTilesActive, geoAps, rotationOf, selectedNodeKey, filtered, filters, mapStyle, editing, presentation, onSelect, liveCoverage, onPreviewApCoverage, onUpdateApCoverage, movingNode, geoTool }: GeoRfCoverageSectionProps) {
   return (
     <>
       {/* Cobertura RF sectorial (Weak → Strong + contorno punteado + handles en edición) */}
       {geoAps
         .filter((ap) => {
-          if (filtered.ptpApIds.has(ap.id)) return false
           const key = makeNodeKey('ap', ap.id)
           return (
             filters.showSectors ||
@@ -42,11 +42,13 @@ export function GeoRfCoverageSection({ closeTowerOverlays, coordByKey, darkTiles
           const pos = coordByKey.get(key)
           if (!pos) return null
           const isSelected = selectedNodeKey === key
-          const isEditable = editing && isSelected && !presentation && geoTool === 'select' && !movingNode
+          // En un PtP el rumbo lo marca la pareja: el cono se muestra pero no se gira a mano
+          const isPtp = filtered.ptpApIds.has(ap.id)
+          const isEditable = editing && isSelected && !presentation && geoTool === 'select' && !movingNode && !isPtp
           return (
             <SectorCoverageLayer
               key={`sector:${ap.id}`}
-              ap={ap}
+              ap={{ ...ap, rotation_deg: rotationOf(ap) }}
               lat={pos[0]}
               lng={pos[1]}
               mapStyle={mapStyle}

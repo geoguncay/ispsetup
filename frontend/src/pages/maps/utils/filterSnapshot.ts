@@ -21,6 +21,8 @@ export interface FilteredTopology {
   links: SnapshotLink[]
   alerts: SnapshotAlert[]
   ptpApIds: Set<string>
+  /** Pareja PtP de cada AP (ap↔ap), independiente de si la capa de enlaces está visible. */
+  ptpPeerByApId: Map<string, string>
 }
 
 export function filterSnapshot(
@@ -37,6 +39,7 @@ export function filterSnapshot(
       links: [],
       alerts: [],
       ptpApIds: new Set(),
+      ptpPeerByApId: new Map(),
     }
   }
 
@@ -53,10 +56,16 @@ export function filterSnapshot(
   for (const ap of snapshot.access_points) {
     if (ap.link_mode === 'ptp' || ap.role === 'station') ptpApIds.add(ap.id)
   }
+  // Pareja de cada extremo PtP: se calcula sobre todos los enlaces para que la orientación no dependa de la capa visible
+  const ptpPeerByApId = new Map<string, string>()
   for (const l of snapshot.links) {
     if (l.kind === 'ptp') {
       if (l.source_type === 'ap') ptpApIds.add(l.source_id)
       if (l.target_type === 'ap') ptpApIds.add(l.target_id)
+      if (l.source_type === 'ap' && l.target_type === 'ap') {
+        ptpPeerByApId.set(l.source_id, l.target_id)
+        ptpPeerByApId.set(l.target_id, l.source_id)
+      }
     }
   }
 
@@ -179,5 +188,6 @@ export function filterSnapshot(
     links,
     alerts,
     ptpApIds,
+    ptpPeerByApId,
   }
 }
