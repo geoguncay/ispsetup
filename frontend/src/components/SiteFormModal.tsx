@@ -4,13 +4,14 @@ import { apiDetail } from '@/lib/apiError'
  */
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { X, MapPin, Loader2, Check, Navigation } from 'lucide-react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { MapContainer, TileLayer, Marker, useMapEvents, useMap } from 'react-leaflet'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import api from '@/services/api'
 import { useDepsChanged } from '@/lib/useDepsChanged'
 import { Overlay } from '@/components/ui/Overlay'
+import type { SiteDeviceImpact } from '@/types/api'
 
 const markerSvg = `data:image/svg+xml;utf8,${encodeURIComponent(`
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="%2310b981" width="36" height="36">
@@ -130,6 +131,7 @@ export function SiteFormModal({ open, onClose, site, onSaved }: SiteFormModalPro
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['sites-list'] })
+      queryClient.invalidateQueries({ queryKey: ['site-device-impact'] })
       onSaved?.(true)
       onClose()
     },
@@ -137,6 +139,20 @@ export function SiteFormModal({ open, onClose, site, onSaved }: SiteFormModalPro
   })
 
   const isPending = createMutation.isPending || updateMutation.isPending
+
+  // Al cambiar la ubicación de un sitio se reubican sus dispositivos: se muestra cuántos
+  const coordsChanged =
+    isEdit && (latNum !== (site?.latitude ?? null) || lngNum !== (site?.longitude ?? null))
+  const impactQuery = useQuery({
+    queryKey: ['site-device-impact', site?.id],
+    queryFn: async (): Promise<SiteDeviceImpact> => {
+      const { data } = await api.get(`/sites/${site!.id}/device-impact`)
+      return data
+    },
+    enabled: open && isEdit,
+  })
+  const impact = impactQuery.data
+  const impactTotal = impact ? impact.load_balancers + impact.routers + impact.access_points : 0
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
@@ -266,6 +282,38 @@ export function SiteFormModal({ open, onClose, site, onSaved }: SiteFormModalPro
             </div>
           </div>
 
+          {isEdit && (
+            <div
+              className={`rounded-lg border p-3 text-xs space-y-1.5 ${
+                coordsChanged
+                  ? 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                  : 'border-border/60 bg-muted/30 text-muted-foreground'
+              }`}
+            >
+              {impactQuery.isPending && <p>Contando dispositivos del sitio…</p>}
+              {impactQuery.isError && <p>No se pudo contar los dispositivos del sitio.</p>}
+              {impact && (
+                <>
+                  <p className="font-semibold">
+                    {impactTotal === 0
+                      ? 'Este sitio no tiene dispositivos asignados.'
+                      : coordsChanged
+                        ? `Al guardar se actualizarán ${impactTotal} dispositivos a la nueva ubicación:`
+                        : `Este sitio contiene ${impactTotal} dispositivos:`}
+                  </p>
+                  {impactTotal > 0 && (
+                    <ul className="list-disc pl-5 space-y-0.5">
+                      {impact.routers > 0 && <li>{impact.routers} router(s)</li>}
+                      {impact.access_points > 0 && <li>{impact.access_points} AP(s)</li>}
+                      {impact.load_balancers > 0 && <li>{impact.load_balancers} balanceador(es)</li>}
+                    </ul>
+                  )}
+                  {coordsChanged && <p className="opacity-80">Los clientes no se mueven.</p>}
+                </>
+              )}
+            </div>
+          )}
+
           {error && <p className="text-sm text-destructive">{error}</p>}
 
           {/* Footer */}
@@ -285,7 +333,7 @@ export function SiteFormModal({ open, onClose, site, onSaved }: SiteFormModalPro
               {isPending ? (
                 <><Loader2 className="w-4 h-4 animate-spin" /> Guardando...</>
               ) : (
-                <><Check className="w-4 h-4" /> {isEdit ? 'Guardar cambios' : 'Agregar sitio'}</>
+                <><Check className="w-4 h-4" /> {isEdit ? (impactTotal > 0 && coordsChanged ? `Guardar y actualizar` : 'Guardar cambios') : 'Agregar sitio'}</>
               )}
             </button>
           </div>

@@ -1362,6 +1362,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/access-points/ptp/{ap_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update Ptp Pair
+         * @description Actualiza un enlace PtP desde su extremo AP. Si el AP no tiene estación enlazada
+         *     (por ejemplo, pasó de PtMP a PtP), crea la estación y el enlace `ptp`.
+         */
+        put: operations["update_ptp_pair_api_access_points_ptp__ap_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/access-points/{ap_id}/poll": {
         parameters: {
             query?: never;
@@ -3458,6 +3479,26 @@ export interface paths {
         put?: never;
         /** Create Site */
         post: operations["create_site_api_sites_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sites/{site_id}/device-impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Site Device Impact
+         * @description Dispositivos que se reubicarían al cambiar la ubicación del sitio (solo lectura).
+         */
+        get: operations["get_site_device_impact_api_sites__site_id__device_impact_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5772,6 +5813,10 @@ export interface components {
              * @default 0
              */
             rotation_deg: number;
+            /** Beamwidth Deg */
+            beamwidth_deg?: number | null;
+            /** Coverage Radius M */
+            coverage_radius_m?: number | null;
             /** Antenna Height M */
             antenna_height_m?: number | null;
             /** Web Port */
@@ -5846,6 +5891,10 @@ export interface components {
              * @default 0
              */
             rotation_deg: number;
+            /** Beamwidth Deg */
+            beamwidth_deg?: number | null;
+            /** Coverage Radius M */
+            coverage_radius_m?: number | null;
             /** Antenna Height M */
             antenna_height_m?: number | null;
             /** Web Port */
@@ -5962,6 +6011,10 @@ export interface components {
              * @default 0
              */
             rotation_deg: number;
+            /** Beamwidth Deg */
+            beamwidth_deg?: number | null;
+            /** Coverage Radius M */
+            coverage_radius_m?: number | null;
             /** Antenna Height M */
             antenna_height_m?: number | null;
             /** Web Port */
@@ -6042,6 +6095,10 @@ export interface components {
             longitude?: number | null;
             /** Rotation Deg */
             rotation_deg?: number | null;
+            /** Beamwidth Deg */
+            beamwidth_deg?: number | null;
+            /** Coverage Radius M */
+            coverage_radius_m?: number | null;
             /** Antenna Height M */
             antenna_height_m?: number | null;
             /** Web Port */
@@ -13543,6 +13600,18 @@ export interface components {
             /** Longitude */
             longitude?: number | null;
         };
+        /**
+         * SiteDeviceImpact
+         * @description Cuántos dispositivos de un sitio se reubicarían si cambian sus coordenadas.
+         */
+        SiteDeviceImpact: {
+            /** Load Balancers */
+            load_balancers: number;
+            /** Routers */
+            routers: number;
+            /** Access Points */
+            access_points: number;
+        };
         /** SiteRead */
         SiteRead: {
             /**
@@ -17459,6 +17528,41 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PtpDeviceRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_ptp_pair_api_access_points_ptp__ap_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ap_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PtpDeviceCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -21524,6 +21628,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SiteRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_site_device_impact_api_sites__site_id__device_impact_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteDeviceImpact"];
                 };
             };
             /** @description Validation Error */

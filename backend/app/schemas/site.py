@@ -28,3 +28,15 @@ class SiteRead(BaseModel):
     longitude: float | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class SiteDeviceImpact(BaseModel):
+    """Cuántos dispositivos de un sitio se reubicarían si cambian sus coordenadas."""
+
+    load_balancers: int
+    routers: int
+    access_points: int
+
+    @property
+    def total(self) -> int:
+        return self.load_balancers + self.routers + self.access_points

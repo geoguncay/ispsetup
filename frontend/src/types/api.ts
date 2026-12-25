@@ -4,3 +4,4 @@ import type { components } from './api.generated'
 export type ClientResponse = components['schemas']['ClientResponse']
 export type RouterRead = components['schemas']['RouterRead']
 export type InterfaceTrafficPoint = components['schemas']['InterfaceTrafficPoint']
+export type SiteDeviceImpact = components['schemas']['SiteDeviceImpact']

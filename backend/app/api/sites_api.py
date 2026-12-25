@@ -7,8 +7,9 @@ from fastapi import APIRouter, HTTPException, status
 
 from app.core.deps import AdminOrTechnician, DBSession
 from app.models.site import Site
-from app.schemas.site import SiteCreate, SiteRead, SiteUpdate
+from app.schemas.site import SiteCreate, SiteDeviceImpact, SiteRead, SiteUpdate
 from app.services.audit_service import AuditAction, audit_detail, changed_fields, log_event
+from app.services.site_coords import count_site_devices, sync_site_device_coords
 
 router = APIRouter(prefix="/sites", tags=["sites"])
 
@@ -16,6 +17,14 @@ router = APIRouter(prefix="/sites", tags=["sites"])
 @router.get("", response_model=list[SiteRead])
 def list_sites(db: DBSession, _: AdminOrTechnician) -> list:
     return db.query(Site).order_by(Site.name).all()
+
+
+@router.get("/{site_id}/device-impact", response_model=SiteDeviceImpact)
+def get_site_device_impact(site_id: uuid.UUID, db: DBSession, _: AdminOrTechnician) -> SiteDeviceImpact:
+    """Dispositivos que se reubicarían al cambiar la ubicación del sitio (solo lectura)."""
+    if not db.get(Site, site_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sitio no encontrado")
+    return count_site_devices(db, site_id)
 
 
 @router.post("", response_model=SiteRead, status_code=status.HTTP_201_CREATED)
@@ -60,6 +69,10 @@ def update_site(site_id: uuid.UUID, payload: SiteUpdate, db: DBSession, current_
     site.name = new_name
     site.latitude = payload.latitude
     site.longitude = payload.longitude
+    # Si cambian las coordenadas del sitio, sus dispositivos pasan a la misma ubicación (misma transacción)
+    devices_moved = 0
+    if (before["latitude"], before["longitude"]) != (site.latitude, site.longitude):
+        devices_moved = sync_site_device_coords(db, site)
     db.commit()
     db.refresh(site)
     after = {"name": site.name, "latitude": site.latitude, "longitude": site.longitude}
@@ -67,7 +80,11 @@ def update_site(site_id: uuid.UUID, payload: SiteUpdate, db: DBSession, current_
         db, AuditAction.UPDATE_SITE,
         entity_type="Site", entity_id=site.id, entity_name=site.name,
         user_id=current_user.id, user_name=current_user.name,
-        detail=audit_detail("Sitio actualizado", changes=changed_fields(before, after)),
+        detail=audit_detail(
+            "Sitio actualizado",
+            changes=changed_fields(before, after),
+            dispositivos_reubicados=devices_moved,
+        ),
     )
     return site
 
