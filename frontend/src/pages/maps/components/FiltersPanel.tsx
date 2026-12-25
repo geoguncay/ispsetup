@@ -147,11 +147,12 @@ export function FiltersPanel({
 
   const linksOn = filters.layers.links
   const showSectorsOption = (viewMode === 'map' || viewMode === 'split') && filters.medium !== 'fiber'
-  const showTrafficOption = viewMode === 'topology' || viewMode === 'split'
+  // Disponible en todas las vistas: mapa, topología y dividido
+  const showTrafficOption = true
 
   return (
     <aside
-      className={`absolute inset-x-2 bottom-2 top-auto z-[550] max-h-[68dvh] overflow-y-auto rounded-2xl border border-border/70 bg-card/95 shadow-2xl backdrop-blur-md animate-fade-in md:inset-x-auto md:left-auto md:right-3 md:top-[68px] md:bottom-3 md:max-h-none md:w-72 md:rounded-xl md:p-4 md:space-y-5 ${
+      className={`absolute inset-x-2 bottom-2 top-auto z-[550] max-h-[68dvh] overflow-y-auto rounded-2xl border border-border/70 bg-card/95 shadow-2xl backdrop-blur-md animate-fade-in md:inset-x-auto md:left-auto md:right-3 md:top-[68px] md:bottom-3 md:max-h-none md:w-80 lg:w-96 md:rounded-xl md:p-4 md:space-y-5 ${
         minimized ? 'px-3.5 py-2.5' : 'p-3.5 sm:p-4 space-y-4 sm:space-y-5'
       }`}
     >
@@ -283,6 +284,17 @@ export function FiltersPanel({
         <div className="space-y-2">
           <label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Visualización</label>
           <div className="space-y-1.5 text-xs">
+            {showTrafficOption && (
+              <label className="flex items-center justify-between rounded-lg bg-secondary/30 px-2.5 py-1.5 cursor-pointer">
+                <span className="text-foreground">Animar tráfico activo</span>
+                <input
+                  type="checkbox"
+                  checked={filters.showTraffic}
+                  onChange={(e) => onChange({ ...filters, showTraffic: e.target.checked })}
+                  className="accent-primary cursor-pointer"
+                />
+              </label>
+            )}            
             {showSectorsOption && (
               <div className="rounded-lg bg-secondary/30 p-2.5 space-y-2.5">
                 <label className="flex items-center justify-between cursor-pointer">
@@ -350,17 +362,7 @@ export function FiltersPanel({
                 )}
               </div>
             )}
-            {showTrafficOption && (
-              <label className="flex items-center justify-between rounded-lg bg-secondary/30 px-2.5 py-1.5 cursor-pointer">
-                <span className="text-foreground">Animar tráfico activo</span>
-                <input
-                  type="checkbox"
-                  checked={filters.showTraffic}
-                  onChange={(e) => onChange({ ...filters, showTraffic: e.target.checked })}
-                  className="accent-primary cursor-pointer"
-                />
-              </label>
-            )}
+
           </div>
         </div>
       )}

@@ -2,10 +2,11 @@
  * Detalle de un enlace en el panel de inspección (tipo, perfil y acciones).
  */
 import { useState } from 'react'
-import { Activity, ArrowRight, Link2, Save, Signal, Trash2 } from 'lucide-react'
+import { Activity, ArrowRight, Link2, Mountain, Save, Signal } from 'lucide-react'
 import { bearingDeg } from '../../radio/geo'
 import { formatBps, formatDistance, haversineMeters, LINK_KIND_COLOR, LINK_KIND_LABEL, signalColor, type LinkKind, type NodeType, type SnapshotAccessPoint, type SnapshotLink, type TopologySnapshot } from '../../types'
 import { MetricBox, NodeChip, PanelHeader } from './shared'
+import { TerrainProfileChart } from './TerrainProfileChart'
 
 export function LinkDetails({
   link,
@@ -14,7 +15,6 @@ export function LinkDetails({
   onClose,
   onFocusNode,
   onUpdate,
-  onDelete,
   onMaterialize,
   onOpenRfProfile,
 }: {
@@ -24,7 +24,6 @@ export function LinkDetails({
   onClose: () => void
   onFocusNode: (type: NodeType, id: string) => void
   onUpdate?: (id: string, patch: { kind?: LinkKind; label?: string | null }) => void
-  onDelete?: (id: string) => void
   onMaterialize?: (link: SnapshotLink) => void
   onOpenRfProfile?: () => void
 }) {
@@ -139,6 +138,19 @@ export function LinkDetails({
           )}
         </div>
 
+        {hasGeo && src && dst && (
+          <div className="rounded-lg border border-border/50 bg-secondary/20 p-3 space-y-2">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+              <Mountain className="h-3.5 w-3.5" /> Perfil del terreno
+            </div>
+            <TerrainProfileChart
+              a={{ lat: src.lat!, lng: src.lng!, heightM: src.ap?.antenna_height_m ?? 10 }}
+              b={{ lat: dst.lat!, lng: dst.lng!, heightM: dst.ap?.antenna_height_m ?? 10 }}
+              freqMhz={rfAp?.frequency_mhz ?? null}
+            />
+          </div>
+        )}
+
         {/* Edición de tipo y etiqueta para enlaces guardados */}
         {!link.derived && onUpdate && (
           <div className="space-y-3 rounded-lg border border-border/50 bg-secondary/20 p-3">
@@ -196,18 +208,6 @@ export function LinkDetails({
         )}
       </div>
 
-      {!link.derived && onDelete && (
-        <div className="border-t border-border/60 p-3">
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => onDelete(link.id)}
-            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-red-500/40 bg-red-500/10 py-2 text-xs font-semibold text-red-400 hover:bg-red-500/20 transition-colors"
-          >
-            <Trash2 className="h-3.5 w-3.5" /> Eliminar enlace
-          </button>
-        </div>
-      )}
     </>
   )
 }

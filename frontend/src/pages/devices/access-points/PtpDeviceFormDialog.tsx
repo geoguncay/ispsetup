@@ -35,6 +35,12 @@ interface Props {
   canDelete?: boolean
   onDelete?: (id: string) => void
   onSuccess: (saved: { ap: AccessPointDevice; station: AccessPointDevice }) => void
+  /** Ubicación inicial del extremo A (AP) para alta desde el mapa */
+  initialLocation?: { lat: number; lng: number }
+  /** Ubicación inicial del extremo B (estación) para alta desde el mapa */
+  initialStationLocation?: { lat: number; lng: number }
+  /** Clases de la capa; permite abrir el formulario sobre otras pantallas (p. ej. el mapa) */
+  overlayClassName?: string
 }
 
 export function PtpDeviceFormDialog(props: Props) {
@@ -50,7 +56,7 @@ export function PtpDeviceFormDialog(props: Props) {
   const partner = partnerInList ?? partnerQuery.data ?? null
   if (partnerId && !partner && partnerQuery.isPending) {
     return (
-      <Overlay overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" panelClassName="glass-card flex items-center gap-2 p-5 text-sm text-muted-foreground">
+      <Overlay overlayClassName={props.overlayClassName ?? "fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"} panelClassName="glass-card flex items-center gap-2 p-5 text-sm text-muted-foreground">
         <Loader2 className="w-4 h-4 animate-spin" /> Cargando enlace PtP...
       </Overlay>
     )
@@ -58,7 +64,7 @@ export function PtpDeviceFormDialog(props: Props) {
   return <PtpDeviceFormDialogContent key={props.ap?.id ?? 'new'} {...props} partner={partner} />
 }
 
-function PtpDeviceFormDialogContent({ onClose, allAps = [], ap = null, partner, canDelete = false, onDelete, onSuccess }: Props & { partner: AccessPointDevice | null }) {
+function PtpDeviceFormDialogContent({ onClose, allAps = [], ap = null, partner, canDelete = false, onDelete, onSuccess, overlayClassName, initialLocation, initialStationLocation }: Props & { partner: AccessPointDevice | null }) {
   const queryClient = useQueryClient()
   const isEdit = Boolean(ap)
   const edit = ap ? ptpEditTarget(ap, partner) : null
@@ -72,8 +78,8 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], ap = null, partner, 
   const [apModel, setApModel] = useState(init.apModel)
   const [apMac, setApMac] = useState(init.apMac)
   const [apWebHttps, setApWebHttps] = useState(init.apWebHttps)
-  const [apLat, setApLat] = useState(init.apLat)
-  const [apLng, setApLng] = useState(init.apLng)
+  const [apLat, setApLat] = useState(init.apLat || (initialLocation ? String(initialLocation.lat) : ''))
+  const [apLng, setApLng] = useState(init.apLng || (initialLocation ? String(initialLocation.lng) : ''))
 
   // Extremo B (Estación)
   const [stName, setStName] = useState(init.stName)
@@ -83,8 +89,8 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], ap = null, partner, 
   const [stModel, setStModel] = useState(init.stModel)
   const [stMac, setStMac] = useState(init.stMac)
   const [stWebHttps, setStWebHttps] = useState(init.stWebHttps)
-  const [stLat, setStLat] = useState(init.stLat)
-  const [stLng, setStLng] = useState(init.stLng)
+  const [stLat, setStLat] = useState(init.stLat || (initialStationLocation ? String(initialStationLocation.lat) : ''))
+  const [stLng, setStLng] = useState(init.stLng || (initialStationLocation ? String(initialStationLocation.lng) : ''))
 
   // Parámetros compartidos
   const [vendor, setVendor] = useState(init.vendor)
@@ -262,7 +268,7 @@ function PtpDeviceFormDialogContent({ onClose, allAps = [], ap = null, partner, 
   })
 
   return (
-      <Overlay overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" panelClassName="glass-card flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden border border-border/50 animate-fade-in">
+      <Overlay overlayClassName={overlayClassName ?? "fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"} panelClassName="glass-card flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden border border-border/50 animate-fade-in">
         <div className="flex shrink-0 items-center justify-between border-b border-border p-5">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-teal-500/15 border border-teal-500/30 flex items-center justify-center">

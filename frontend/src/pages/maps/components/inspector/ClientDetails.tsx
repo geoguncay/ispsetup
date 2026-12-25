@@ -1,10 +1,19 @@
 /**
  * Detalle de un cliente en el panel de inspección.
  */
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ExternalLink, MapPin, Move, User } from 'lucide-react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { ExternalLink, MapPin, Move, Pencil, User } from 'lucide-react'
+import api from '@/services/api'
+import { ClientFormDialog } from '@/pages/clients/ClientFormDialog'
+import { SNAPSHOT_KEY } from '../../hooks/useMapSnapshot'
 import { type NodeType, type SnapshotClient, type TopologySnapshot } from '../../types'
 import { MetricBox, NodeChip, PanelHeader } from './shared'
+import { TerrainTargetSection, type TerrainTarget } from './TerrainTargetSection'
+
+// Mismo nivel que el inspector y el mapa: el formulario debe quedar encima de todo
+const DIALOG_OVERLAY = 'fixed inset-0 z-[2000] flex items-center justify-center bg-black/60 backdrop-blur-sm'
 
 export function ClientDetails({
   client,
@@ -21,9 +30,40 @@ export function ClientDetails({
   isMoving?: boolean
   onStartMove?: (type: NodeType, id: string, name: string) => void
 }) {
+  const queryClient = useQueryClient()
+  const [editOpen, setEditOpen] = useState(false)
+  // El formulario necesita el cliente completo; el snapshot del mapa trae solo un resumen
+  const fullClientQuery = useQuery({
+    queryKey: ['client', client?.id ?? ''],
+    queryFn: async () => (await api.get(`/clients/${client!.id}`)).data,
+    enabled: editOpen && Boolean(client),
+  })
+
   if (!client) return null
   const router = client.router_id ? snapshot.routers.find((r) => r.id === client.router_id) : undefined
   const ap = client.access_point_id ? snapshot.access_points.find((a) => a.id === client.access_point_id) : undefined
+  // Perfil del terreno: enlaces del cliente con otro equipo georreferenciado (misma condición que el Perfil RF)
+  const terrainTargets: TerrainTarget[] = []
+  if (client.latitude != null && client.longitude != null) {
+    for (const l of snapshot.links) {
+      const isSource = l.source_type === 'client' && l.source_id === client.id
+      const isTarget = l.target_type === 'client' && l.target_id === client.id
+      if (!isSource && !isTarget) continue
+      const otherType = isSource ? l.target_type : l.source_type
+      const otherId = isSource ? l.target_id : l.source_id
+      if (otherType === 'router') {
+        const r = snapshot.routers.find((x) => x.id === otherId)
+        if (r && r.latitude != null && r.longitude != null) {
+          terrainTargets.push({ id: r.id, name: r.name, kind: 'router', lat: r.latitude, lng: r.longitude, heightM: 10 })
+        }
+      } else if (otherType === 'ap') {
+        const a = snapshot.access_points.find((x) => x.id === otherId)
+        if (a && a.latitude != null && a.longitude != null) {
+          terrainTargets.push({ id: a.id, name: a.name, kind: 'ap', lat: a.latitude, lng: a.longitude, heightM: a.antenna_height_m ?? 10 })
+        }
+      }
+    }
+  }
 
   const commercialLabel = client.active
     ? client.scheduled_suspension
@@ -82,6 +122,14 @@ export function ClientDetails({
         </div>
       </div>
       <div className="border-t border-border/60 p-3 space-y-2">
+        {terrainTargets.length > 0 && client.latitude != null && client.longitude != null && (
+          <TerrainTargetSection
+            origin={{ lat: client.latitude, lng: client.longitude, heightM: 6 }}
+            freqMhz={ap?.frequency_mhz ?? null}
+            targets={terrainTargets}
+          />
+        )}
+        <div className="grid grid-cols-2 gap-2">
         {onStartMove && (
           <button
             type="button"
@@ -92,13 +140,36 @@ export function ClientDetails({
                 : 'border-border/70 bg-secondary/50 text-foreground hover:bg-secondary'
             }`}
           >
-            <Move className="h-3.5 w-3.5" /> {isMoving ? 'Haz clic en el mapa o arrastra...' : 'Mover ubicación'}
+            <Move className="h-3.5 w-3.5" /> {isMoving ? 'Haz clic en el mapa…' : 'Mover cliente'}
           </button>
         )}
+          <button
+            type="button"
+            onClick={() => setEditOpen(true)}
+            disabled={editOpen && fullClientQuery.isPending}
+            className="btn-secondary w-full justify-center py-1.5 text-xs disabled:opacity-60"
+          >
+            <Pencil className="h-3.5 w-3.5" /> {editOpen && fullClientQuery.isPending ? 'Cargando cliente…' : 'Editar cliente'}
+          </button>
+        </div>
         <Link to={`/clients/${client.id}`} className="btn-primary w-full justify-center py-2 text-xs">
           Ver perfil del cliente <ExternalLink className="h-3.5 w-3.5" />
         </Link>
       </div>
+      {editOpen && fullClientQuery.data && (
+        <ClientFormDialog
+          open
+          overlayClassName={DIALOG_OVERLAY}
+          onClose={() => setEditOpen(false)}
+          client={fullClientQuery.data}
+          onSuccess={() => {
+            queryClient.invalidateQueries({ queryKey: ['client', client.id] })
+            queryClient.invalidateQueries({ queryKey: ['clients'] })
+            queryClient.invalidateQueries({ queryKey: SNAPSHOT_KEY })
+            setEditOpen(false)
+          }}
+        />
+      )}
     </>
   )
 }

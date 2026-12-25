@@ -8,11 +8,10 @@ import { useQuery } from '@tanstack/react-query'
 import api from '@/services/api'
 import { bearingDeg } from '../radio/geo'
 import { earthBulgeM, estimateLinkCapacityMbps, firstFresnelRadiusM, fsplDb } from '../geo/rfPhysics'
-import { haversineMeters, type LinkKind } from '../types'
+import { haversineMeters } from '../types'
 import type { RfDockProps, RfEndpoint } from './rfDock/rfDockTypes'
 import { SAMPLES } from './rfDock/rfDockShared'
 import { RfDockHeaderSection } from './rfDock/sections/RfDockHeaderSection'
-import { RfDockPropertiesSection } from './rfDock/sections/RfDockPropertiesSection'
 import { RfDockSourceColumnSection } from './rfDock/sections/RfDockSourceColumnSection'
 import { RfDockChartSection } from './rfDock/sections/RfDockChartSection'
 import { RfDockTargetColumnSection } from './rfDock/sections/RfDockTargetColumnSection'
@@ -48,9 +47,7 @@ function RfLinkProfileDockInner({
   onFocusNode,
   movingNodeKey,
   onStartMoveNode,
-  onUpdateLink,
   onDeleteLink,
-  onMaterializeLink,
   onBackToInspector,
   onClose,
 }: RfDockProps & { target: RfEndpoint; onSelectTargetId: (id: string) => void }) {
@@ -60,22 +57,15 @@ function RfLinkProfileDockInner({
   const [heightB, setHeightB] = useState(defaultHeightB)
   const [rfNoiseDbm, setRfNoiseDbm] = useState(-95)
   const [showLegend, setShowLegend] = useState(false)
-  const [showProperties, setShowProperties] = useState(false)
   const [minimized, setMinimized] = useState(false)
   const [hoverIdx, setHoverIdx] = useState<number | null>(null)
 
-  // Estado local para editar propiedades del enlace dentro de la misma ventana
-  const [linkKind, setLinkKind] = useState<LinkKind>(link?.kind ?? 'ap')
-  const [linkLabel, setLinkLabel] = useState(link?.label ?? '')
   const linkSyncKey = `${link?.id ?? ''}|${link?.kind ?? ''}|${link?.label ?? ''}|${source.id}|${target.id}|${defaultHeightA}|${defaultHeightB}`
   const [prevLinkSyncKey, setPrevLinkSyncKey] = useState(linkSyncKey)
   if (prevLinkSyncKey !== linkSyncKey) {
     setPrevLinkSyncKey(linkSyncKey)
-    setLinkKind(link?.kind ?? 'ap')
-    setLinkLabel(link?.label ?? '')
     setHeightA(defaultHeightA)
     setHeightB(defaultHeightB)
-    setShowProperties(false)
   }
 
   const freqMhz = source.frequencyMhz || target.frequencyMhz || 5500
@@ -235,10 +225,8 @@ function RfLinkProfileDockInner({
           ? `Medium (${rfNoiseDbm} dBm)`
           : `High (${rfNoiseDbm} dBm)`
 
-  const linkDirty = Boolean(link && !link.derived && (linkKind !== link.kind || (linkLabel.trim() || null) !== (link.label || null)))
-
   return (
-    <div className="pointer-events-auto absolute bottom-2 sm:bottom-3 left-1/2 z-[560] flex max-h-[75dvh] sm:max-h-[82dvh] w-[min(1120px,calc(100%-1rem))] sm:w-[min(1120px,calc(100%-1.5rem))] -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-slate-700/80 bg-[#0d1119]/95 text-slate-100 shadow-2xl backdrop-blur-md animate-fade-in">
+    <div className="pointer-events-auto absolute bottom-2 sm:bottom-3 inset-x-2 sm:inset-x-3 mx-auto z-[560] flex max-h-[75dvh] sm:max-h-[82dvh] w-auto max-w-[1120px] min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-700/80 bg-[#0d1119]/95 text-slate-100 shadow-2xl backdrop-blur-md animate-fade-in">
       <RfDockHeaderSection
         channelWidth={channelWidth}
         distanceM={distanceM}
@@ -254,26 +242,10 @@ function RfLinkProfileDockInner({
         profile={profile}
         saving={saving}
         setMinimized={setMinimized}
-        setShowProperties={setShowProperties}
-        showProperties={showProperties}
-      />
-
-      <RfDockPropertiesSection
-        link={link}
-        linkDirty={linkDirty}
-        linkKind={linkKind}
-        linkLabel={linkLabel}
-        minimized={minimized}
-        onMaterializeLink={onMaterializeLink}
-        onUpdateLink={onUpdateLink}
-        saving={saving}
-        setLinkKind={setLinkKind}
-        setLinkLabel={setLinkLabel}
-        showProperties={showProperties}
       />
 
       {!minimized && (
-        <div className="overflow-y-auto overscroll-contain grid grid-cols-1 gap-2.5 sm:gap-3 p-2.5 sm:p-3 lg:grid-cols-[260px_1fr_260px]">
+        <div className="overflow-y-auto overscroll-contain grid grid-cols-1 gap-2.5 sm:gap-3 p-2.5 sm:p-3 lg:grid-cols-[260px_minmax(0,1fr)_260px]">
       <RfDockSourceColumnSection
         azAB={azAB}
         heightA={heightA}

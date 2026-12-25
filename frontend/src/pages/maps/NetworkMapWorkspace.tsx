@@ -28,6 +28,7 @@ import type { SectorCoveragePatch } from './geo/SectorCoverageLayer'
 import { DEFAULT_FILTERS, makeNodeKey, type MapFiltersState, type MapStyle, type MapViewItem, type MediumFilter, type NodeType, type SelectionTarget, type ViewMode } from './types'
 import { useGeoDraftFlow } from './workspace/useGeoDraftFlow'
 import { useMapMutations } from './workspace/useMapMutations'
+import { useMapConfirm } from './hooks/useMapConfirm'
 interface Props {
   initialMedium?: MediumFilter
   initialMode?: ViewMode
@@ -105,16 +106,11 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
     setDraftStationPos,
     editingAp,
     setEditingAp,
-    modalError,
-    setModalError,
     cancelDrafts,
     handleQuickAddAp,
     handleQuickAddPtp,
     handleGeoMapClick,
-    handleSaveNewAp,
-    handleSaveNewPtp,
-    handleSaveEditAp,
-  } = useGeoDraftFlow(snap, showToast)
+  } = useGeoDraftFlow()
 
   useEffect(() => {
     if (!toast) return
@@ -199,14 +195,13 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
         if (geoTool !== 'select' && !draftStationPos) {
           setDraftApPos(null)
           setDraftStationPos(null)
-          setModalError(null)
           setGeoTool('select')
         }
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [movingNode, geoTool, draftStationPos, setDraftApPos, setDraftStationPos, setModalError, setGeoTool])
+  }, [movingNode, geoTool, draftStationPos, setDraftApPos, setDraftStationPos, setGeoTool])
 
   // Salir de presentación con Escape o al salir de Fullscreen del navegador
   useEffect(() => {
@@ -346,6 +341,7 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
     }
   }
 
+  const { confirm, confirmDialog } = useMapConfirm()
   const {
     handleCreateLink,
     handleUpdateLink,
@@ -355,31 +351,7 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
     handlePreviewApCoverage,
     handleUpdateApCoverage,
     handleDeleteAp,
-  } = useMapMutations({ snap, showToast, setSelection, setEditingAp, setLiveCoverage })
-
-  const modalRouters = useMemo(
-    () => (snap.snapshot?.routers ?? []).map((r) => ({ id: r.id, name: r.name, latitude: r.latitude, longitude: r.longitude })),
-    [snap.snapshot?.routers],
-  )
-  const modalAps = useMemo(
-    () =>
-      (snap.snapshot?.access_points ?? [])
-        .filter((a) => a.latitude != null && a.longitude != null)
-        .map((a) => ({
-          id: a.id,
-          name: a.name,
-          latitude: a.latitude!,
-          longitude: a.longitude!,
-          role: a.role,
-          link_mode: a.link_mode,
-          ip: a.ip,
-          frequency_mhz: a.frequency_mhz,
-          channel_width_mhz: a.channel_width_mhz,
-          rotation_deg: a.rotation_deg,
-          antenna_height_m: a.antenna_height_m,
-        })),
-    [snap.snapshot?.access_points],
-  )
+  } = useMapMutations({ snap, showToast, setSelection, setEditingAp, setLiveCoverage, confirm })
 
   const statsSummary = `${filtered.loadBalancers.length} LB · ${filtered.routers.length} Routers · ${filtered.accessPoints.length} APs/PtP · ${filtered.clients.length} Clientes`
   const companyName = company?.name || 'ISP SETUP'
@@ -437,10 +409,7 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
         activeLayerCount={activeLayerCount}
         activeView={activeView}
         applyView={applyView}
-        cancelDrafts={cancelDrafts}
         companyName={companyName}
-        editing={editing}
-        setEditing={setEditing}
         enterPresentation={enterPresentation}
         exitPresentation={exitPresentation}
         filtered={filtered}
@@ -519,14 +488,12 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
       />
 
       <WorkspaceInspectorSection
-        editing={editing}
         filtersOpen={filtersOpen}
         handleFocusNode={handleFocusNode}
         presentation={presentation}
         setViewMode={setViewMode}
         snap={snap}
         viewMode={viewMode}
-        handleDeleteLink={handleDeleteLink}
         handlePreviewApCoverage={handlePreviewApCoverage}
         handleStartMoveNode={handleStartMoveNode}
         handleUpdateApCoverage={handleUpdateApCoverage}
@@ -535,7 +502,6 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
         movingNode={movingNode}
         selection={selection}
         setSelection={setSelection}
-        handleDeleteAp={handleDeleteAp}
         handleMaterializeLink={handleMaterializeLink}
         handleUpdateLink={handleUpdateLink}
         rfProfileData={rfProfileData}
@@ -552,8 +518,6 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
         handleStartMoveNode={handleStartMoveNode}
         movingNode={movingNode}
         setSelection={setSelection}
-        handleMaterializeLink={handleMaterializeLink}
-        handleUpdateLink={handleUpdateLink}
         rfProfileData={rfProfileData}
         setRfDockDismissedKey={setRfDockDismissedKey}
         setRfDockForcedKey={setRfDockForcedKey}
@@ -569,22 +533,16 @@ export function NetworkMapWorkspace({ initialMedium = 'all', initialMode }: Prop
         toast={toast}
       />
 
+      {confirmDialog}
+
       <WorkspaceApModalsSection
         cancelDrafts={cancelDrafts}
-        snap={snap}
         draftApPos={draftApPos}
         draftStationPos={draftStationPos}
         geoTool={geoTool}
         handleDeleteAp={handleDeleteAp}
         setEditingAp={setEditingAp}
         editingAp={editingAp}
-        modalAps={modalAps}
-        modalRouters={modalRouters}
-        modalError={modalError}
-        setModalError={setModalError}
-        handleSaveEditAp={handleSaveEditAp}
-        handleSaveNewAp={handleSaveNewAp}
-        handleSaveNewPtp={handleSaveNewPtp}
       />
 
       <WorkspaceViewsModalSection

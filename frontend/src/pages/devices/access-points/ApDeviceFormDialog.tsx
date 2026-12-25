@@ -35,6 +35,10 @@ interface Props {
   onSuccess: (saved: AccessPointDevice) => void
   onDelete?: (id: string) => void
   canDelete?: boolean
+  /** Clases de la capa; permite abrir el formulario sobre otras pantallas (p. ej. el mapa) */
+  overlayClassName?: string
+  /** Ubicación inicial para alta desde el mapa */
+  initialLocation?: { lat: number; lng: number }
 }
 
 const parseNum = (v: string): number | null => {
@@ -69,6 +73,8 @@ export function ApDeviceFormDialog(props: Props) {
         allAps={props.allAps}
         canDelete={props.canDelete}
         onDelete={props.onDelete}
+        overlayClassName={props.overlayClassName}
+        initialLocation={props.initialLocation}
         onSuccess={({ ap }) => props.onSuccess(ap)}
       />
     )
@@ -83,6 +89,8 @@ function ApDeviceFormDialogContent({
   onSuccess,
   onDelete,
   canDelete = false,
+  overlayClassName,
+  initialLocation,
 }: Props) {
   const queryClient = useQueryClient()
   const isEdit = Boolean(ap)
@@ -101,8 +109,8 @@ function ApDeviceFormDialogContent({
   const [macAddress, setMacAddress] = useState(ap?.mac_address ?? '')
   const [frequencyMhz, setFrequencyMhz] = useState(ap?.frequency_mhz != null ? String(ap.frequency_mhz) : '')
   const [channelWidthMhz, setChannelWidthMhz] = useState(ap?.channel_width_mhz != null ? String(ap.channel_width_mhz) : '')
-  const [latitude, setLatitude] = useState(ap?.latitude != null ? String(ap.latitude) : '')
-  const [longitude, setLongitude] = useState(ap?.longitude != null ? String(ap.longitude) : '')
+  const [latitude, setLatitude] = useState(ap?.latitude != null ? String(ap.latitude) : initialLocation ? String(initialLocation.lat) : '')
+  const [longitude, setLongitude] = useState(ap?.longitude != null ? String(ap.longitude) : initialLocation ? String(initialLocation.lng) : '')
   const [rotationDeg, setRotationDeg] = useState(ap?.rotation_deg ?? 0)
   const [beamwidth, setBeamwidth] = useState(String(ap?.beamwidth_deg ?? DEFAULT_BEAMWIDTH_DEG))
   const [coverageRadius, setCoverageRadius] = useState(String(ap?.coverage_radius_m ?? DEFAULT_COVERAGE_RADIUS_M))
@@ -276,7 +284,7 @@ function ApDeviceFormDialogContent({
   const otherAps = allAps.filter((a) => a.id !== ap?.id)
 
   return (
-      <Overlay overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" panelClassName="glass-card flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden border border-border/50 animate-fade-in">
+      <Overlay overlayClassName={overlayClassName ?? "fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"} panelClassName="glass-card flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden border border-border/50 animate-fade-in">
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-border p-5">
           <div className="flex items-center gap-2.5">

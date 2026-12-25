@@ -9,7 +9,7 @@ import { MapContainer, Pane, TileLayer } from 'react-leaflet'
 import { DEFAULT_CENTER } from '../mapTypes'
 import { bearingDeg } from '../radio/geo'
 import { GeoContextMenu } from './GeoContextMenu'
-import { MapAutoFit, MapAutoResize, MapClickBridge, MapFocusFly, MapInstanceBridge } from './GeoMapControllers'
+import { MapAutoFit, MapAutoResize, MapClickBridge, MapFocusFly, MapInstanceBridge, MapPanLock } from './GeoMapControllers'
 import { GeoMapControls, type MovingNodeTarget } from './GeoMapControls'
 import { GeoTowerSheet } from './GeoTowerSheet'
 import { fitMapToPoints } from './geoFit'
@@ -68,6 +68,7 @@ export function GeoMapView({
   const mapRef = useRef<L.Map | null>(null)
   const clusterRef = useRef<L.MarkerClusterGroup | null>(null)
   const [mapZoom, setMapZoom] = useState(12)
+  const [panLocked, setPanLocked] = useState(false)
   const [liveDrag, setLiveDrag] = useState<Record<string, [number, number]>>({})
   // Congelar posición/rotación del marcador activamente arrastrado para que Leaflet no pierda el drag
   const [activeMarkerDrag, setActiveMarkerDrag] = useState<{
@@ -345,6 +346,7 @@ export function GeoMapView({
         )}
 
         <MapInstanceBridge mapRef={mapRef} onZoomChange={setMapZoom} />
+        <MapPanLock locked={panLocked} />
         <MapAutoResize containerRef={containerRef} />
         <MapAutoFit points={fitPoints} filterKey={filterFitKey} fallbackPoint={fallbackFitPoint} />
         <MapClickBridge
@@ -403,6 +405,7 @@ export function GeoMapView({
         />
 
         <GeoLinksSection
+          animateTraffic={filters.showTraffic}
           closeTowerOverlays={closeTowerOverlays}
           coordByKey={coordByKey}
           darkTilesActive={darkTilesActive}
@@ -583,6 +586,8 @@ export function GeoMapView({
         onCancelMoving={onCancelMoving}
         onZoomIn={() => mapRef.current?.zoomIn()}
         onZoomOut={() => mapRef.current?.zoomOut()}
+        panLocked={panLocked}
+        onTogglePanLock={() => setPanLocked((v) => !v)}
         onFocusAll={() => {
           if (mapRef.current) {
             fitMapToPoints(mapRef.current, fitPoints, fallbackFitPoint, true)

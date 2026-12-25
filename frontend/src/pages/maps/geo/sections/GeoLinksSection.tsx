@@ -21,9 +21,11 @@ interface GeoLinksSectionProps {
   onSelect: GeoMapViewProps['onSelect']
   movingNode: GeoMapViewProps['movingNode']
   geoTool: GeoMapViewProps['geoTool']
+  /** Animar el flujo de tráfico sobre los enlaces en línea */
+  animateTraffic: boolean
 }
 
-export function GeoLinksSection({ closeTowerOverlays, coordByKey, darkTilesActive, activeMarkerDrag, apById, selectedLinkId, statusByKey, filtered, editing, presentation, onSelect, movingNode, geoTool }: GeoLinksSectionProps) {
+export function GeoLinksSection({ closeTowerOverlays, coordByKey, darkTilesActive, activeMarkerDrag, apById, selectedLinkId, statusByKey, filtered, editing, presentation, onSelect, movingNode, geoTool, animateTraffic }: GeoLinksSectionProps) {
   return (
     <>
       {/* Enlaces geográficos (siempre anclados a las coordenadas GPS reales) */}
@@ -49,6 +51,10 @@ export function GeoLinksSection({ closeTowerOverlays, coordByKey, darkTilesActiv
         if (isSelected) color = '#38bdf8'
 
         const isClientLink = l.source_type === 'client' || l.target_type === 'client'
+        // Igual que en topología: no animar si un extremo está fuera de línea o degradado.
+        // Los clientes no tienen estado en el mapa, así que no bloquean la animación.
+        const flowing =
+          animateTraffic && stA !== 'offline' && stB !== 'offline' && stA !== 'degraded' && stB !== 'degraded'
         const weight = isSelected ? 4.2 : l.kind === 'ptp' || l.kind === 'uplink' ? 3.2 : isClientLink ? 2.4 : 2.8
         const casingColor = isSelected ? '#ffffff' : darkTilesActive ? '#020617' : '#ffffff'
         const distStr = formatDistance(haversineMeters(posA, posB))
@@ -68,19 +74,20 @@ export function GeoLinksSection({ closeTowerOverlays, coordByKey, darkTilesActiv
                 color: casingColor,
                 weight: weight + 2.6,
                 opacity: isSelected || isBeingDragged ? 0.95 : 0.85,
-                dashArray: l.derived ? '6 5' : undefined,
                 lineCap: 'round',
               }}
               interactive={false}
             />
+            {/* Línea continua; con tráfico activo usa el mismo flujo animado que topología */}
             <Polyline
               positions={[posA, posB]}
               pane="rf-links-pane"
+              className={flowing ? 'geo-edge-flow' : undefined}
               pathOptions={{
                 color: isBeingDragged ? '#38bdf8' : color,
                 weight: isBeingDragged ? 4 : weight,
                 opacity: 0.98,
-                dashArray: l.derived ? '6 5' : undefined,
+                dashArray: flowing ? '8 5' : undefined,
                 lineCap: 'round',
               }}
               interactive={false}

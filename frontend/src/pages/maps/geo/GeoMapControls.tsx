@@ -2,8 +2,8 @@
  * GeoMapControls — Controles flotantes del mapa geográfico (banner de reubicación,
  * leyenda RF Weak→Strong, Zoom/Focus y leyenda de estados/enlaces).
  */
-import { ArrowLeftRight, Crosshair, Minus, Monitor, Moon, Plus, Sun } from 'lucide-react'
-import { statusHex, type CanvasTheme, type NodeType } from '../types'
+import { ArrowLeftRight, Crosshair, Lock, LockOpen, Minus, Monitor, Moon, Plus, Sun } from 'lucide-react'
+import { type CanvasTheme, type NodeType } from '../types'
 
 export interface MovingNodeTarget {
   type: NodeType
@@ -24,6 +24,8 @@ interface Props {
   onZoomIn: () => void
   onZoomOut: () => void
   onFocusAll: () => void
+  panLocked: boolean
+  onTogglePanLock: () => void
 }
 
 const THEME_OPTIONS = [
@@ -45,6 +47,8 @@ export function GeoMapControls({
   onZoomIn,
   onZoomOut,
   onFocusAll,
+  panLocked,
+  onTogglePanLock,
 }: Props) {
   return (
     <>
@@ -149,6 +153,24 @@ export function GeoMapControls({
           >
             <Crosshair className="h-4 w-4" />
           </button>
+          <button
+            type="button"
+            onClick={onTogglePanLock}
+            className={`flex h-8 w-8 items-center justify-center border-t transition-colors ${
+              isLight ? 'border-slate-200' : 'border-border/60'
+            } ${
+              panLocked
+                ? 'text-amber-500 hover:bg-slate-100'
+                : isLight
+                  ? 'text-slate-700 hover:bg-slate-100'
+                  : 'text-foreground hover:bg-secondary/80'
+            }`}
+            title={panLocked ? 'Desbloquear movimiento del mapa' : 'Bloquear movimiento del mapa'}
+            aria-label={panLocked ? 'Desbloquear movimiento del mapa' : 'Bloquear movimiento del mapa'}
+            aria-pressed={panLocked}
+          >
+            {panLocked ? <Lock className="h-4 w-4" /> : <LockOpen className="h-4 w-4" />}
+          </button>
         </div>
       )}
 
@@ -184,36 +206,6 @@ export function GeoMapControls({
         </div>
       )}
 
-      {/* Leyenda discreta inferior-izquierda */}
-      {!presentation && (
-        <div
-          className={`pointer-events-none absolute bottom-12 right-3 z-[20] hidden lg:flex items-center gap-3 rounded-lg border px-3 py-1.5 text-[10px] backdrop-blur-md ${
-            isLight
-              ? 'border-slate-300 bg-white/95 text-slate-600 shadow-sm'
-              : 'border-border/60 bg-card/85 text-muted-foreground'
-          }`}
-        >
-          <span className="flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: statusHex('online') }} /> Online
-          </span>
-          <span className="flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: statusHex('degraded') }} /> Degradado
-          </span>
-          <span className="flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: statusHex('offline') }} /> Offline
-          </span>
-          <span className="h-3 w-px bg-border/60" />
-          <span className="flex items-center gap-1">
-            <span className="h-0.5 w-3 bg-orange-400" /> PtP
-          </span>
-          <span className="flex items-center gap-1">
-            <span className="h-0.5 w-3 bg-violet-400" /> Uplink
-          </span>
-          <span className="flex items-center gap-1">
-            <span className="h-0.5 w-3 bg-cyan-400" /> Fibra
-          </span>
-        </div>
-      )}
     </>
   )
 }

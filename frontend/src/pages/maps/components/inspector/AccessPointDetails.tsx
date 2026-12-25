@@ -3,15 +3,16 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Compass, ExternalLink, MapPin, Move, Pencil, Radio, Save, Signal, Trash2, Wifi } from 'lucide-react'
+import { Compass, ExternalLink, MapPin, Mountain, Move, Pencil, Radio, Save, Wifi } from 'lucide-react'
 import type { SectorCoveragePatch } from '../../geo/SectorCoverageLayer'
 import { formatBps, formatDistance, formatUptimeSeconds, signalColor, type NodeType, type SnapshotAccessPoint, type TopologySnapshot } from '../../types'
 import { MetricBox, NodeChip, PanelHeader } from './shared'
+import { TerrainProfileChart } from './TerrainProfileChart'
+import { TerrainTargetSection, type TerrainTarget } from './TerrainTargetSection'
 
 export function AccessPointDetails({
   ap,
   snapshot,
-  editing,
   saving,
   onClose,
   onFocusNode,
@@ -19,14 +20,11 @@ export function AccessPointDetails({
   onPreviewCoverage,
   onUpdateCoverage,
   onEdit,
-  onDelete,
-  onOpenRfProfile,
   isMoving,
   onStartMove,
 }: {
   ap: SnapshotAccessPoint | undefined
   snapshot: TopologySnapshot
-  editing: boolean
   saving: boolean
   onClose: () => void
   onFocusNode: (type: NodeType, id: string) => void
@@ -37,7 +35,6 @@ export function AccessPointDetails({
     patch: { rotation_deg?: number; beamwidth_deg?: number; coverage_radius_m?: number; antenna_height_m?: number | null },
   ) => void
   onEdit?: (ap: SnapshotAccessPoint) => void
-  onDelete?: (ap: SnapshotAccessPoint) => void
   onOpenRfProfile?: () => void
   isMoving?: boolean
   onStartMove?: (type: NodeType, id: string, name: string) => void
@@ -101,8 +98,40 @@ export function AccessPointDetails({
   }
 
   const isPtp = ap.link_mode === 'ptp' || ap.role === 'station'
+  // Pareja del enlace PtP (si existe): el perfil del terreno se traza hacia ese extremo
+  const ptpLink = snapshot.links.find(
+    (l) => l.kind === 'ptp' && ((l.source_type === 'ap' && l.source_id === ap.id) || (l.target_type === 'ap' && l.target_id === ap.id)),
+  )
+  const ptpPeerId = ptpLink ? (ptpLink.source_id === ap.id ? ptpLink.target_id : ptpLink.source_id) : null
+  const ptpPeer = ptpPeerId ? snapshot.access_points.find((x) => x.id === ptpPeerId) : undefined
   const linkedClients = snapshot.clients.filter((c) => c.access_point_id === ap.id)
   const parentRouter = ap.router_id ? snapshot.routers.find((r) => r.id === ap.router_id) : undefined
+  // Equipos conectados para el perfil del terreno: routers enlazados (en cualquier sentido) y clientes asignados
+  const terrainTargets: TerrainTarget[] = []
+  const seenTargets = new Set<string>()
+  const addTarget = (t: TerrainTarget) => {
+    if (seenTargets.has(t.id)) return
+    seenTargets.add(t.id)
+    terrainTargets.push(t)
+  }
+  for (const l of snapshot.links) {
+    const otherType = l.source_type === 'ap' && l.source_id === ap.id ? l.target_type : l.target_type === 'ap' && l.target_id === ap.id ? l.source_type : null
+    if (!otherType) continue
+    const otherId = l.source_type === 'ap' && l.source_id === ap.id ? l.target_id : l.source_id
+    if (otherType !== 'router') continue
+    const r = snapshot.routers.find((x) => x.id === otherId)
+    if (r && r.latitude != null && r.longitude != null) {
+      addTarget({ id: r.id, name: r.name, kind: 'router', lat: r.latitude, lng: r.longitude, heightM: 10 })
+    }
+  }
+  if (parentRouter && parentRouter.latitude != null && parentRouter.longitude != null) {
+    addTarget({ id: parentRouter.id, name: parentRouter.name, kind: 'router', lat: parentRouter.latitude, lng: parentRouter.longitude, heightM: 10 })
+  }
+  for (const c of linkedClients) {
+    if (c.latitude != null && c.longitude != null) {
+      addTarget({ id: c.id, name: c.full_name, kind: 'client', lat: c.latitude, lng: c.longitude, heightM: 6 })
+    }
+  }
   const parsedHeight = heightM.trim() === '' ? null : Number(heightM)
   const heightValid = parsedHeight === null || (Number.isFinite(parsedHeight) && parsedHeight >= 0.5 && parsedHeight <= 500)
   const heightDirty = heightValid && parsedHeight !== (ap.antenna_height_m ?? null)
@@ -319,46 +348,48 @@ export function AccessPointDetails({
       </div>
 
       <div className="border-t border-border/60 p-3 space-y-2">
-        {onStartMove && (
-          <button
-            type="button"
-            onClick={() => onStartMove('ap', ap.id, ap.name)}
-            className={`flex w-full items-center justify-center gap-1.5 rounded-lg border py-1.5 text-xs font-semibold transition-colors ${
-              isMoving
-                ? 'border-sky-400 bg-sky-500/20 text-sky-200'
-                : 'border-border/70 bg-secondary/50 text-foreground hover:bg-secondary'
-            }`}
-          >
-            <Move className="h-3.5 w-3.5" /> {isMoving ? 'Haz clic en el mapa o arrastra...' : 'Mover ubicación'}
-          </button>
-        )}
-        {onOpenRfProfile && (
-          <button
-            type="button"
-            onClick={onOpenRfProfile}
-            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/20 transition-colors"
-          >
-            <Signal className="h-3.5 w-3.5" /> Perfil RF y Zona de Fresnel
-          </button>
-        )}
-        {editing && (onEdit || onDelete) && (
-          <div className="flex items-center gap-2">
-            {onEdit && (
-              <button type="button" onClick={() => onEdit(ap)} className="btn-secondary flex-1 justify-center py-1.5 text-xs">
-                <Pencil className="h-3.5 w-3.5" /> Editar
-              </button>
-            )}
-            {onDelete && (
-              <button
-                type="button"
-                onClick={() => onDelete(ap)}
-                className="flex items-center justify-center gap-1 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-400 hover:bg-red-500/20"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            )}
+
+        {ptpPeer && ap.latitude != null && ap.longitude != null && ptpPeer.latitude != null && ptpPeer.longitude != null && (
+          <div className="rounded-lg border border-border/50 bg-secondary/20 p-3 space-y-2">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+              <Mountain className="h-3.5 w-3.5" /> Perfil del terreno · {ptpPeer.name}
+            </div>
+            <TerrainProfileChart
+              a={{ lat: ap.latitude, lng: ap.longitude, heightM: ap.antenna_height_m ?? 10 }}
+              b={{ lat: ptpPeer.latitude, lng: ptpPeer.longitude, heightM: ptpPeer.antenna_height_m ?? 10 }}
+              freqMhz={ap.frequency_mhz}
+            />
           </div>
         )}
+        {!ptpPeer && terrainTargets.length > 0 && ap.latitude != null && ap.longitude != null && (
+          <TerrainTargetSection
+            origin={{ lat: ap.latitude, lng: ap.longitude, heightM: ap.antenna_height_m ?? 10 }}
+            freqMhz={ap.frequency_mhz}
+            targets={terrainTargets}
+          />
+        )}
+
+        <div className="grid grid-cols-2 gap-2">
+          {onStartMove && (
+            <button
+              type="button"
+              onClick={() => onStartMove('ap', ap.id, ap.name)}
+              className={`flex w-full items-center justify-center gap-1.5 rounded-lg border py-1.5 text-xs font-semibold transition-colors ${
+                isMoving
+                  ? 'border-sky-400 bg-sky-500/20 text-sky-200'
+                  : 'border-border/70 bg-secondary/50 text-foreground hover:bg-secondary'
+              }`}
+            >
+              <Move className="h-3.5 w-3.5" /> {isMoving ? 'Haz clic en el mapa o arrastra...' : 'Mover AP'}
+            </button>
+          )}        
+          {onEdit && (
+            <button type="button" onClick={() => onEdit(ap)} className="btn-secondary w-full justify-center py-1.5 text-xs">
+              <Pencil className="h-3.5 w-3.5" /> Editar AP
+            </button>
+          )}
+        </div>
+
         <Link to={`/access-points/${ap.id}`} className="btn-primary w-full justify-center py-2 text-xs">
           Ver perfil del AP <ExternalLink className="h-3.5 w-3.5" />
         </Link>

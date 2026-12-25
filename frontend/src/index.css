@@ -347,6 +347,11 @@
   to { stroke-dashoffset: 0; }
 }
 
+/* Flujo de tráfico sobre enlaces del mapa geográfico (Leaflet): mismo efecto que nocEdgeFlow en topología */
+.geo-edge-flow {
+  animation: nocEdgeFlow 1.2s linear infinite;
+}
+
 /* Estilo NOC oscuro para controles y minimapa de React Flow */
 .react-flow__controls {
   background: hsl(var(--card) / 0.92) !important;

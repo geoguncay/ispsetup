@@ -1,7 +1,7 @@
 /**
- * Tipos del panel de perfil RF (endpoints, propiedades del enlace y perfil calculado).
+ * Tipos del panel de perfil RF (endpoints, acciones del enlace y perfil calculado).
  */
-import type { LinkKind, NodeType, SnapshotLink } from '../../types'
+import type { NodeType, SnapshotLink } from '../../types'
 import type { estimateLinkCapacityMbps } from '../../geo/rfPhysics'
 export interface RfEndpoint {
   id: string
@@ -31,9 +31,7 @@ export interface RfDockProps {
   onFocusNode?: (type: NodeType, id: string) => void
   movingNodeKey?: string | null
   onStartMoveNode?: (type: NodeType, id: string, name: string) => void
-  onUpdateLink?: (id: string, patch: { kind?: LinkKind; label?: string | null }) => void
   onDeleteLink?: (id: string) => void
-  onMaterializeLink?: (link: SnapshotLink) => void
   onBackToInspector?: () => void
   onClose: () => void
 }

@@ -2,7 +2,7 @@ import { apiDetail } from '@/lib/apiError'
 /**
  * ClientProfilePage — Ficha del cliente, historial de planes, acciones de red y mapa de ubicación GPS.
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, RefreshCw, AlertCircle, User, Network, BarChart3, Activity, CreditCard, History, LifeBuoy, Package } from 'lucide-react'
@@ -61,11 +61,22 @@ export function ClientProfilePage() {
   const [changePlanOpen, setChangePlanOpen] = useState(false)
   const [createTicketOpen, setCreateTicketOpen] = useState(false)
   const [manualInvoiceOpen, setManualInvoiceOpen] = useState(false)
-  const [editOpen, setEditOpen] = useState(false)
-  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
+  // Acciones pedidas desde el mapa (inspector del cliente) abren su diálogo al entrar
+  const [editOpen, setEditOpen] = useState(() => searchParams.get('accion') === 'editar')
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(() => searchParams.get('accion') === 'eliminar')
   const [terminateOpen, setTerminateOpen] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [confirmDisconnectSessionOpen, setConfirmDisconnectSessionOpen] = useState(false)
+
+  // Limpia el parámetro "accion" una vez usado, para que recargar la página no reabra el diálogo
+  useEffect(() => {
+    if (!searchParams.get('accion')) return
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev)
+      next.delete('accion')
+      return next
+    }, { replace: true })
+  }, [searchParams, setSearchParams])
 
   const suspension = useClientSuspension(id, addToast)
 

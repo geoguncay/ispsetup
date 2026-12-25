@@ -22,6 +22,8 @@ interface ClientFormDialogProps {
   onSuccess: () => void
   initialRouterId?: string
   initialIp?: string
+  /** Clases de la capa; por defecto la del diálogo estándar (útil para abrirlo sobre otras pantallas) */
+  overlayClassName?: string
 }
 
 const STEPS: Array<{ id: StepId; label: string; icon: ComponentType<{ className?: string }> }> = [
@@ -32,7 +34,7 @@ const STEPS: Array<{ id: StepId; label: string; icon: ComponentType<{ className?
   { id: 5, label: 'Facturación', icon: CreditCard },
 ]
 
-export function ClientFormDialog({ open, onClose, client, onSuccess, initialRouterId, initialIp }: ClientFormDialogProps) {
+export function ClientFormDialog({ open, onClose, client, onSuccess, initialRouterId, initialIp, overlayClassName }: ClientFormDialogProps) {
   const ctx = useClientForm({ open, client, onSuccess, initialRouterId, initialIp })
   const {
     isEdit, step, setStep, errorMessage, handleSubmit, saveMutation, onFormError, hasChanges,
@@ -46,7 +48,7 @@ export function ClientFormDialog({ open, onClose, client, onSuccess, initialRout
   if (!open) return null
 
   return (
-      <Overlay panelClassName="glass-card relative w-full max-w-6xl mx-4 animate-fade-in h-5/6 flex flex-col overflow-hidden">
+      <Overlay overlayClassName={overlayClassName} panelClassName="glass-card relative w-full max-w-6xl mx-4 animate-fade-in h-5/6 flex flex-col overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between p-5 border-b border-border shrink-0">
           <h2 className="text-lg font-semibold text-foreground">

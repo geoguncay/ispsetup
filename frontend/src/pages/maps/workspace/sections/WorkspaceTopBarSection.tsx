@@ -12,10 +12,7 @@ interface WorkspaceTopBarSectionProps {
   activeLayerCount: number
   activeView: MapViewItem | null
   applyView: (view: MapViewItem | null) => void
-  cancelDrafts: () => void
   companyName: string
-  editing: boolean
-  setEditing: Dispatch<SetStateAction<boolean>>
   enterPresentation: () => void
   exitPresentation: () => void
   filtered: FilteredTopology
@@ -36,7 +33,7 @@ interface WorkspaceTopBarSectionProps {
   initialMedium: MediumFilter
 }
 
-export function WorkspaceTopBarSection({ activeLayerCount, activeView, applyView, cancelDrafts, companyName, editing, setEditing, enterPresentation, exitPresentation, filtered, filters, setFilters, filtersOpen, setFiltersOpen, handleFocusNode, handleQuickSaveView, hasUnsavedLayout, presentation, setExportModalOpen, setViewMode, setViewsModalOpen, snap, viewMode, viewsApi, initialMedium }: WorkspaceTopBarSectionProps) {
+export function WorkspaceTopBarSection({ activeLayerCount, activeView, applyView, companyName, enterPresentation, exitPresentation, filtered, filters, setFilters, filtersOpen, setFiltersOpen, handleFocusNode, handleQuickSaveView, hasUnsavedLayout, presentation, setExportModalOpen, setViewMode, setViewsModalOpen, snap, viewMode, viewsApi, initialMedium }: WorkspaceTopBarSectionProps) {
   return (
     <>
         {/* Barra superior NOC o HUD de Presentación */}
@@ -77,13 +74,6 @@ export function WorkspaceTopBarSection({ activeLayerCount, activeView, applyView
               })
             }}
             activeLayerCount={activeLayerCount}
-            editing={editing}
-            onToggleEditing={() => {
-              setEditing((e) => {
-                if (e) cancelDrafts()
-                return !e
-              })
-            }}
             fetching={snap.isFetching}
             onRefresh={() => snap.refetch()}
             onFocusNode={handleFocusNode}

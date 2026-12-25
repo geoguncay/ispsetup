@@ -12,7 +12,6 @@ import {
   Map as MapIcon,
   Maximize2,
   Network,
-  Pencil,
   RefreshCw,
   RotateCcw,
   Router as RouterIcon,
@@ -61,8 +60,6 @@ interface Props {
   filtersOpen: boolean
   onToggleFilters: () => void
   activeLayerCount: number
-  editing: boolean
-  onToggleEditing: () => void
   fetching: boolean
   onRefresh: () => void
   onFocusNode: (nodeType: NodeType, id: string) => void
@@ -94,8 +91,6 @@ export function TopCommandBar({
   filtersOpen,
   onToggleFilters,
   activeLayerCount,
-  editing,
-  onToggleEditing,
   fetching,
   onRefresh,
   onFocusNode,
@@ -488,19 +483,6 @@ export function TopCommandBar({
                   {activeLayerCount}
                 </span>
               )}
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleEditing}
-              className={`flex items-center gap-1 sm:gap-1.5 rounded-lg px-2 sm:px-2.5 py-1.5 text-xs font-medium transition-colors ${editing
-                ? 'bg-amber-500/20 text-amber-300'
-                : 'text-muted-foreground hover:bg-secondary/70 hover:text-foreground'
-                }`}
-              title={editing ? 'Salir de modo edición' : 'Editar posiciones, APs y conexiones'}
-            >
-              <Pencil className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">{editing ? 'Guardar' : 'Editar'}</span>
             </button>
 
             <button

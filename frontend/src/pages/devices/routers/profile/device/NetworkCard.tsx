@@ -40,18 +40,6 @@ export function NetworkCard({ routerId, pollingPaused, onOpenTopology }: {
       ) : (
         <div className="space-y-3 text-sm">
           <div>
-            <span className="block text-xs text-muted-foreground">Conectado a</span>
-            {data.upstream ? (
-              <span className="flex items-center gap-2">
-                <Link to={deviceLink(data.upstream.type, data.upstream.id)} className="font-medium text-foreground hover:underline">{data.upstream.name}</Link>
-                {data.upstream.status && <RouterStatusBadge status={asStatus(data.upstream.status)} size="sm" />}
-              </span>
-            ) : (
-              <span className="text-muted-foreground">Sin definir</span>
-            )}
-          </div>
-
-          <div>
             <span className="block text-xs text-muted-foreground">Salidas a Internet</span>
             {data.uplinks.length === 0 ? (
               <span className="text-muted-foreground">No se detectó ninguna</span>
@@ -70,6 +58,17 @@ export function NetworkCard({ routerId, pollingPaused, onOpenTopology }: {
                   )
                 })}
               </ul>
+            )}
+          </div>
+          <div>
+            <span className="block text-xs text-muted-foreground">Conectado a</span>
+            {data.upstream ? (
+              <span className="flex items-center gap-2">
+                <Link to={deviceLink(data.upstream.type, data.upstream.id)} className="font-medium text-foreground hover:underline">{data.upstream.name}</Link>
+                {data.upstream.status && <RouterStatusBadge status={asStatus(data.upstream.status)} size="sm" />}
+              </span>
+            ) : (
+              <span className="text-muted-foreground">Sin definir</span>
             )}
           </div>
 

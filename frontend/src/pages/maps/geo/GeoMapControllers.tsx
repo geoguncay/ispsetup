@@ -20,6 +20,16 @@ export function MapAutoResize({ containerRef }: { containerRef: React.RefObject<
   return null
 }
 
+/** Bloquea o libera el arrastre del mapa (el zoom con rueda y botones sigue activo). */
+export function MapPanLock({ locked }: { locked: boolean }) {
+  const map = useMap()
+  useEffect(() => {
+    if (locked) map.dragging.disable()
+    else map.dragging.enable()
+  }, [map, locked])
+  return null
+}
+
 export function MapInstanceBridge({
   mapRef,
   onZoomChange,

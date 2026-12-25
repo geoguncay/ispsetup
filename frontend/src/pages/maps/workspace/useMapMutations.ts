@@ -12,9 +12,10 @@ export interface MapMutationsDeps {
   setSelection: Dispatch<SetStateAction<SelectionTarget>>
   setEditingAp: Dispatch<SetStateAction<SnapshotAccessPoint | null>>
   setLiveCoverage: Dispatch<SetStateAction<Record<string, SectorCoveragePatch>>>
+  confirm: (message: string) => Promise<boolean>
 }
 
-export function useMapMutations({ snap, showToast, setSelection, setEditingAp, setLiveCoverage }: MapMutationsDeps) {
+export function useMapMutations({ snap, showToast, setSelection, setEditingAp, setLiveCoverage, confirm }: MapMutationsDeps) {
   // Mutaciones de enlaces y nodos
   const handleCreateLink = useCallback(
     (source: NodeRef, target: NodeRef, kind: LinkKind) => {
@@ -52,7 +53,8 @@ export function useMapMutations({ snap, showToast, setSelection, setEditingAp, s
   )
 
   const handleDeleteLink = useCallback(
-    (id: string) => {
+    async (id: string) => {
+      if (!(await confirm('¿Eliminar este enlace?'))) return
       snap.deleteLink.mutate(id, {
         onSuccess: () => {
           setSelection((cur) => (cur?.kind === 'link' && cur.id === id ? null : cur))
@@ -61,7 +63,7 @@ export function useMapMutations({ snap, showToast, setSelection, setEditingAp, s
         onError: (err) => showToast('err', extractApiError(err, 'No se pudo eliminar el enlace')),
       })
     },
-    [snap.deleteLink, showToast, setSelection],
+    [snap.deleteLink, showToast, setSelection, confirm],
   )
 
   const handleMaterializeLink = useCallback(
@@ -76,7 +78,12 @@ export function useMapMutations({ snap, showToast, setSelection, setEditingAp, s
   )
 
   const handleMoveLocation = useCallback(
-    (type: NodeType, id: string, latitude: number, longitude: number, onSettled?: () => void) => {
+    async (type: NodeType, id: string, latitude: number, longitude: number, onSettled?: () => void) => {
+      // Si se cancela, se revierte la posición visual sin guardar nada
+      if (!(await confirm(`¿Mover a la nueva ubicación (${latitude.toFixed(5)}, ${longitude.toFixed(5)})?`))) {
+        onSettled?.()
+        return
+      }
       snap.moveLocation.mutate(
         { type, id, latitude, longitude },
         {
@@ -86,7 +93,7 @@ export function useMapMutations({ snap, showToast, setSelection, setEditingAp, s
         },
       )
     },
-    [snap.moveLocation, showToast],
+    [snap.moveLocation, showToast, confirm],
   )
 
   const handlePreviewApCoverage = useCallback((id: string, patch: SectorCoveragePatch) => {
@@ -120,8 +127,8 @@ export function useMapMutations({ snap, showToast, setSelection, setEditingAp, s
   )
 
   const handleDeleteAp = useCallback(
-    (ap: SnapshotAccessPoint) => {
-      if (!window.confirm(`¿Eliminar el equipo "${ap.name}" y sus enlaces?`)) return
+    async (ap: SnapshotAccessPoint) => {
+      if (!(await confirm(`¿Eliminar el equipo "${ap.name}" y sus enlaces?`))) return
       snap.deleteAp.mutate(ap.id, {
         onSuccess: () => {
           setSelection(null)
@@ -131,7 +138,7 @@ export function useMapMutations({ snap, showToast, setSelection, setEditingAp, s
         onError: (err) => showToast('err', extractApiError(err, 'No se pudo eliminar el AP')),
       })
     },
-    [snap.deleteAp, showToast, setSelection, setEditingAp],
+    [snap.deleteAp, showToast, setSelection, setEditingAp, confirm],
   )
 
   return {

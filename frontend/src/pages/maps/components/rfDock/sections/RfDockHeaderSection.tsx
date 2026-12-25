@@ -2,7 +2,7 @@
  * Encabezado del panel de perfil RF con métricas, estado Fresnel y acciones.
  */
 import { Dispatch, SetStateAction } from 'react'
-import { ArrowLeft, ChevronDown, Radio, SlidersHorizontal, Trash2, X } from 'lucide-react'
+import { ArrowLeft, ChevronDown, Radio, Trash2, X } from 'lucide-react'
 import { formatBps, formatDistance, LINK_KIND_COLOR, LINK_KIND_LABEL, type SnapshotLink } from '../../../types'
 import type { DockProfile } from '../rfDockTypes'
 interface RfDockHeaderSectionProps {
@@ -20,15 +20,17 @@ interface RfDockHeaderSectionProps {
   profile: DockProfile
   saving: boolean
   setMinimized: Dispatch<SetStateAction<boolean>>
-  setShowProperties: Dispatch<SetStateAction<boolean>>
-  showProperties: boolean
 }
 
-export function RfDockHeaderSection({ channelWidth, distanceM, freqMhz, link, liveCcq, liveRxBps, liveTxBps, minimized, onBackToInspector, onClose, onDeleteLink, profile, saving, setMinimized, setShowProperties, showProperties }: RfDockHeaderSectionProps) {
+export function RfDockHeaderSection({ channelWidth, distanceM, freqMhz, link, liveCcq, liveRxBps, liveTxBps, minimized, onBackToInspector, onClose, onDeleteLink, profile, saving, setMinimized }: RfDockHeaderSectionProps) {
   return (
     <>
       {/* Encabezado unificado con métricas SNMP, estado Fresnel y acciones del enlace */}
-      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 px-3 sm:px-4 py-2">
+      <div className="shrink-0 border-b border-slate-800/90">
+        <h2 className="pt-2 text-center text-sm font-semibold tracking-wide text-slate-100">
+          Perfil RF y Zona de Fresnel
+        </h2>
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2">
         <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
           {onBackToInspector && (
             <button
@@ -79,33 +81,16 @@ export function RfDockHeaderSection({ channelWidth, distanceM, freqMhz, link, li
         </div>
 
         <div className="flex items-center gap-1.5">
-          {link && (
-            <button
-              type="button"
-              onClick={() => {
-                setMinimized(false)
-                setShowProperties((v) => !v)
-              }}
-              className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
-                showProperties
-                  ? 'border-sky-500/60 bg-sky-500/20 text-sky-200'
-                  : 'border-slate-700 bg-slate-800/70 text-slate-300 hover:bg-slate-700 hover:text-white'
-              }`}
-              title="Editar tipo, etiqueta o eliminar enlace"
-            >
-              <SlidersHorizontal className="h-3 w-3" />
-              <span className="hidden sm:inline">Propiedades</span>
-            </button>
-          )}
           {link && !link.derived && onDeleteLink && (
             <button
               type="button"
               disabled={saving}
               onClick={() => onDeleteLink(link.id)}
-              className="rounded-lg border border-red-500/35 bg-red-500/10 p-1 text-red-400 hover:bg-red-500/20 disabled:opacity-50"
+              className="flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-500/10 px-2 py-1 text-[11px] font-medium text-red-400 hover:bg-red-500/20 disabled:opacity-50"
               title="Eliminar enlace"
             >
               <Trash2 className="h-3.5 w-3.5" />
+              Eliminar
             </button>
           )}
           <button
@@ -125,6 +110,7 @@ export function RfDockHeaderSection({ channelWidth, distanceM, freqMhz, link, li
             <X className="h-4 w-4" />
           </button>
         </div>
+      </div>
       </div>
     </>
   )
