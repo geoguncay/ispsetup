@@ -7,8 +7,10 @@ from datetime import UTC, datetime, timedelta
 from fastapi import APIRouter, HTTPException, status
 
 from app.core.deps import AdminOrTechnician, DBSession
+from app.core.security import decrypt_secret
 from app.models.client import Client
 from app.models.system_settings import SystemSettings
+from app.schemas.client_equipment import EquipmentProbeRequest, EquipmentProbeResponse
 
 logger = logging.getLogger(__name__)
 
@@ -70,3 +72,56 @@ def get_client_equipment_snmp(
         "range": range,
         "devices": devices,
     }
+
+
+@router.post("/equipment/probe", response_model=EquipmentProbeResponse)
+async def probe_client_equipment(
+    payload: EquipmentProbeRequest, db: DBSession, _: AdminOrTechnician
+) -> EquipmentProbeResponse:
+    """
+    Lee un equipo por SNMP antes de guardarlo y devuelve los datos para rellenar el formulario.
+    No necesita un cliente existente: sirve también al agregar uno nuevo.
+    """
+    import ipaddress
+
+    from app.services.snmp.cpe import SnmpClient
+
+    try:
+        ip = str(ipaddress.ip_address(payload.ip.strip()))
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="La IP no es válida") from None
+
+    cfg = db.query(SystemSettings).first()
+    community = (payload.community or "").strip()
+    if not community and cfg and cfg.snmp_community_encrypted:
+        community = decrypt_secret(cfg.snmp_community_encrypted)
+    if not community:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No hay community SNMP configurada. Configúrala en Ajustes → Integraciones o escribe una community para probar.",
+        )
+
+    snmp = SnmpClient(community, port=(cfg.snmp_port if cfg else None) or 161,
+                      timeout=(cfg.snmp_timeout_seconds if cfg else None) or 2)
+    try:
+        reading = (await snmp.read_many([ip]))[ip]
+        mac = None
+        if reading.reachable and reading.snmp_version:
+            try:
+                mac = await snmp.read_interface_mac(ip, reading.snmp_version)
+            except Exception:  # noqa: BLE001 — la MAC es opcional; el resto de datos sigue valiendo
+                logger.debug("SNMP: sin MAC legible en %s", ip)
+    finally:
+        snmp.close()
+
+    return EquipmentProbeResponse(
+        ip=ip,
+        reachable=bool(reading.reachable),
+        error=reading.error,
+        snmp_version=reading.snmp_version,
+        vendor=reading.vendor,
+        sys_name=reading.sys_name,
+        sys_descr=reading.sys_descr,
+        uptime_seconds=reading.uptime_seconds,
+        mac_address=mac,
+    )

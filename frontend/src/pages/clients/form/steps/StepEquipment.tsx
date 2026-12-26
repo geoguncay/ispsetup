@@ -1,7 +1,11 @@
-import { X, Package, Plus, Info } from 'lucide-react'
+import { X, Package, Plus } from 'lucide-react'
 import type { ClientFormCtx } from '../useClientForm'
 import { EQUIPMENT_KITS, OTHER_SLOT, findSlot, itemMatchesSlot, newKitItem } from '../equipmentKits'
 import type { SelectedInventoryItem } from '../schema'
+import type { EquipmentProbeResult } from '@/services/clientEquipment'
+import { EquipmentProbeButton } from '../EquipmentProbeButton'
+import { InventoryItemDetails } from '../InventoryItemDetails'
+import { probePatch } from '../equipmentProbe'
 
 const IPV4 = /^(\d{1,3}\.){3}\d{1,3}$/
 const looksLikeIp = (value: string) => IPV4.test(value) || value.includes(':')
@@ -23,6 +27,12 @@ export function StepEquipment({ ctx }: { ctx: ClientFormCtx }) {
 
   const add = (label: string) => setSelectedInventoryItems((prev) => [...prev, newKitItem(label)])
 
+  /** Aplica el resultado del sondeo SNMP solo a los campos que la fila tiene vacíos. */
+  const applyProbe = (index: number, result: EquipmentProbeResult) =>
+    setSelectedInventoryItems((prev) =>
+      prev.map((item, i) => (i === index ? { ...item, ...probePatch(item, result, inventoryItems) } : item)),
+    )
+
   const chooseItem = (index: number, inventoryItemId: string) => {
     const found = inventoryItems.find((it) => it.id === inventoryItemId)
     update(index, {
@@ -39,19 +49,6 @@ export function StepEquipment({ ctx }: { ctx: ClientFormCtx }) {
       <div className="flex items-center gap-2 text-brand-400 text-xs font-semibold uppercase tracking-wider">
         <Package className="w-4 h-4" /> Equipos del cliente
       </div>
-
-      {kit ? (
-        <p className="flex items-start gap-2 text-xs text-muted-foreground font-sans">
-          <Info className="w-4 h-4 shrink-0 mt-px text-brand-400" />
-          Para {medium === 'radio' ? 'radioenlace' : 'fibra (GPON)'} se sugiere: {kit.main.label}. Es opcional:
-          si no eliges un artículo, la fila no se guarda.
-        </p>
-      ) : (
-        <p className="flex items-start gap-2 text-xs text-amber-500 font-sans">
-          <Info className="w-4 h-4 shrink-0 mt-px" />
-          Elige el medio en el paso Conexión para ver los equipos sugeridos.
-        </p>
-      )}
 
       <div className="space-y-3">
         {selectedInventoryItems.map((item, index) => {
@@ -80,19 +77,61 @@ export function StepEquipment({ ctx }: { ctx: ClientFormCtx }) {
                   <X className="w-4 h-4" />
                 </button>
               </div>
+              <EquipmentProbeButton
+                ip={item.uses_client_ip ? (clientIp ?? '') : item.ip_address}
+                onResult={(result) => applyProbe(index, result)}
+              />
 
-              <select
-                value={item.inventory_item_id}
-                onChange={(e) => chooseItem(index, e.target.value)}
-                className="input-field text-xs cursor-pointer font-sans w-full"
-              >
-                <option value="">-- Seleccionar artículo del inventario --</option>
-                {options.map((it) => (
-                  <option key={it.id} value={it.id}>
-                    {it.name} ({it.code}){it.model ? ` — ${it.model}` : ''} · Stock: {it.quantity}
-                  </option>
-                ))}
-              </select>
+              <div className="sm:grid grid-cols-1 gap-4 grid-flow-col-dense">
+                <select
+                  value={item.inventory_item_id}
+                  onChange={(e) => chooseItem(index, e.target.value)}
+                  className="input-field text-xs cursor-pointer font-sans w-full"
+                >
+                  <option value="">-- Seleccionar artículo del inventario --</option>
+                  {options.map((it) => (
+                    <option key={it.id} value={it.id}>
+                      {it.name} ({it.code}){it.model ? ` — ${it.model}` : ''} · Stock: {it.quantity}
+                    </option>
+                  ))}
+                </select>
+
+                <div className="space-y-2">
+                  {accessMethod === 'static' ? (
+                    <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={item.uses_client_ip}
+                        onChange={(e) => update(index, { uses_client_ip: e.target.checked })}
+                      />
+                      Usa la IP de la conexión del cliente{clientIp ? ` (${clientIp})` : ''}
+                    </label>
+                  ) : (
+                    <p className="text-[11px] text-muted-foreground">
+                      Conexión PPPoE{pppoeUser ? ` · usuario ${pppoeUser}` : ''}: la IP de la conexión la asigna el router;
+                      aquí puedes anotar la IP propia del equipo (gestión), si la tiene.
+                    </p>
+                  )}
+
+                  <label
+                    className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none"
+                    title="Lee señal, ruido, CCQ y tasas del equipo periódicamente (intervalo en Ajustes → Integraciones). El equipo debe tener SNMP activo con la community configurada en Ajustes → Integraciones."
+                  >
+                    <input
+                      type="checkbox"
+                      checked={item.snmp_enabled}
+                      onChange={(e) => update(index, { snmp_enabled: e.target.checked })}
+                    />
+                    Monitorear por SNMP (señal, CCQ, tasas)
+                  </label>
+                </div>
+              </div>
+              
+              <InventoryItemDetails
+                item={item}
+                article={inventoryItems.find((it) => it.id === item.inventory_item_id)}
+              />
+
               {matching.length === 0 && slot.keywords.length > 0 && (
                 <p className="text-[11px] text-amber-500">
                   No hay artículos de tipo "{slot.label}" en el inventario; se muestran todos.
@@ -145,33 +184,8 @@ export function StepEquipment({ ctx }: { ctx: ClientFormCtx }) {
 
               {ipInvalid && <p className="text-[11px] text-destructive">La IP no tiene un formato válido.</p>}
 
-              {accessMethod === 'static' ? (
-                <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={item.uses_client_ip}
-                    onChange={(e) => update(index, { uses_client_ip: e.target.checked })}
-                  />
-                  Usa la IP de la conexión del cliente{clientIp ? ` (${clientIp})` : ''}
-                </label>
-              ) : (
-                <p className="text-[11px] text-muted-foreground">
-                  Conexión PPPoE{pppoeUser ? ` · usuario ${pppoeUser}` : ''}: la IP de la conexión la asigna el router;
-                  aquí puedes anotar la IP propia del equipo (gestión), si la tiene.
-                </p>
-              )}
 
-              <label
-                className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none"
-                title="Lee señal, ruido, CCQ y tasas del equipo periódicamente (intervalo en Ajustes → Integraciones). El equipo debe tener SNMP activo con la community configurada en Ajustes → Integraciones."
-              >
-                <input
-                  type="checkbox"
-                  checked={item.snmp_enabled}
-                  onChange={(e) => update(index, { snmp_enabled: e.target.checked })}
-                />
-                Monitorear por SNMP (señal, CCQ, tasas)
-              </label>
+
 
               <input
                 type="text"

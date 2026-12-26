@@ -40,6 +40,15 @@ export function useClientForm({ open, client, onSuccess, initialRouterId, initia
   // Estado para equipos de inventario asignados
   const [selectedInventoryItems, setSelectedInventoryItems] = useState<SelectedInventoryItem[]>([])
   const initialInventoryItemsRef = useRef<string>('[]')
+  // Último cliente recibido. Los refrescos (refetch al volver a la ventana, polling del perfil)
+  // crean un objeto nuevo con los mismos datos: el formulario se reinicia solo al abrirlo o al
+  // cambiar de cliente (por id), nunca por un refresco, para no borrar lo que el usuario escribe.
+  // Este efecto va antes que los que leen el cliente, para que vean siempre el valor actual.
+  const clientRef = useRef(client)
+  useEffect(() => {
+    clientRef.current = client
+  }, [client])
+  const clientId = client?.id
 
   // Estado para el buscador de servicios adicionales
   const [serviceSearch, setServiceSearch] = useState('')
@@ -121,10 +130,11 @@ export function useClientForm({ open, client, onSuccess, initialRouterId, initia
   // puede seleccionarlo (queda visualmente vacío aunque el valor del formulario sea correcto).
   // Al terminar de cargar los planes, se vuelve a fijar explícitamente para que se vea marcado.
   useEffect(() => {
-    if (open && isEdit && client && plans.length > 0) {
-      setValue('plan_id', client.plan_activo?.id ?? '')
+    const current = clientRef.current
+    if (open && isEdit && current && plans.length > 0) {
+      setValue('plan_id', current.plan_activo?.id ?? '')
     }
-  }, [open, isEdit, client, plans.length, setValue])
+  }, [open, isEdit, clientId, plans.length, setValue])
 
   // Obtener artículos de inventario para asignar
   const { data: inventoryItems = [] } = useQuery<InventoryItemOption[]>({
@@ -255,6 +265,7 @@ export function useClientForm({ open, client, onSuccess, initialRouterId, initia
   }, [setValue])
 
   useEffect(() => {
+    const client = clientRef.current
     if (open) {
       setStep(1)
       setErrorMessage(null)
@@ -370,7 +381,7 @@ export function useClientForm({ open, client, onSuccess, initialRouterId, initia
         handleGetLocation()
       }
     }
-  }, [open, client, initialRouterId, initialIp, reset, setValue, handleGetLocation, formVersion])
+  }, [open, clientId, initialRouterId, initialIp, reset, setValue, handleGetLocation, formVersion])
 
   // Al cerrar el modal se descarta el aviso de "guardado" y el contador de reinicios.
   useEffect(() => {

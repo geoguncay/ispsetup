@@ -22,6 +22,7 @@ SYS_DESCR = "1.3.6.1.2.1.1.1.0"
 SYS_OBJECT_ID = "1.3.6.1.2.1.1.2.0"
 SYS_UPTIME = "1.3.6.1.2.1.1.3.0"
 SYS_NAME = "1.3.6.1.2.1.1.5.0"
+IF_PHYS_ADDRESS = "1.3.6.1.2.1.2.2.1.6"  # ifPhysAddress: MAC de cada interfaz (la primera sirve de referencia)
 
 VENDOR_PREFIXES = {
     "ubiquiti": ("1.3.6.1.4.1.41112", "1.3.6.1.4.1.10002"),
@@ -230,6 +231,29 @@ class SnmpClient:
             if dotted.startswith(columns[name] + "."):
                 result[name] = _to_python(value)
         return result
+
+    async def read_interface_mac(self, ip: str, version: str = "v2c", max_rows: int = 16) -> str | None:
+        """
+        MAC del equipo: primera interfaz con una MAC real (no vacía ni 00:00:…).
+        La primera fila de ifPhysAddress suele ser el loopback, que no tiene MAC, así que se recorre la columna.
+        """
+        current = IF_PHYS_ADDRESS
+        for _ in range(max_rows):
+            try:
+                var_binds = await self._next(ip, {"c": current}, version)
+            except SnmpError:
+                break
+            if not var_binds:
+                break
+            oid, raw = var_binds[0]
+            dotted = ".".join(str(n) for n in tuple(oid))
+            if not dotted.startswith(IF_PHYS_ADDRESS + ".") or dotted == current:
+                break
+            mac = _mac(_to_python(raw))
+            if mac and mac != "00:00:00:00:00:00":
+                return mac
+            current = dotted
+        return None
 
     async def read(self, ip: str) -> CpeReading:
         system, version, error = None, None, None
