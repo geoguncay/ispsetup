@@ -64,8 +64,8 @@ export const TOOLS: ToolEntry[] = [
   {
     to: '/tools/units', icon: ArrowLeftRight, category: 'network',
     title: 'Convertidor de unidades',
-    description: 'dBm ↔ mW, pérdidas en dB, Mbps ↔ MB/s, tiempo de descarga y consumo mensual.',
-    keywords: 'dbm mw watts mbps megabytes descarga consumo gb',
+    description: 'dBm ↔ mW, pérdidas en dB, Mbps ↔ MB/s, bits y bytes (decimal y binario), tiempo de descarga y consumo mensual.',
+    keywords: 'dbm mw watts mbps megabytes descarga consumo gb bits bytes kb mb tb kib mib gib decimal binario iec capacidad disco',
   },
   {
     to: '/tools/ipv4', icon: Binary, category: 'mikrotik',

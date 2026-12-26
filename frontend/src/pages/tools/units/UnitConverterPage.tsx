@@ -2,10 +2,11 @@
  * UnitConverterPage — conversiones de uso diario: potencia óptica/RF, velocidad, tiempo de
  * descarga según el plan y consumo mensual.
  */
-import type { ReactNode } from 'react'
-import { ArrowLeftRight, Radio, Gauge, Download, BarChart2 } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { ArrowLeftRight, Radio, Gauge, Download, BarChart2, Binary, ChevronLeft } from 'lucide-react'
 import { NumberField, ToolHeader } from '../shared'
 import { usePersistentState } from '../usePersistentState'
+import { DataSizeCard } from './DataSizeCard'
 import {
   RATE_TO_KBPS, SIZE_TO_MB, convertRate, dbToRatio, dbmToMw, downloadSeconds, fmt, formatDuration,
   gbToAvgMbps, lossToPercent, monthlyGb, mwToDbm, type RateUnit, type SizeUnit,
@@ -30,9 +31,20 @@ const DEFAULTS: State = {
   avgMbps: 5, hours: 8, gbMonth: 500,
 }
 
-function Card({ icon: Icon, title, children }: { icon: typeof Radio; title: string; children: ReactNode }) {
+type CalcId = 'potencia' | 'velocidad' | 'descarga' | 'consumo' | 'datos'
+
+/** Calculadoras del menú de móvil; en escritorio se ven todas a la vez. */
+const CALCULATORS: { id: CalcId; icon: typeof Radio; title: string; hint: string }[] = [
+  { id: 'potencia', icon: Radio, title: 'Potencia (óptica y RF)', hint: 'dBm, mW, watts y pérdidas en dB' },
+  { id: 'velocidad', icon: Gauge, title: 'Velocidad', hint: 'kbps, Mbps, MB/s y más' },
+  { id: 'descarga', icon: Download, title: 'Tiempo de descarga', hint: 'Según el tamaño y la velocidad del plan' },
+  { id: 'consumo', icon: BarChart2, title: 'Consumo mensual', hint: 'GB al mes y promedio en Mbps' },
+  { id: 'datos', icon: Binary, title: 'Unidades de datos', hint: 'Bits y bytes, decimal y binario' },
+]
+
+function Card({ icon: Icon, title, children, visible }: { icon: typeof Radio; title: string; children: ReactNode; visible: boolean }) {
   return (
-    <div className="glass-card p-4 space-y-3">
+    <div className={`${visible ? 'block' : 'hidden lg:block'} glass-card p-4 space-y-3`}>
       <p className="text-sm font-semibold text-foreground flex items-center gap-2"><Icon className="w-4 h-4 text-cyan-400" />{title}</p>
       {children}
     </div>
@@ -50,6 +62,8 @@ function Result({ label, value }: { label: string; value: ReactNode }) {
 
 export function UnitConverterPage() {
   const [s, setS] = usePersistentState<State>('tools.units', DEFAULTS)
+  // En móvil: null muestra el menú; una calculadora se abre sola. En escritorio no afecta.
+  const [selected, setSelected] = useState<CalcId | null>(null)
   const set = <K extends keyof State>(key: K, value: State[K]) => setS((p) => ({ ...p, [key]: value }))
   const mw = dbmToMw(s.dbm)
   const seconds = downloadSeconds(s.size, s.sizeUnit, s.planMbps, s.efficiency / 100)
@@ -59,11 +73,39 @@ export function UnitConverterPage() {
       <ToolHeader
         icon={ArrowLeftRight}
         title="Convertidor de unidades"
-        description="Conversiones rápidas para el día a día: potencia en dBm y mW, pérdidas en dB, velocidades, tiempo de descarga según el plan y consumo mensual."
+        description="Conversiones rápidas para el día a día: potencia en dBm y mW, pérdidas en dB, velocidades, unidades de datos (bits y bytes), tiempo de descarga según el plan y consumo mensual."
       />
 
+      {selected === null ? (
+        <div className="lg:hidden space-y-2">
+          {CALCULATORS.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              onClick={() => setSelected(c.id)}
+              className="glass-card w-full p-4 flex items-center gap-3 text-left"
+            >
+              <c.icon className="w-5 h-5 text-cyan-400 shrink-0" />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-semibold text-foreground">{c.title}</span>
+                <span className="block text-xs text-muted-foreground">{c.hint}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setSelected(null)}
+          className="lg:hidden btn-secondary text-xs py-1.5 w-fit"
+        >
+          <ChevronLeft className="w-4 h-4 text-cyan-400" />
+          Todas las calculadoras
+        </button>
+      )}
+
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card icon={Radio} title="Potencia (óptica y RF)">
+        <Card icon={Radio} title="Potencia (óptica y RF)" visible={selected === 'potencia'}>
           <div className="grid grid-cols-2 gap-3">
             <NumberField label="dBm" value={+s.dbm.toFixed(3)} onChange={(v) => set('dbm', v)} step={0.1} />
             <NumberField
@@ -84,7 +126,7 @@ export function UnitConverterPage() {
           </div>
         </Card>
 
-        <Card icon={Gauge} title="Velocidad">
+        <Card icon={Gauge} title="Velocidad" visible={selected === 'velocidad'}>
           <div className="grid grid-cols-[1fr_auto] gap-2 items-end">
             <NumberField label="Valor" value={s.rate} onChange={(v) => set('rate', v)} min={0} />
             <select value={s.rateUnit} onChange={(e) => set('rateUnit', e.target.value as RateUnit)} className="input-field text-sm w-28">
@@ -99,7 +141,7 @@ export function UnitConverterPage() {
           </p>
         </Card>
 
-        <Card icon={Download} title="Tiempo de descarga">
+        <Card icon={Download} title="Tiempo de descarga" visible={selected === 'descarga'}>
           <div className="grid grid-cols-[1fr_auto] gap-2 items-end">
             <NumberField label="Tamaño del archivo" value={s.size} onChange={(v) => set('size', v)} min={0} />
             <select value={s.sizeUnit} onChange={(e) => set('sizeUnit', e.target.value as SizeUnit)} className="input-field text-sm w-24">
@@ -121,7 +163,7 @@ export function UnitConverterPage() {
           </div>
         </Card>
 
-        <Card icon={BarChart2} title="Consumo mensual">
+        <Card icon={BarChart2} title="Consumo mensual" visible={selected === 'consumo'}>
           <div className="grid grid-cols-2 gap-3">
             <NumberField label="Uso promedio" value={s.avgMbps} onChange={(v) => set('avgMbps', v)} suffix="Mbps" min={0} />
             <NumberField label="Horas al día" value={s.hours} onChange={(v) => set('hours', Math.min(24, v))} suffix="h" min={0} />
@@ -133,6 +175,10 @@ export function UnitConverterPage() {
             <p className="text-[11px] text-muted-foreground">Sirve para dimensionar la salida a Internet: suma el promedio de todos los clientes en la hora pico.</p>
           </div>
         </Card>
+
+        <div className={`lg:col-span-2 ${selected === 'datos' ? 'block' : 'hidden lg:block'}`}>
+          <DataSizeCard />
+        </div>
       </div>
     </div>
   )
